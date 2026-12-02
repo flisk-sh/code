@@ -1299,3 +1299,1004 @@ html.native {
 html.native body {
   height: calc(100vh / 1.3333);
 }
+
+/* ==== Reference pass R3 (ZCode screenshot, 2000x1233 = 1000x616.5 CSS px at 2x). Values are CSS px = reference px / 2.
+   Frame: window border at x 6..991, y 4..610; main panel border at x 209..983.5, y 11..603. ==== */
+html body {
+  padding: 4px 9px 6.5px 6px;
+}
+
+html body .app {
+  grid-template-columns: 202px minmax(0, 1fr) 259px;
+}
+
+html body .app::before {
+  top: 6px;
+  right: 6.5px;
+  bottom: 6px;
+  left: 202px;
+}
+
+/* Sidebar (abs x = rel + 7, abs y = rel + 5) */
+html body.demo .sidebar,
+html body:not(.demo) .sidebar {
+  padding: 0 0 12.5px;
+}
+
+html body.demo .sidebar::before {
+  left: 23px;
+  top: 20px;
+  width: 10px;
+  height: 10px;
+  box-shadow: 19.25px 0 0 #febc2e, 38.5px 0 0 #28c840;
+}
+
+html body .side-nav {
+  margin: 45.4px 0 0;
+}
+
+html body .side-nav .nav-row,
+html body .nav-row {
+  height: 28.25px;
+  min-height: 28.25px;
+  padding: 0 16.5px 0 14.75px;
+  gap: 7.25px;
+  font-size: 10.7px;
+  border-radius: 0;
+}
+
+html body .side-nav .nav-row .icon {
+  width: 12px;
+  height: 12px;
+}
+
+html body .new-task-row input {
+  font-size: 10.7px;
+}
+
+html body .side-nav .kbd {
+  font-size: 9px;
+}
+
+html body .tasks-head {
+  height: 18.5px;
+  margin: 14.85px 0 0;
+  padding: 0 10.5px 0 14px;
+}
+
+html body .section-label {
+  font-size: 10.6px;
+  color: #5b5b5b;
+}
+
+html body .tasks-head .icon-btn {
+  width: 18px;
+  height: 18.5px;
+}
+
+html body .task-list {
+  margin: 7px 0 0;
+}
+
+html body .project-group + .project-group {
+  margin-top: 5.75px;
+}
+
+html body .task-list .project-row {
+  height: 20px;
+  min-height: 20px;
+  padding: 0 0 0 15.75px;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+html body .project-row .project-icon {
+  width: 10px;
+  height: 10px;
+}
+
+html body .project-tasks {
+  margin: 3.5px 0 0;
+  padding: 0 6.5px;
+}
+
+html body .project-tasks .task-item {
+  height: 25px;
+  min-height: 25px;
+  margin: 0 0 1.9px;
+  grid-template-columns: 5px minmax(0, 1fr) auto;
+  column-gap: 0;
+  padding: 0 5px 0 11px;
+  border-radius: 8px;
+  font-size: 10.7px;
+}
+
+html body .task-item.active {
+  background: #313131;
+}
+
+html body .task-lead {
+  width: 5px;
+  height: 5px;
+}
+
+html body .task-dot {
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  background: #00a5f6;
+}
+
+html body .task-title {
+  max-width: none;
+  margin: 0 7px 0 10.5px;
+}
+
+html body .task-age {
+  font-size: 10px;
+}
+
+html body .sidebar-footer {
+  height: 25px;
+  padding: 0 0 0 13px;
+  gap: 7px;
+}
+
+html body .avatar {
+  width: 25px;
+  height: 25px;
+}
+
+/* Top bar */
+html body .topbar-nav .icon-button:nth-child(4) {
+  display: none;
+}
+
+html body .topbar .task-heading {
+  font-size: 10.7px;
+  font-weight: 600;
+}
+
+html body .side-nav .nav-row .icon {
+  width: 14.5px;
+  height: 14.5px;
+}
+
+html body .side-nav .nav-row,
+html body .nav-row {
+  padding: 0 15px 0 13.5px;
+  gap: 6px;
+}
+
+html body .side-nav .kbd {
+  font-size: 8.2px;
+}
+
+html body .project-row .project-icon {
+  width: 11px;
+  height: 11px;
+}
+
+html body.demo .lang-switch {
+  display: none;
+}
+
+html body .sidebar-footer {
+  padding: 0 16.75px 0 13px;
+}
+
+html body .sidebar-footer .avatar {
+  overflow: hidden;
+  background: #a9c3cc;
+}
+
+html body .sidebar-footer .avatar svg {
+  width: 25px;
+  height: 25px;
+  display: block;
+}
+
+html body .sidebar-footer .settings-btn {
+  border: 0;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+}
+
+html body .sidebar-footer .settings-btn .icon {
+  width: 11px;
+  height: 11px;
+}
+
+html body .sidebar-footer .account-name {
+  font-size: 9.2px;
+  font-weight: 700;
+  flex: 0 1 auto;
+}
+
+html body .task-list .project-row {
+  padding-left: 14.75px;
+  font-size: 9.6px;
+}
+
+html body .sidebar-footer .account-name {
+  font-size: 9.9px;
+}
+
+html body .sidebar-footer {
+  gap: 6px;
+}
+
+html body .sidebar-footer .settings-btn .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Top bar R3 */
+html body .topbar-nav .icon-button .icon {
+  width: 13px;
+  height: 13px;
+}
+
+html body .topbar-nav .icon-button:nth-child(2) .icon,
+html body .topbar-nav .icon-button:nth-child(3) .icon {
+  width: 14px;
+  height: 14px;
+}
+
+html body .topbar-actions {
+  margin-right: 0.5px;
+}
+
+html body .topbar-actions .icon-button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+html body .topbar-actions .open-in {
+  height: 20.5px;
+}
+
+html body .topbar-actions .open-in .icon:last-child {
+  width: 10px;
+  height: 10px;
+  color: #6b6b6b;
+}
+
+html body .topbar-chips .chip,
+html body .topbar-chips .chip.folder-chip,
+html body .topbar-chips .chip.branch-chip {
+  background: #2b2b2b;
+  border: 0;
+  color: #e6e6e6;
+  font-size: 9.8px;
+  font-weight: 500;
+  max-width: none;
+}
+
+html body .topbar-chips .chip.folder-chip {
+  height: 18.5px;
+  padding: 0 8px 0 8px;
+  gap: 6px;
+}
+
+html body .topbar-chips .chip.branch-chip {
+  height: 20px;
+  padding: 0 7px 0 10px;
+  gap: 5.5px;
+}
+
+html body .topbar-chips .chip .icon {
+  width: 11px;
+  height: 11px;
+  color: #cfcfcf;
+}
+
+html body .topbar-chip-group {
+  gap: 7.5px;
+}
+
+html body .topbar-chips .chip-round {
+  width: 20px;
+  margin-left: 4px;
+}
+
+html body .topbar-chips .chip-round .icon {
+  width: 16px;
+  height: 16px;
+  color: #d8d8d8;
+}
+
+html body .topbar-chips .chip.folder-chip {
+  font-size: 9.2px;
+  padding: 0 8px;
+}
+
+html body .topbar-chips .chip.folder-chip .icon {
+  width: 9px;
+  height: 9px;
+}
+
+html body .topbar-chips .chip.branch-chip {
+  font-size: 9.6px;
+}
+
+html body .topbar-chips .chip.branch-chip .icon:first-child {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+html body .topbar-chips .chip.branch-chip .icon:last-child {
+  width: 12px;
+  height: 12px;
+  color: #8a8a8a;
+}
+
+/* Transcript R3: prose 9.83px / 15.35px, 12.7px between paragraphs, 16px around tool rows, card 20px above the composer */
+html body .transcript-panel {
+  padding: 0 12.5px 0 13.5px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 20px, #000 26px);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 20px, #000 26px);
+}
+
+html body .transcript {
+  gap: 12.7px;
+  padding: 24px 0 12.7px 12.5px;
+}
+
+html body .transcript .message-text {
+  font-size: 9.83px;
+  line-height: 15.35px;
+}
+
+html body .transcript .steps {
+  margin: 0.8px 0;
+}
+
+html body .transcript .steps-body {
+  padding: 0;
+}
+
+html body .transcript .activity-line {
+  line-height: 15.35px;
+}
+
+html body #change-summary {
+  padding: 0 12.5px 20px 12.5px;
+}
+
+html body #change-summary .changes-card {
+  background: #1f1f1f;
+  border: 1px solid #3a3a3a;
+  border-radius: 13px;
+}
+
+html body #change-summary .changes-head {
+  height: 31.5px;
+  padding: 0 21px 0 13px;
+  background: #262626;
+  font-size: 10px;
+}
+
+html body #change-summary .changes-title {
+  font-size: 10.9px;
+  font-weight: 600;
+  margin-right: 6.5px;
+}
+
+html body #change-summary .changes-head .stat-add,
+html body #change-summary .changes-head .stat-del {
+  font-size: 10px;
+}
+
+html body #change-summary .undo-btn {
+  font-size: 10px;
+  color: #999;
+}
+
+html body #change-summary .undo-btn .icon {
+  width: 10px;
+  height: 10px;
+}
+
+html body #change-summary .change-row {
+  height: 32px;
+  padding: 0 14px 4px 15.5px;
+  font-size: 10px;
+}
+
+html body #change-summary .change-row .file-chip {
+  gap: 6.5px;
+}
+
+html body #change-summary .change-row .file-name {
+  font-size: 10.8px;
+}
+
+html body #change-summary .change-row .file-type {
+  width: 10px;
+  min-width: 10px;
+  height: 10px;
+}
+
+html body #change-summary .change-row .stat-add,
+html body #change-summary .change-row .stat-del {
+  font-size: 10px;
+}
+
+html body .message-text .inline-code {
+  display: inline;
+  padding: 0 4px;
+  line-height: 12px;
+  font-size: 10.1px;
+  border-radius: 4px;
+  background: #262626;
+}
+
+html body #transcript > .message:nth-last-child(2) {
+  margin-bottom: 1px;
+}
+
+html body #change-summary .changes-card {
+  margin-top: 1.5px;
+}
+
+html body #change-summary .changes-head {
+  height: 31px;
+}
+
+html body #change-summary .change-row {
+  height: 31.5px;
+}
+
+html body .message-text .inline-code {
+  padding: 1.6px 4px;
+}
+
+html body #change-summary .changes-card {
+  margin-top: 0;
+}
+
+html body #change-summary .changes-head {
+  height: 31px;
+}
+
+html body #change-summary .change-row {
+  height: 31.75px;
+}
+
+html body #change-summary .changes-card {
+  margin-top: 2px;
+}
+
+html body #transcript > .message:nth-last-child(2) {
+  margin-bottom: 2px;
+}
+
+/* File-type glyphs R3: JS yellow tile, CSS purple tile, HTML5 orange shield (letters drawn by ::after, text hidden) */
+html body .file-chip .file-type {
+  position: relative;
+  width: 10px;
+  min-width: 10px;
+  height: 10px;
+  padding: 0;
+  font-size: 0;
+  border-radius: 2px;
+  background: #3a3a3a;
+  color: transparent;
+}
+
+html body .file-chip .file-type::after {
+  position: absolute;
+  right: 0.8px;
+  bottom: 0.4px;
+  font-size: 4.4px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+html body .file-chip .file-type.kind-js {
+  background: #f6c431;
+}
+
+html body .file-chip .file-type.kind-js::after {
+  content: "JS";
+  color: #1d1d1d;
+}
+
+html body .file-chip .file-type.kind-css {
+  background: #6c4fc2;
+}
+
+html body .file-chip .file-type.kind-css::after {
+  content: "css";
+  left: 0;
+  right: 0;
+  bottom: 1.4px;
+  text-align: center;
+  font-size: 3.6px;
+  color: #cfc4f5;
+}
+
+html body .file-chip .file-type.kind-html {
+  background: #e4561f;
+  border-radius: 0;
+  clip-path: polygon(6% 0, 94% 0, 86% 80%, 50% 100%, 14% 80%);
+}
+
+html body .file-chip .file-type.kind-html::after {
+  content: "5";
+  left: 0;
+  right: 0;
+  bottom: 2.4px;
+  text-align: center;
+  font-size: 5.6px;
+  color: #fff;
+}
+
+html body .activity-line .file-chip .file-type {
+  width: 9px;
+  min-width: 9px;
+  height: 9px;
+}
+
+html body .activity-line .inline-code.command,
+html body .activity-line .activity-detail .inline-code.command {
+  font-size: 10.35px;
+}
+
+/* Reference rhythm around the three tool rows in the demo transcript */
+html body.demo #transcript > .steps:nth-last-child(6) {
+  margin-bottom: 3.8px;
+}
+
+html body.demo #transcript > .steps:nth-last-child(4) {
+  margin-top: 1.3px;
+  margin-bottom: 1.3px;
+}
+
+html body .activity-line .activity-icon {
+  width: 10.5px;
+  height: 10.5px;
+}
+
+/* Composer R3 */
+html body .composer {
+  padding: 9px 10.25px 10px 10.25px;
+}
+
+html body .composer textarea {
+  height: 33px;
+  font-size: 9.85px;
+}
+
+html body .composer-row {
+  gap: 0;
+}
+
+html body .composer-row .select-pill {
+  padding: 0;
+  gap: 3px;
+  background: transparent;
+}
+
+html body .composer-row .select-pill select {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #e6e6e6;
+}
+
+html body .composer-row .select-pill .icon:not(.chevron) {
+  width: 12.5px;
+  height: 12.5px;
+  color: #d6d6d6;
+}
+
+html body .composer-row .select-pill .chevron {
+  width: 12px;
+  height: 12px;
+  color: #8c8c8c;
+}
+
+html body .composer-row .composer-add + .select-pill {
+  margin-left: 10.5px;
+}
+
+html body .composer-row .composer-spinner {
+  width: 10.5px;
+  height: 10.5px;
+  margin: 0 16.5px 0 0;
+}
+
+html body .composer-row .select-pill:has(#effort) {
+  margin-left: 19px;
+  gap: 4.5px;
+}
+
+html body .composer-row .send-btn {
+  margin-left: 10.5px;
+}
+
+html body .composer-row .composer-add .icon {
+  width: 11px;
+  height: 11px;
+}
+
+html body .composer-row .select-pill select {
+  field-sizing: content;
+  font-size: 9.75px;
+  -webkit-text-fill-color: #e6e6e6;
+  opacity: 1;
+}
+
+html body .composer-row .select-pill #model {
+  font-size: 9.4px;
+}
+
+html body .composer-row .select-pill #effort {
+  font-size: 9.8px;
+}
+
+html body .composer textarea {
+  margin: -1px 0 0 -1.5px;
+  width: calc(100% + 1.5px);
+}
+
+html body .composer-row .select-pill .icon:not(.chevron) {
+  width: 14px;
+  height: 14px;
+}
+
+html body .composer-row .send-btn {
+  background: #1a6388;
+  color: #86b4cf;
+}
+
+/* Right card R3: x 731..973, y 59.5..472.5; hairlines inset 6.5px; larger glyphs, brighter labels */
+html body .side-panels {
+  margin: 54.5px 17px 0 0;
+  height: 413px;
+}
+
+html body .side-panels .card-title {
+  margin-left: -1.5px;
+}
+
+html body .side-panels .git-card .card-title {
+  font-size: 10.2px;
+}
+
+html body .side-panels .git-row .git-label {
+  color: #f0f0f0;
+}
+
+html body .side-panels hr.hairline {
+  margin-left: -6.5px;
+  margin-right: -6.5px;
+}
+
+html body .side-panels .card + .card {
+  margin-left: -6.5px;
+  margin-right: -6.5px;
+  padding-left: 6.5px;
+  padding-right: 6.5px;
+}
+
+html body #git-panel .git-row:nth-child(1) .git-icon {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  margin: 0 -2.5px 0 -2.5px;
+  color: #d8d8d8;
+}
+
+html body #git-panel .git-row:nth-child(2) .git-icon,
+html body #git-panel .git-row:nth-child(3) .git-icon {
+  flex: 0 0 13.3px;
+  width: 13.3px;
+  height: 13.3px;
+  margin: 0 -1.65px 0 -1.65px;
+  color: #d8d8d8;
+}
+
+html body .side-panels .git-card .git-chevron {
+  color: #8a8a8a;
+}
+
+html body .side-panels .goal-icon {
+  width: 13.3px;
+  height: 13.3px;
+  margin-left: -1.65px;
+  color: #cfcfcf;
+}
+
+html body .side-panels .goal-title {
+  font-size: 9.6px;
+  line-height: 13px;
+  color: #f2f2f2;
+}
+
+html body .side-panels .goal-meta {
+  font-size: 9.5px;
+}
+
+html body .side-panels .check-mark .icon,
+html body .side-panels .check-icon {
+  width: 14.5px;
+  height: 14.5px;
+}
+
+html body .side-panels .check-mark {
+  width: 11px;
+  height: 11px;
+  overflow: visible;
+}
+
+html body .side-panels .check-label {
+  font-size: 9.7px;
+}
+
+/* Colours sampled from the reference */
+html body .stat-add,
+html body #change-summary .stat-add,
+html body .side-panels .stat-add {
+  color: #14c05a;
+}
+
+html body .stat-del,
+html body #change-summary .stat-del,
+html body .side-panels .stat-del {
+  color: #e5484d;
+}
+
+html body .composer textarea::placeholder {
+  color: #646464;
+}
+
+html body .activity-line .inline-code.command,
+html body .activity-line .activity-detail .inline-code.command {
+  color: #5d5d5d;
+}
+
+html body .side-panels .goal-state {
+  color: #666;
+}
+
+html body .side-panels .goal-meta {
+  color: #9e9e9e;
+}
+
+html body .side-panels .git-row .git-label {
+  font-weight: 500;
+}
+
+html body #git-panel .git-row .git-trail.muted {
+  font-size: 13px;
+  letter-spacing: 1.5px;
+  color: #bdbdbd;
+  line-height: 8px;
+}
+
+html body .transcript .message-text {
+  color: #f4f4f4;
+}
+
+/* Goal / Progress rhythm */
+html body .side-panels .goal-section .goal-card {
+  margin-top: 0.5px;
+}
+
+html body .side-panels .goal-meta {
+  margin-top: 3.5px;
+}
+
+html body .side-panels .goal-section {
+  padding-bottom: 4px;
+}
+
+html body .side-panels .progress-section .card-title {
+  margin-bottom: 10px;
+}
+
+html body .side-panels .goal-section {
+  padding-bottom: 5.5px;
+}
+
+html body .side-panels .progress-section .card-title {
+  margin-bottom: 11px;
+}
+
+html body .side-panels .goal-icon {
+  margin-right: -2px;
+}
+
+/* Corner radii measured on the reference */
+html body .app {
+  border-radius: 16px;
+}
+
+html body .app::before {
+  border-radius: 10px;
+}
+
+html body .side-panels {
+  border-radius: 11px;
+}
+
+html body #change-summary .changes-card {
+  border-radius: 10px;
+}
+
+/* Sidebar type: reference text is medium weight and brighter */
+html body .side-nav .nav-row,
+html body .nav-row,
+html body .new-task-row input {
+  font-weight: 600;
+  color: #ececec;
+}
+
+html body .project-tasks .task-item {
+  font-weight: 500;
+  color: #f0f0f0;
+}
+
+html body .project-tasks .task-item .task-age {
+  color: #969696;
+  font-weight: 400;
+}
+
+html body .task-list .project-name {
+  font-weight: 600;
+  color: #999;
+}
+
+html body .task-list .project-icon {
+  color: #8f8f8f;
+}
+
+html body .task-item .task-dot {
+  background: #00a5f6;
+}
+
+html body .sidebar-footer .settings-btn {
+  color: #cfcfcf;
+}
+
+html body .side-nav .nav-row,
+html body .nav-row,
+html body .new-task-row input {
+  font-size: 10.5px;
+}
+
+html body .message-text .file-link {
+  color: #fff;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 1.5px;
+  text-decoration-thickness: 1px;
+}
+
+html body .topbar .task-heading {
+  font-size: 10.3px;
+}
+
+html body #change-summary .changes-head .stat-add {
+  margin-left: 0;
+}
+
+html body #change-summary .changes-head .undo-btn {
+  margin-left: auto;
+}
+
+/* Changes card R3 */
+html body #change-summary {
+  padding-right: 0;
+}
+
+html body #change-summary .changes-head {
+  justify-content: flex-start;
+  gap: 0;
+}
+
+html body #change-summary .changes-title {
+  font-size: 9.85px;
+  font-weight: 600;
+}
+
+html body #change-summary .changes-head .stat-add,
+html body #change-summary .changes-head .stat-del {
+  font-size: 9.6px;
+}
+
+html body #change-summary .changes-head .stat-add {
+  margin-right: 3px;
+}
+
+html body #change-summary .undo-btn {
+  flex-direction: row-reverse;
+  gap: 5px;
+}
+
+html body #change-summary .change-row {
+  padding: 0 14px 4px 13.5px;
+}
+
+html body #change-summary .change-row .file-name {
+  font-size: 9.7px;
+}
+
+html body #change-summary .change-row .stat-add,
+html body #change-summary .change-row .stat-del {
+  font-size: 9.6px;
+}
+
+/* HTML5 glyph: orange shield outline with a 5 */
+html body .file-chip {
+  --file-bg: #1f1f1f;
+}
+
+html body .activity-line .file-chip {
+  --file-bg: #171717;
+}
+
+html body .file-chip .file-type.kind-html::before {
+  content: "";
+  position: absolute;
+  inset: 1.1px 1.3px 1.7px;
+  background: var(--file-bg);
+  clip-path: polygon(6% 0, 94% 0, 86% 80%, 50% 100%, 14% 80%);
+}
+
+html body .file-chip .file-type.kind-html::after {
+  color: #e4561f;
+  z-index: 1;
+}
+
+html body #change-summary .changes-title {
+  flex: 0 0 auto;
+  font-weight: 700;
+  margin-right: 6px;
+}
+
+html body #change-summary .change-row {
+  border: 0;
+}
+
+html body #change-summary .change-row + .change-row {
+  border-top: 0;
+}
+
+html body #change-summary .change-row .file-name {
+  font-weight: 700;
+}
+
+html body #change-summary .changes-title {
+  margin-right: 2px;
+}
+
+html body #change-summary .change-row .stat-add,
+html body #change-summary .change-row .stat-del {
+  font-size: 10.2px;
+  font-weight: 500;
+}
+
+html body .topbar .task-heading {
+  font-size: 10.2px;
+  font-weight: 700;
+}
+
+html body .topbar-nav .icon-button:nth-child(1) {
+  color: #e2e2e2;
+}
+
+html body .topbar-nav .icon-button:nth-child(2),
+html body .topbar-nav .icon-button:nth-child(3) {
+  color: #8a8a8a;
+}
+
+html body .topbar-chips .chip-round .icon {
+  width: 18px;
+  height: 18px;
+}

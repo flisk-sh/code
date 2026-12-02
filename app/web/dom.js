@@ -27,8 +27,8 @@ const SPRITE_ALIAS = {
   chevron: 'chevron-down',
   check: 'check-circle',
   dots: 'more',
-  back: 'chevron-left',
-  forward: 'chevron-right',
+  back: 'arrow-left',
+  forward: 'arrow-right',
 }
 
 // Inline SVG icon that points at a symbol in the page sprite: icon('branch') uses #i-git-branch.

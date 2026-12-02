@@ -2,7 +2,7 @@
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
 import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
-import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoTasks } from './demo.js'
+import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
 import { bindModeControl } from './mode-control.js'
@@ -86,7 +86,22 @@ function renderDemo() {
   decorateDemo()
   // Reference: the transcript is shown scrolled to its last rows, with the files-changed card under them.
   const panel = document.querySelector('.transcript-panel')
-  if (panel) panel.scrollTop = 0
+  if (panel) panel.scrollTop = panel.scrollHeight
+}
+
+// Reference prose shows plain file names as bold underlined links; wrap them in the demo transcript only.
+function linkifyDemoFiles() {
+  const names = /(index\.html|styles\.css|app\.js)/
+  for (const block of document.querySelectorAll('.message-text')) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    const texts = []
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!n.parentElement.closest('code, a')) texts.push(n)
+    for (const node of texts) {
+      const parts = node.nodeValue.split(names)
+      if (parts.length < 2) continue
+      node.replaceWith(...parts.map((part, i) => (i % 2 === 1 ? el('a', { class: 'file-link', href: '#' }, part) : part)))
+    }
+  }
 }
 
 // Demo-only labels the shared render code does not carry: the top-bar branch chip, the composer model and
@@ -107,6 +122,16 @@ function decorateDemo() {
   if (effort) effort.value = DEMO_COMPOSER.effortValue
   const badge = $('backend-badge')
   if (badge) badge.hidden = true
+  // Reference sidebar order inside zcode-website: "Fix bottom pinning" (8m) sits above "Refresh hero visual work" (3m).
+  const rows = [...document.querySelectorAll('.project-tasks .task-row')]
+  const fix = rows.find((r) => r.textContent.includes('Fix bottom pinning'))
+  const refresh = rows.find((r) => r.textContent.includes('Refresh hero visual'))
+  if (fix && refresh && refresh.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING) refresh.before(fix)
+  linkifyDemoFiles()
+  const account = $('project-name')
+  if (account) account.textContent = 'Ryan Bot'
+  const avatar = document.querySelector('.sidebar-footer .avatar')
+  if (avatar && !avatar.querySelector('.demo-avatar')) avatar.replaceChildren(demoAvatar())
   const list = $('task-list')
   const names = [...list.querySelectorAll('.project-name')].map((n) => n.textContent)
   if (!names.includes('zcode-desktop')) {

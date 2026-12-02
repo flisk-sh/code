@@ -11,7 +11,7 @@ const MINUTE_MS = 60 * 1000
 export const DEMO_PROJECTS = ['gomoku-ai', 'zcode-website', 'zcode-desktop']
 
 export const DEMO_TASK_ROWS = [
-  { id: 'gm-1', project: 'gomoku-ai', ageMin: 2, title: 'Create an intelligent Gomoku game where the computer moves with a heuristic algorithm' },
+  { id: 'gm-1', project: 'gomoku-ai', ageMin: 2, title: 'Create an intelligent Gomoku (Five-in-a-Row) game where the computer moves with a heuristic algorithm' },
   { id: 'gm-2', project: 'gomoku-ai', ageMin: 9, title: 'Refine start prompts, turn-state messaging, and restart flow' },
   { id: 'gm-3', project: 'gomoku-ai', ageMin: 14, title: 'Wire in heuristic AI turns after player moves' },
   { id: 'gm-4', project: 'gomoku-ai', ageMin: 27, title: 'Adapt board scaling and layout for mobile' },
@@ -82,7 +82,7 @@ export const DEMO_MESSAGES = {
     {
       role: 'assistant',
       content:
-        'Verification: `node --check app.js` passed. I did not run an interactive browser session here, so the remaining step is to open `index.html` in a browser and play.',
+        'Verification: `node --check app.js` passed. I did not run an interactive browser session here, so the remaining step is to open index.html in a browser and play.',
     },
   ],
 }
@@ -131,4 +131,26 @@ export const DEMO_COMPOSER = {
   modelLabel: 'GLM-5.4',
   effortValue: 'high',
   effortLabel: 'Max',
+}
+
+// Footer avatar: a small SVG figure (blue helmet, yellow face, blue suit) on a pale blue disc, so no image file is served.
+export function demoAvatar() {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 25 25')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('class', 'demo-avatar')
+  const parts = [
+    ['rect', { x: 0, y: 0, width: 25, height: 25, fill: '#a9c3cc' }],
+    ['path', { d: 'M3 25 C4 19 8 17 12.5 17 C17 17 21 19 22 25 Z', fill: '#2c8fe0' }],
+    ['ellipse', { cx: 12.5, cy: 11, rx: 6.2, ry: 6.4, fill: '#2f93e6' }],
+    ['rect', { x: 8.6, y: 8.6, width: 7.8, height: 6.4, rx: 2.4, fill: '#f4d08a' }],
+    ['path', { d: 'M9.8 12.2 H15.2 C15 14 14 14.8 12.5 14.8 C11 14.8 10 14 9.8 12.2 Z', fill: '#2a1f33' }],
+  ]
+  for (const [tag, attrs] of parts) {
+    const node = document.createElementNS(ns, tag)
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v))
+    svg.append(node)
+  }
+  return svg
 }

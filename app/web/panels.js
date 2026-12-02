@@ -485,7 +485,7 @@ export function renderGit(git) {
     el(
       'div',
       { class: 'git-row' },
-      icon('pencil', 'icon git-icon'),
+      icon('doc-pm', 'icon git-icon'),
       el('span', { class: 'git-label' }, 'Changes'),
       el(
         'span',
@@ -526,7 +526,7 @@ function paintGitView(v) {
     el(
       'div',
       { class: 'git-row' },
-      icon('pencil', 'icon git-icon'),
+      icon('doc-pm', 'icon git-icon'),
       el('span', { class: 'git-label' }, 'Changes'),
       el(
         'span',

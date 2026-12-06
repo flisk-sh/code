@@ -132,6 +132,7 @@ test('recover leaves completed entries alone and is idempotent', () => {
   undo(app, 'task:9')
 })
 
+// The real filesystem writes and undos can exceed Bun's default 5 s on Windows.
 test('200 random write and edit calls over four files undo byte-identical', () => {
   const { app, file } = setup()
   const rnd = rng(118)
@@ -162,7 +163,7 @@ test('200 random write and edit calls over four files undo byte-identical', () =
     else expect(readFileSync(p).equals(original[i] as Buffer)).toBe(true)
   })
   expect(readdirSync(join(app, 'journal'))).toEqual([])
-})
+}, 15_000)
 
 function readBytesOrEmpty(path: string): Buffer {
   return existsSync(path) ? readFileSync(path) : Buffer.alloc(0)

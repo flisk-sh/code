@@ -18,6 +18,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       # ADR-102: caps come from the default branch, so a PR cannot loosen its own budget.
       - run: node scripts/check-budget.mjs --base origin/${{ github.event.repository.default_branch }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
   test:
     strategy:
       matrix:

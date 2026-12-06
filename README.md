@@ -330,6 +330,9 @@ The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.m
 
 Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget.mjs`. Caps rise only through a maintainer-gated change. Keep `bun test` green before you open a change.
 
+Run `bun install --frozen-lockfile` and `bun run typecheck` to check the production TypeScript in `packages/core/src`, as CI does.
+`bun test` runs the application and test suite.
+
 <a href="https://github.com/flisk-sh/code/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=flisk-sh/code">
 </a>

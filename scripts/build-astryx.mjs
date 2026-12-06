@@ -21,7 +21,7 @@ const css = [
   require.resolve('@astryxdesign/core/reset.css'),
   require.resolve('@astryxdesign/core/astryx.css'),
   require.resolve('@astryxdesign/theme-neutral/theme.css'),
-  new URL('../app/astryx/shell.css', import.meta.url).pathname,
+  new URL('../app/astryx/shell.css', import.meta.url),
 ]
 writeFileSync('app/web/astryx.css', css.map((f) => readFileSync(f, 'utf8')).join('\n'))
 console.log('built app/web/astryx.js and app/web/astryx.css')

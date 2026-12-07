@@ -1,5 +1,5 @@
-// What the model picker lists, built from /api/status, /api/catalog and OpenCode Go's model list. No React here, so the
-// grouping, the company behind each model and the search are tested on their own.
+// What the model picker lists, built from /api/status, /api/catalog and each keyed provider's own model list. No React
+// here, so the grouping, the company behind each model and the search are tested on their own.
 
 export const LOCAL = 'On this computer'
 export const FREE = 'Free with Flisk'
@@ -12,6 +12,7 @@ const COMPANIES: Record<string, string[]> = {
   openai: ['OpenAI', 'ChatGPT'],
   amazon: ['Amazon', 'AWS', 'Bedrock'],
   opencode: ['OpenCode', 'Zen'],
+  nexus: ['Nexus', 'Fireworks'],
   openrouter: ['OpenRouter'],
   deepseek: ['DeepSeek'],
   qwen: ['Qwen', 'Alibaba'],
@@ -60,7 +61,8 @@ export interface CatalogModel { id: string; name: string; provider: string; prov
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
-export function buildRows(providers: Provider[], catalog: CatalogModel[], ocModels: string[]): Row[] {
+/** `providerModels` holds each keyed provider's model list, fetched from its own `/v1/models`, by provider id. */
+export function buildRows(providers: Provider[], catalog: CatalogModel[], providerModels: Record<string, string[]> = {}): Row[] {
   const rows: Row[] = []
   const add = (r: Omit<Row, 'search'>) => {
     const words = [r.label, r.model ?? '', r.providerName, r.group, r.kind === 'local' ? 'login local' : '', ...(COMPANIES[r.company] ?? [r.company]), ...(COMPANIES[PROVIDER_MARK[r.provider] ?? r.provider] ?? [])]
@@ -76,10 +78,12 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], ocMode
   for (const m of catalog.filter((x) => x.free)) {
     add({ id: `flisk/${m.model}`, label: m.name, company: companyOf(m.model, 'flisk'), group: FREE, provider: 'flisk', providerName: 'Flisk', kind: 'use', model: m.model })
   }
-  const oc = providers.find((p) => p.id === 'opencode-go')
-  if (oc?.hasKey) {
-    for (const m of ocModels) {
-      add({ id: `opencode-go/${m}`, label: m, company: companyOf(m, 'opencode-go'), group: 'OpenCode Go', provider: 'opencode-go', providerName: 'OpenCode Go', kind: 'use', model: m })
+  // Every other provider keeps its key here and lists its own models (OpenCode Go, Nexus). Flisk's list comes from its catalog.
+  const keyed = providers.filter((x) => !x.agent && x.id !== 'flisk')
+  for (const p of keyed.filter((x) => x.hasKey)) {
+    for (const m of providerModels[p.id] ?? []) {
+      // Fireworks ids are paths ("accounts/fireworks/models/..."); the last part is the name a person reads.
+      add({ id: `${p.id}/${m}`, label: m.slice(m.lastIndexOf('/') + 1), company: companyOf(m, p.id), group: p.label, provider: p.id, providerName: p.label, kind: 'use', model: m })
     }
   }
   for (const m of catalog.filter((x) => !x.free)) {
@@ -87,8 +91,8 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], ocMode
     const label = m.model ? m.name.replace(/ \([^)]*\)$/, '') : `More ${m.providerName} models`
     add({ id: `key/${m.provider}/${m.id}`, label, company: companyOf(m.model, m.provider), group: KEYED, provider: m.provider, providerName: m.providerName, kind: 'key', meta: m.model ? m.price : undefined })
   }
-  if (oc && !oc.hasKey) {
-    add({ id: 'add/opencode-go', label: 'OpenCode Go', company: 'opencode', group: KEYED, provider: 'opencode-go', providerName: 'OpenCode Go', kind: 'settings', meta: 'add in Settings' })
+  for (const p of keyed.filter((x) => !x.hasKey)) {
+    add({ id: `add/${p.id}`, label: p.label, company: companyOf('', p.id), group: KEYED, provider: p.id, providerName: p.label, kind: 'settings', meta: 'add in Settings' })
   }
   return rows
 }
@@ -97,4 +101,22 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], ocMode
 export function searchRows(rows: Row[], query: string): Row[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   return rows.filter((r) => words.every((w) => r.search.includes(w)))
+}
+
+/** The composer command `/model`, whole message only: `null` when the text is something else. */
+export function modelCommand(text: string): { target: string } | null {
+  const hit = /^\/model(?:\s+(.*))?$/i.exec(text.trim())
+  return hit ? { target: (hit[1] ?? '').trim() } : null
+}
+
+/** The provider a person meant: its id, or one of its label's words ("nexus", "fireworks", "opencode"). */
+export function providerFor(providers: Provider[], word: string): Provider | null {
+  const q = word.trim().toLowerCase()
+  if (!q) return null
+  return (
+    providers.find((p) => p.id.toLowerCase() === q) ??
+    providers.find((p) => p.label.toLowerCase().split(/[^a-z0-9]+/).includes(q)) ??
+    providers.find((p) => p.label.toLowerCase().includes(q)) ??
+    null
+  )
 }

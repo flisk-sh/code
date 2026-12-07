@@ -22,6 +22,8 @@ export const CLAUDE_MODELS: readonly string[] = readDefinition(claudeLocal).mode
 
 export const PRESETS: readonly ProviderPreset[] = [
   { id: 'flisk', label: 'Flisk inference', baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
+  // Nexus routes Claude Code and other tools to Fireworks models; its key is a Fireworks API key (ADR-130).
+  { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },

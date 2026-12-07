@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Item } from '@astryxdesign/core/Item'
 import { Text } from '@astryxdesign/core/Text'
-import { BoltIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
+import { BoltIcon, CpuChipIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
 import { DEMO } from './agent'
 
 const DEMO_SKILLS = ['commit', 'code-review', 'pr-fast-lane', 'pr-reviewer', 'pr-opener', 'flisk-build', 'flisk-doctor', 'flisk-release'].map((name) => ({ name, description: 'A skill from your own folder.' }))
@@ -33,7 +33,10 @@ function wordAtCaret(host) {
 }
 const keyOf = (w) => w && `${w.start}:${w.query}`
 
-export function SkillMenu({ value, forced, setForced, children }) {
+// Composer commands share the / list with skills, and come first. `/model nexus` is handled when the message is sent.
+const COMMANDS = [{ name: 'model', command: true, description: 'Switch the provider or model, or run /model nexus' }]
+
+export function SkillMenu({ value, forced, setForced, onCommand, children }) {
   const [skills, setSkills] = useState(DEMO ? DEMO_SKILLS : null)
   const [rail, setRail] = useState('all')
   const [at, setAt] = useState(0)
@@ -87,16 +90,18 @@ export function SkillMenu({ value, forced, setForced, children }) {
     const rank = (s) => (s.name === query ? 0 : s.name.startsWith(query) ? 1 : s.name.includes(query) ? 2 : s.description.toLowerCase().includes(query) ? 3 : 4)
     return all.filter((s) => rank(s) < 4).sort((a, b) => rank(a) - rank(b))
   }, [skills, list, of, rail, query])
+  // "/mod", "/model" and the like list the command first, so the skills list does not open on its own for them.
+  const commands = useMemo(() => (query && 'model'.startsWith(query) ? COMMANDS : []), [query])
+  const items = useMemo(() => [...commands, ...shown], [commands, shown])
   // A /word that matches nothing is just text: the panel goes away and Enter sends.
-  const isOpen = forced || (wanted && (shown.length > 0 || failed))
+  const isOpen = forced || (wanted && (items.length > 0 || failed))
   useEffect(() => { setAt(0) }, [query, rail, isOpen])
   // Braces: scrollIntoView returns a promise in new browsers, and React would call it as a cleanup.
   useEffect(() => { active.current?.scrollIntoView({ block: 'nearest' }) }, [at])
 
   const close = () => { setForced(false); setClosed(keyOf(wordAtCaret(host.current))) }
-  // insertText keeps the rest of the message, the caret and undo as the browser has them.
-  const pick = (name) => {
-    setForced(false)
+  // The caret goes on the /word, so the browser's own insertText keeps the rest of the message and undo.
+  const selectWord = () => {
     const box = host.current.querySelector('[contenteditable]')
     const now = wordAtCaret(host.current)
     box.focus()
@@ -104,16 +109,29 @@ export function SkillMenu({ value, forced, setForced, children }) {
     if (now) sel.setBaseAndExtent(now.node, now.start, now.node, now.end)
     else if (caret.current && box.contains(caret.current.startContainer)) { sel.removeAllRanges(); sel.addRange(caret.current) }
     else { sel.selectAllChildren(box); sel.collapseToEnd() }
+    return { sel, now }
+  }
+  const pick = (name) => {
+    setForced(false)
+    const { sel, now } = selectWord()
     const before = !now && /\S$/.test(sel.anchorNode?.textContent.slice(0, sel.anchorOffset) ?? '') ? ' ' : ''
     document.execCommand('insertText', false, `${before}/${name} `)
   }
+  // A command is not inserted: the /word is removed and the composer runs it.
+  const run = (name) => {
+    setForced(false)
+    selectWord()
+    document.execCommand('insertText', false, '')
+    onCommand?.(name)
+  }
+  const choose = (item) => (item.command ? run(item.name) : pick(item.name))
   const keys = (e) => {
     // Keys that finish an input-method composition belong to the input method.
     if (!isOpen || e.nativeEvent.isComposing || e.keyCode === 229) return
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-    if (step) setAt((i) => (i + step + shown.length) % (shown.length || 1))
+    if (step) setAt((i) => (i + step + items.length) % (items.length || 1))
     else if (e.key === 'Escape') close()
-    else if (shown[at] && (e.key === 'Tab' || e.key === 'Enter' && !e.shiftKey && shown[at].name.includes(query))) pick(shown[at].name)
+    else if (items[at] && (e.key === 'Tab' || e.key === 'Enter' && !e.shiftKey && (items[at].command ? items[at].name === query : items[at].name.includes(query)))) choose(items[at])
     else return
     e.preventDefault()
     e.stopPropagation()
@@ -131,12 +149,12 @@ export function SkillMenu({ value, forced, setForced, children }) {
             {list.map((f) => railButton(f, f, <BoltIcon width="16" height="16" />))}
           </div>
           <div className="fl-skills-list" role="listbox" aria-label="Skills">
-            {shown.map((s, i) => (
-              <div key={s.name} ref={i === at ? active : undefined} role="option" aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => pick(s.name)}>
-                <Item density="compact" startContent={<Mark><BoltIcon width="16" height="16" /></Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
+            {items.map((s, i) => (
+              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
+                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
               </div>
             ))}
-            {!shown.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No skill matches.' : 'No skills in ~/.claude/skills.'}</p>}
+            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills in ~/.claude/skills.'}</p>}
           </div>
         </div>
       )}

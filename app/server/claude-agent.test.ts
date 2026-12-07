@@ -87,7 +87,7 @@ describe('off by default', () => {
     let upstream = 0
     const off = app({ aiLogins: [], fetch: (async () => (upstream++, new Response('{}'))) as unknown as typeof fetch })
     const status = (await (await off.api('/api/status')).json()) as { providers: { id: string }[] }
-    expect(status.providers.map((p) => p.id)).toEqual(['flisk', 'opencode-go'])
+    expect(status.providers.map((p) => p.id)).toEqual(['flisk', 'nexus', 'opencode-go'])
     expect((await off.api('/api/settings', 'PUT', { active: 'claude-local' })).status).toBe(400)
     expect((await off.api('/api/models?provider=claude-local')).status).toBe(400)
     writeFileSync(join(dataDir, 'provider.json'), JSON.stringify({ active: 'claude-local', providers: {} }))

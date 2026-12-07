@@ -7,7 +7,7 @@
 **A lean coding agent that stays in your folder**
 
 flisk-code runs on your machine and works in the one project folder you start it from.<br/>
-It talks to one model provider, flisk-inference, and asks before it writes or runs anything.
+It asks before it writes or runs anything. By default it talks to flisk-inference; OpenCode Go and Nexus (Fireworks) are one key away in the model picker.
 
 ```sh
 git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bin/flisk-code.ts
@@ -139,7 +139,9 @@ Open the launch link once, then paste your inference key in the app.
 
 ### Configuration
 
-flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings.
+flisk-code calls one provider at a time, flisk-inference by default (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings. OpenCode Go and Nexus (Fireworks) list their own models once you save their key; the Nexus key is the Fireworks API key ([ADR-136](docs/adr/0136-nexus-fireworks-provider.md)).
+
+In the message box, `/model` opens the model picker and `/model nexus` switches to a provider by its id or a word of its label (`/model fireworks`, `/model opencode`, `/model flisk`). A command is not a message: nothing is sent.
 
 ![Settings, Providers: use for chat, base URL, API key and model](docs/images/app-providers.png)
 

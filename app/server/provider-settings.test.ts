@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_MODELS, defaultSettings, listModels, loadSettings, saveSettings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, defaultSettings, listModels, loadSettings, PRESETS, saveSettings, validateProvider, validateSettings } from './provider-settings'
 
 const base = defaultSettings()
 
@@ -74,6 +74,14 @@ describe('listModels', () => {
   test('a provider error throws without the key', async () => {
     const f = (async () => new Response('nope', { status: 401 })) as unknown as typeof fetch
     await expect(listModels('https://x.example', 'sk-test-123456', f)).rejects.toThrow('provider answered 401')
+  })
+})
+
+describe('nexus preset', () => {
+  test('is Fireworks behind Nexus, with its own key file and no default model', () => {
+    expect(PRESETS.find((p) => p.id === 'nexus')).toMatchObject({ label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' })
+    expect(base.providers.nexus).toEqual({ baseUrl: 'https://api.fireworks.ai/inference', model: '' })
+    expect(validateProvider({ model: 'accounts/fireworks/models/llama-v3p3-70b-instruct' }, base.providers.nexus, 'nexus')).toEqual({ ok: true, value: { baseUrl: 'https://api.fireworks.ai/inference', model: 'accounts/fireworks/models/llama-v3p3-70b-instruct' } })
   })
 })
 

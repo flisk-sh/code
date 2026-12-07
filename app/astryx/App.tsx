@@ -102,6 +102,7 @@ import {
 import { useAgent, openApprovals, DEMO } from './agent'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { ModelPicker } from './ModelPicker'
+import { modelCommand, providerFor } from './models'
 import { SkillMenu } from './SkillPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
@@ -491,7 +492,38 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   const [files, setFiles] = useState([])
+  const [openModel, setOpenModel] = useState(0)
   const picker = useRef(null)
+  // `/model` opens the picker; `/model nexus` (or a provider's label word, like fireworks) switches to it and its
+  // first listed model. Nothing is sent: a command is not a message.
+  const switchModel = async (target) => {
+    if (!target) return setOpenModel((n) => n + 1)
+    const failed = (body) => toast({ body, type: 'error', uniqueID: 'modelcmd' })
+    try {
+      const status = await call(keyFetch, '/api/status')
+      if (!status?.ok) return failed('Could not switch model. Try again.')
+      const body = status.body ?? {}
+      const p = providerFor(body.providers ?? [], target)
+      if (!p) return failed(`No provider matches “${target}”. Try flisk, nexus, opencode-go or claude-local.`)
+      if (!p.agent && p.id !== 'flisk' && !p.hasKey) {
+        onOpenSettings?.()
+        return failed(`${p.label} needs its API key first. Paste it in Settings.`)
+      }
+      let model = body.active === p.id ? String(body.model ?? '') : ''
+      if (!model && p.agent) model = String(p.models?.[0] ?? '')
+      if (!model) {
+        const list = await call(keyFetch, `/api/models?provider=${encodeURIComponent(p.id)}`)
+        model = list?.ok ? String(list.body?.models?.[0] ?? '') : ''
+      }
+      if (!model) return failed(`${p.label} listed no models. Open the picker and choose one.`)
+      const saved = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: p.id, providers: { [p.id]: { baseUrl: p.baseUrl ?? '', model } } }) })
+      if (!saved?.ok) return failed('Could not switch model. Try again.')
+      agent.refreshStatus?.()
+      toast({ body: `Model: ${p.label} · ${model}`, uniqueID: 'modelcmd' })
+    } catch {
+      failed('Could not switch model. Try again.')
+    }
+  }
   const attach = async (picked) => {
     const got = await addFiles(files, picked)
     setFiles(got.files)
@@ -505,7 +537,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (
-    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen}>
+    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} />}
       drawer={files.length ? (
@@ -519,6 +551,8 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
       onChange={setValue}
       onSubmit={async (text) => {
         if (agent.demo) return
+        const command = modelCommand(text)
+        if (command) return switchModel(command.target)
         const hadTask = agent.activeId != null
         const message = withFiles(text, files)
         if (message.length > MESSAGE_LIMIT) {
@@ -540,7 +574,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
         <>
           {(agent.demo || (!agent.lost && (agent.running || agent.active?.canStop))) && <Spinner size="sm" label="Working" isLabelHidden />}
           {!agent.lost && agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
-          <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} />
+          <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} openSignal={openModel} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
         </>

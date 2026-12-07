@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { LOGOS } from './logos'
-import { buildRows, companyOf, searchRows, FREE, KEYED, LOCAL } from './models'
+import { buildRows, companyOf, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
   { id: 'flisk', label: 'Flisk inference' },
@@ -16,8 +16,9 @@ const catalog = [
   entry('opencode', 'OpenCode', 'deepseek-v4.1-flash', 'DeepSeek V4.1 Flash (OpenCode Zen)'),
   entry('openrouter', 'OpenRouter', '', 'OpenRouter'),
 ]
-const rows = buildRows(providers, catalog, [])
+const rows = buildRows(providers, catalog)
 const labels = (q: string) => searchRows(rows, q).map((r) => r.label)
+const labelsOf = (list: typeof rows, q: string) => searchRows(list, q).map((r) => r.label)
 
 test('logins on this computer come first, then free models, then the ones that need a key', () => {
   expect([...new Set(rows.map((r) => r.group))]).toEqual([LOCAL, FREE, KEYED])
@@ -35,11 +36,44 @@ test('search matches company names as well as model names, word by word', () => 
 })
 
 test('every row, and every provider in the rail, has a company logo', () => {
-  const oc = buildRows([{ id: 'opencode-go', label: 'OpenCode Go', hasKey: true }], [], ['glm-5.2', 'kimi-k3', 'qwen3.7-max', 'minimax-m3', 'vendor/unknown-1'])
-  for (const r of [...rows, ...oc]) {
+  const oc = buildRows([{ id: 'opencode-go', label: 'OpenCode Go', hasKey: true }], [], { 'opencode-go': ['glm-5.2', 'kimi-k3', 'qwen3.7-max', 'minimax-m3', 'vendor/unknown-1'] })
+  const nexus = buildRows([{ id: 'nexus', label: 'Nexus (Fireworks)', hasKey: true }], [], { nexus: ['auto'] })
+  for (const r of [...rows, ...oc, ...nexus]) {
     expect(LOGOS[r.company]).toBeDefined()
     if (r.kind !== 'local') expect(LOGOS[companyOf('', r.provider)]).toBeDefined()
   }
+})
+
+test('Nexus lists Fireworks models once its key is saved, and asks for the key before that', () => {
+  const withKey = buildRows([{ id: 'nexus', label: 'Nexus (Fireworks)', hasKey: true }], [], { nexus: ['auto', 'accounts/fireworks/models/llama-v3p3-70b-instruct'] })
+  expect(withKey.map((r) => r.id)).toEqual(['nexus/auto', 'nexus/accounts/fireworks/models/llama-v3p3-70b-instruct'])
+  expect(withKey[0]).toMatchObject({ provider: 'nexus', group: 'Nexus (Fireworks)', kind: 'use', company: 'nexus' })
+  expect(labelsOf(withKey, 'fireworks')).toHaveLength(2)
+  expect(withKey.find((r) => r.label.includes('llama'))).toMatchObject({ label: 'llama-v3p3-70b-instruct', company: 'meta', model: 'accounts/fireworks/models/llama-v3p3-70b-instruct' })
+  const noKey = buildRows([{ id: 'nexus', label: 'Nexus (Fireworks)', hasKey: false }], [])
+  expect(noKey).toEqual([expect.objectContaining({ id: 'add/nexus', kind: 'settings', company: 'nexus' })])
+})
+
+test('/model is a command only as the whole message', () => {
+  expect(modelCommand('  /model  ')).toEqual({ target: '' })
+  expect(modelCommand('/model nexus')).toEqual({ target: 'nexus' })
+  expect(modelCommand('/MODEL Fireworks')).toEqual({ target: 'Fireworks' })
+  expect(modelCommand('/modelling')).toBeNull()
+  expect(modelCommand('please /model nexus')).toBeNull()
+})
+
+test('a provider is found by its id or by a word of its label', () => {
+  const list = [
+    { id: 'flisk', label: 'Flisk inference' },
+    { id: 'nexus', label: 'Nexus (Fireworks)' },
+    { id: 'opencode-go', label: 'OpenCode Go' },
+  ]
+  expect(providerFor(list, 'nexus')?.id).toBe('nexus')
+  expect(providerFor(list, 'Fireworks')?.id).toBe('nexus')
+  expect(providerFor(list, 'opencode')?.id).toBe('opencode-go')
+  expect(providerFor(list, 'inference')?.id).toBe('flisk')
+  expect(providerFor(list, 'claude')).toBeNull()
+  expect(providerFor(list, '')).toBeNull()
 })
 
 test('attached text files travel inside the message', async () => {

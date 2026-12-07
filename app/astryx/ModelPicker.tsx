@@ -28,14 +28,17 @@ function Mark({ company, kind }) {
   )
 }
 
-export function ModelPicker({ label, onChanged, onOpenSettings }) {
+export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }) {
   const toast = useToast()
   const [isOpen, setOpen] = useState(false)
   const [status, setStatus] = useState(null)
   const [catalog, setCatalog] = useState(null)
-  const [ocModels, setOcModels] = useState(null)
+  // Each keyed provider's own model list (OpenCode Go, Nexus), by provider id.
+  const [providerModels, setProviderModels] = useState({})
   const [rail, setRail] = useState('all')
   const search = useRef(null)
+  // The composer's /model command opens this picker.
+  useEffect(() => { if (openSignal) setOpen(true) }, [openSignal])
   // The search field takes the focus, not the first provider in the rail.
   useEffect(() => {
     if (!isOpen) { setRail('all'); return }
@@ -53,13 +56,18 @@ export function ModelPicker({ label, onChanged, onOpenSettings }) {
     if (!catalog?.length) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
   }, [isOpen, status?.active])
   const providers = status?.providers ?? []
-  const oc = providers.find((p) => p.id === 'opencode-go')
+  // A provider with a saved key lists its models from its own /v1/models; Flisk's list comes from the catalog.
+  const keyed = providers.filter((p) => p.hasKey && !p.agent && p.id !== 'flisk')
   useEffect(() => {
-    if (!isOpen || ocModels || !oc?.hasKey) return
-    call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
-  }, [isOpen, oc?.hasKey])
+    if (!isOpen) return
+    for (const p of keyed) {
+      if (providerModels[p.id] !== undefined) continue
+      const save = (models) => setProviderModels((m) => ({ ...m, [p.id]: models }))
+      call(keyFetch, `/api/models?provider=${encodeURIComponent(p.id)}`).then((r) => save(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => save([]))
+    }
+  }, [isOpen, providers])
 
-  const rows = useMemo(() => buildRows(status?.providers ?? [], catalog ?? [], ocModels ?? []), [status, catalog, ocModels])
+  const rows = useMemo(() => buildRows(providers, catalog ?? [], providerModels), [status, catalog, providerModels])
   const value = status ? `${status.active}/${status.model}` : ''
   const current = rows.find((r) => r.id === value)
   const currentLabel = current?.label ?? status?.model ?? label ?? 'Model'
@@ -84,7 +92,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings }) {
     onChanged()
   }
 
-  const notice = catalog === null ? 'Loading models…' : !catalog.length ? 'Could not load the model list.' : oc?.hasKey && ocModels === null ? 'Loading models…' : ''
+  const notice = catalog === null ? 'Loading models…' : !catalog.length ? 'Could not load the model list.' : keyed.some((p) => providerModels[p.id] === undefined) ? 'Loading models…' : ''
   const rails = [...new Map(rows.map((r) => [r.provider, r])).values()]
   const palette = (
     <CommandPalette

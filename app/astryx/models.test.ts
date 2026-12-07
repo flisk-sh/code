@@ -45,7 +45,7 @@ test('every row, and every provider in the rail, has a company logo', () => {
 })
 
 test('Nexus lists Fireworks models once its key is saved, and asks for the key before that', () => {
-  const withKey = buildRows([{ id: 'nexus', label: 'Nexus (Fireworks)', hasKey: true }], [], { nexus: ['auto', 'accounts/fireworks/models/llama-v3p3-70b-instruct'] })
+  const withKey = buildRows([{ id: 'nexus', label: 'Nexus (Fireworks)', hasKey: true }], [], { nexus: ['auto', 'accounts/fireworks/models/auto', 'accounts/fireworks/models/llama-v3p3-70b-instruct'] })
   expect(withKey.map((r) => r.id)).toEqual(['nexus/auto', 'nexus/accounts/fireworks/models/llama-v3p3-70b-instruct'])
   expect(withKey[0]).toMatchObject({ provider: 'nexus', group: 'Nexus (Fireworks)', kind: 'use', company: 'nexus' })
   expect(labelsOf(withKey, 'fireworks')).toHaveLength(2)

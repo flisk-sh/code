@@ -81,9 +81,14 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], provid
   // Every other provider keeps its key here and lists its own models (OpenCode Go, Nexus). Flisk's list comes from its catalog.
   const keyed = providers.filter((x) => !x.agent && x.id !== 'flisk')
   for (const p of keyed.filter((x) => x.hasKey)) {
+    // Fireworks ids are paths ("accounts/fireworks/models/..."); the last part is the name a person reads. The same
+    // name can appear twice under different paths ("auto" and "accounts/fireworks/models/auto"), so the first wins.
+    const seen = new Set<string>()
     for (const m of providerModels[p.id] ?? []) {
-      // Fireworks ids are paths ("accounts/fireworks/models/..."); the last part is the name a person reads.
-      add({ id: `${p.id}/${m}`, label: m.slice(m.lastIndexOf('/') + 1), company: companyOf(m, p.id), group: p.label, provider: p.id, providerName: p.label, kind: 'use', model: m })
+      const label = m.slice(m.lastIndexOf('/') + 1)
+      if (seen.has(label)) continue
+      seen.add(label)
+      add({ id: `${p.id}/${m}`, label, company: companyOf(m, p.id), group: p.label, provider: p.id, providerName: p.label, kind: 'use', model: m })
     }
   }
   for (const m of catalog.filter((x) => !x.free)) {

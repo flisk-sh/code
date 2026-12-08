@@ -36,7 +36,7 @@ export function printed(result: string): { text: string; failed: boolean } {
   }
 }
 
-const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents' }
+const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
 
@@ -109,13 +109,38 @@ export function approvalPayload(taskId: string, call: { name: string; args: unkn
 
 const MAX_STEPS = 50
 const MAX_EARLIER_CHARS = 40_000
-const MAX_SUBAGENTS = 8
+const MAX_SUBAGENTS = 16
 const SUBAGENT_STEPS = 6
 const SUBAGENT_SYSTEM = [
   'You are one of several agents working at the same time. Only what you answer is returned to the agent that asked.',
   'Use the read tools you have (project files, git, maps, weather). You cannot write, run commands or start more agents.',
   'Find the answer from the tools, keep it under 200 words, and do not repeat the question.',
 ].join(' ')
+const MAX_WORKFLOW_CHARS = 20_000
+const MAX_WORKFLOW_AGENTS = 100
+const MAX_WORKFLOW_ACTIVE = 5
+const WORKFLOW_TIMEOUT_MS = 10 * 60 * 1000
+// eslint-disable-next-line @typescript-eslint/no-implied-eval -- the workflow body is plain JavaScript, run with only
+// the hooks it was given; the call is a 'write', so a person approves the script before this executes.
+const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>
+
+// The workflow-authoring skill's scripts start with `export const meta`. An AsyncFunction body cannot parse `export`,
+// so those statements are turned into plain declarations (or dropped) before compiling.
+function stripWorkflowExports(source: string): string {
+  return source
+    .replace(/^\s*export\s+default\s+/m, '')
+    .replace(/^\s*export\s+const\s+(meta|workflow)\b/gm, 'const $1')
+    .replace(/^\s*export\s+(async\s+)?function\s+/gm, '$1function ')
+    .replace(/^\s*export\s*\{[^}]*\}\s*;?\s*$/gm, '')
+}
+
+function safeJson(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return String(value)
+  }
+}
 const STOP_NOTES = {
   stopped: 'Stopped by you.',
   max_steps: `Paused at the limit of ${MAX_STEPS} steps for one message. Send "continue" to go on.`,
@@ -437,6 +462,7 @@ export class TaskAgent implements AgentSession {
           turnTaint = afterResult(turnTaint, call.name)
           // Fan-out works with any provider: it is a loop over the same chat function, not a Claude-only tool.
           if (call.name === 'subagents') return this.runSubagents(call, stopper.signal)
+          if (call.name === 'workflow') return this.runWorkflow(call, stopper.signal)
           const out = await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })
           if (call.name === 'web_fetch' || out.outsideRoot) this.outside = true
           return out.output
@@ -504,47 +530,116 @@ export class TaskAgent implements AgentSession {
   // tools, the same Stop, and the spawn/parent/done rows Parallel execution already draws for Claude's subagents.
   private async runSubagents(call: ProviderCall, signal: AbortSignal): Promise<string> {
     const args = (call.args ?? {}) as { tasks?: unknown }
-    const wanted = (Array.isArray(args.tasks) ? args.tasks : [])
-      .slice(0, MAX_SUBAGENTS)
+    const asked = Array.isArray(args.tasks) ? args.tasks : []
+    if (asked.length > MAX_SUBAGENTS) {
+      return JSON.stringify({ ok: false, error: `at most ${MAX_SUBAGENTS} tasks in one call; ${asked.length} were asked. Use the workflow tool for more, or send several calls.` })
+    }
+    const wanted = asked
       .map((t, i) => ({
         prompt: String((t as { prompt?: unknown })?.prompt ?? '').trim().slice(0, 4000),
         label: String((t as { label?: unknown })?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${i + 1}`,
       }))
       .filter((t) => t.prompt !== '')
     if (wanted.length === 0) return JSON.stringify({ ok: false, error: 'tasks: at least one prompt is required' })
-    const runOne = async (task: { prompt: string; label: string }, i: number): Promise<{ label: string; answer: string }> => {
-      const id = `${call.id}-${i}`
-      this.say({ role: 'tool', content: `Agent: ${task.label}`, spawn: id, detail: task.prompt, batch: call.id })
-      const uses = new Map<string, WireCall['function']>()
-      try {
-        const result = await runAgent({
-          chat: this.o.chat,
-          signal,
-          messages: [{ role: 'system', content: SUBAGENT_SYSTEM }, { role: 'user', content: task.prompt }],
-          maxSteps: SUBAGENT_STEPS,
-          tools: SUBAGENT_TOOLS,
-          execute: async (c) => (await this.exec({ id: c.id, name: c.name, args: c.args as Record<string, unknown> })).output,
-          onMessage: (m) => {
-            if (m.role === 'assistant') {
-              for (const c of (m as { tool_calls?: WireCall[] }).tool_calls ?? []) uses.set(c.id, c.function)
-              if (m.content) this.say({ role: 'assistant', content: m.content, parent: id })
-            } else if (m.role === 'tool' && m.tool_call_id) {
-              const f = uses.get(m.tool_call_id)
-              if (f) this.say({ ...resultRow(f, m.content), parent: id })
-            }
-          },
-        })
-        const answer = result.text.trim().slice(0, 4000)
-        this.say({ role: 'tool', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
-        return { label: task.label, answer }
-      } catch (err) {
-        const why = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
-        this.say({ role: 'tool', parent: id, done: 'error', detail: why })
-        return { label: task.label, answer: `error: ${why}` }
-      }
-    }
-    const agents = await Promise.all(wanted.map(runOne))
+    const agents = await Promise.all(wanted.map((task, i) => this.runSubagent(task, call.id, i, signal)))
     return JSON.stringify({ ok: true, agents })
+  }
+
+  // One nested agent: its own context, read-only tools, rows under `batch` so the page groups it with its siblings.
+  private async runSubagent(task: { prompt: string; label: string }, batch: string, index: number, signal: AbortSignal): Promise<{ label: string; answer: string }> {
+    const id = `${batch}-${index}`
+    this.say({ role: 'tool', content: `Agent: ${task.label}`, spawn: id, detail: task.prompt, batch })
+    const uses = new Map<string, WireCall['function']>()
+    try {
+      const result = await runAgent({
+        chat: this.o.chat,
+        signal,
+        messages: [{ role: 'system', content: SUBAGENT_SYSTEM }, { role: 'user', content: task.prompt }],
+        maxSteps: SUBAGENT_STEPS,
+        tools: SUBAGENT_TOOLS,
+        execute: async (c) => (await this.exec({ id: c.id, name: c.name, args: c.args as Record<string, unknown> })).output,
+        onMessage: (m) => {
+          if (m.role === 'assistant') {
+            for (const c of (m as { tool_calls?: WireCall[] }).tool_calls ?? []) uses.set(c.id, c.function)
+            if (m.content) this.say({ role: 'assistant', content: m.content, parent: id })
+          } else if (m.role === 'tool' && m.tool_call_id) {
+            const f = uses.get(m.tool_call_id)
+            if (f) this.say({ ...resultRow(f, m.content), parent: id })
+          }
+        },
+      })
+      const answer = result.text.trim().slice(0, 4000)
+      this.say({ role: 'tool', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
+      return { label: task.label, answer }
+    } catch (err) {
+      const why = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
+      this.say({ role: 'tool', parent: id, done: 'error', detail: why })
+      return { label: task.label, answer: `error: ${why}` }
+    }
+  }
+
+  // A dynamic workflow (ADR-138): the model writes a short script using the hooks the workflow-authoring skill
+  // describes, and this runs it. The plan lives in the script, so a 25-agent workflow is ~20 lines of tool call
+  // instead of a huge JSON blob that a model's output limit can cut in half. The call is class 'write', so a person
+  // approves the script before it runs (Autopilot may answer that card, per ADR-126).
+  private async runWorkflow(call: ProviderCall, signal: AbortSignal): Promise<string> {
+    const args = (call.args ?? {}) as { script?: unknown }
+    const script = typeof args.script === 'string' ? args.script : ''
+    if (script.trim() === '') return JSON.stringify({ ok: false, error: 'script: a JavaScript body is required' })
+    if (script.length > MAX_WORKFLOW_CHARS) return JSON.stringify({ ok: false, error: `script: at most ${MAX_WORKFLOW_CHARS} characters` })
+    const source = stripWorkflowExports(script)
+    let fn: (...a: unknown[]) => Promise<unknown>
+    try {
+      fn = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', source) as typeof fn
+    } catch (err) {
+      return JSON.stringify({ ok: false, error: `script does not compile: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}` })
+    }
+    let made = 0
+    let running = 0
+    const waiting: (() => void)[] = []
+    const slot = async <T>(work: () => Promise<T>): Promise<T> => {
+      if (running >= MAX_WORKFLOW_ACTIVE) await new Promise<void>((go) => waiting.push(go))
+      running++
+      try { return await work() } finally { running--; waiting.shift()?.() }
+    }
+    const agent = async (prompt: unknown, opts: { label?: unknown } = {}): Promise<string> => {
+      if (signal.aborted) throw new Error('stopped')
+      if (made >= MAX_WORKFLOW_AGENTS) throw new Error(`at most ${MAX_WORKFLOW_AGENTS} agents in one workflow`)
+      const task = {
+        prompt: String(prompt ?? '').trim().slice(0, 4000),
+        label: String(opts?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${made + 1}`,
+      }
+      if (task.prompt === '') throw new Error('agent(): a prompt is required')
+      const index = made++
+      return slot(() => this.runSubagent(task, call.id, index, signal)).then((r) => r.answer)
+    }
+    const parallel = async (thunks: unknown): Promise<unknown[]> => {
+      if (!Array.isArray(thunks)) return []
+      return Promise.all(thunks.map(async (t) => {
+        try { return await (t as () => unknown)() } catch { return null }
+      }))
+    }
+    const pipeline = async (items: unknown, ...stages: Array<(value: unknown, item: unknown, index: number) => unknown>): Promise<unknown[]> => {
+      const list = Array.isArray(items) ? items : []
+      return Promise.all(list.map(async (item, i) => {
+        let value: unknown = item
+        for (const stage of stages) {
+          try { value = await stage(value, item, i) } catch { return null }
+        }
+        return value
+      }))
+    }
+    const phase = (title: unknown) => this.say({ role: 'tool', content: `Phase: ${String(title ?? '').replace(/\s+/g, ' ').slice(0, 120)}` })
+    const log = (message: unknown) => this.say({ role: 'tool', content: String(message ?? '').replace(/\s+/g, ' ').slice(0, 300) })
+    const budget = { total: null as number | null, spent: () => 0, remaining: () => Infinity }
+    const timer = new Promise<never>((_, fail) => setTimeout(() => fail(new Error('the workflow ran over 10 minutes')), WORKFLOW_TIMEOUT_MS))
+    try {
+      const result = await Promise.race([fn(agent, parallel, pipeline, phase, log, undefined, budget), timer])
+      const text = typeof result === 'string' ? result : safeJson(result)
+      return JSON.stringify({ ok: true, agents: made, result: text.slice(0, 4000) })
+    } catch (err) {
+      return JSON.stringify({ ok: false, agents: made, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
+    }
   }
 
   // Takes the message back when there was no key to send it with (routes-agent.ts).

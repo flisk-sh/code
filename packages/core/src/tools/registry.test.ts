@@ -203,7 +203,7 @@ test('registry classes match ADR-103: R tools are read, the rest are write or sh
   for (const n of R_NAMES) expect(resolve(n)?.cls).toBe('read')
   for (const n of W_NAMES) expect(resolve(n)?.cls).not.toBe('read')
   expect(resolve('run_command')?.cls).toBe('shell')
-  expect(CATALOG.size).toBe(15)
+  expect(CATALOG.size).toBe(16)
 })
 
 test('unknown tool names resolve to null (default-deny)', () => {

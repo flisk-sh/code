@@ -21,4 +21,4 @@ Parallel execution worked only through Claude (this computer): the runtime grew 
 - Subagents cannot change anything, so they cannot collide with each other or skip an approval. A task that needs writes does those itself after the answers arrive.
 - The panel's "Parallel agents need Claude (this computer)" line is gone.
 - Token budget: each nested loop keeps the default request budget; the parent's context holds only the combined answer (capped at 4000 characters per agent).
-- Not a Workflow script runner: control flow stays with the parent model, not in JavaScript. A deterministic script runner remains out of scope.
+- Not a script runner itself: for plans too big for one tool call, or when order matters, use the `workflow` tool (ADR-138).

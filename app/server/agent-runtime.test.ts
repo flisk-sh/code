@@ -60,6 +60,52 @@ describe('subagents fan-out for any provider', () => {
     rmSync(data, { recursive: true, force: true })
   })
 
+  test('a workflow script fans out through parallel() and returns its result', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-wf-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-wf-data-'))
+    const script = [
+      "export const meta = { name: 'fan-out', description: 'two looks' }",
+      "phase('Go')",
+      "const answers = await parallel([1, 2].map((i) => () => agent('task ' + i, { label: 'A' + i })))",
+      "return answers.join(' | ')",
+    ].join('\n')
+    const wf = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w1', name: 'workflow', args: { script } }] })
+    const agent = new TaskAgent(
+      { chat: scripted([wf(), says('answer 1'), says('answer 2'), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending', autopilot: () => 'on' }, pollMs: 1 },
+      'task-wf',
+      'autopilot',
+    )
+    agent.append({ role: 'user', content: 'run a workflow' })
+    await agent.run()
+    const rows = agent.messages as Array<{ spawn?: string; batch?: string; done?: string; detail?: string; content: string }>
+    expect(rows.filter((m) => m.spawn).map((m) => m.batch)).toEqual(['w1', 'w1'])
+    expect(rows.filter((m) => m.spawn).every((m) => (m.detail ?? '').startsWith('task '))).toBe(true)
+    expect(rows.some((m) => m.content === 'Phase: Go')).toBe(true)
+    const history = (agent as unknown as { history: Array<{ tool_call_id?: string; content: string }> }).history
+    const result = history.find((m) => m.tool_call_id === 'w1')?.content ?? ''
+    expect(result).toContain('"ok":true')
+    expect(result).toContain('answer 1 | answer 2')
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
+  test('a workflow script that does not compile fails with a sentence, not a crash', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-wf2-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-wf2-data-'))
+    const wf = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w2', name: 'workflow', args: { script: 'this is not javascript(' } }] })
+    const agent = new TaskAgent(
+      { chat: scripted([wf(), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending', autopilot: () => 'on' }, pollMs: 1 },
+      'task-wf2',
+      'autopilot',
+    )
+    agent.append({ role: 'user', content: 'run it' })
+    await agent.run()
+    const history = (agent as unknown as { history: Array<{ tool_call_id?: string; content: string }> }).history
+    expect(history.find((m) => m.tool_call_id === 'w2')?.content).toContain('does not compile')
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
   test('a subagent gets reads only: a write call is refused', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-rt-fan2-root-'))
     const data = mkdtempSync(join(tmpdir(), 'agent-rt-fan2-data-'))

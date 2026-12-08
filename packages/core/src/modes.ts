@@ -39,6 +39,14 @@ export const TOOLS: readonly ToolDef[] = [
       required: ['tasks'],
     },
   },
+  {
+    // A dynamic workflow: plain JavaScript with agent()/parallel()/pipeline()/phase()/log(), as the
+    // workflow-authoring skill describes. A person approves the script before it runs.
+    name: 'workflow',
+    cls: 'write',
+    description: 'Run a JavaScript workflow script that fans out read-only agents with agent(prompt, {label}), parallel([thunks]), pipeline(items, ...stages), phase(title) and log(msg). The script is plain JavaScript (no import/export); it runs at most 100 agents, 5 at a time, for 10 minutes. Use for plans too big for one tool call, or when the order of work matters.',
+    parameters: P('script'),
+  },
   { name: 'read_file', cls: 'read', description: 'Read a file under the project root.', parameters: P('path') },
   { name: 'list_dir', cls: 'read', description: 'List a directory under the project root.', parameters: P('path') },
   { name: 'search', cls: 'read', description: 'Search project files for a text pattern.', parameters: P('pattern') },

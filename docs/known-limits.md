@@ -64,7 +64,7 @@ Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per strea
 
 ### Skills, MCP, subagents, hooks
 
-Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, which runs read-only agents at the same time (ADR-137). Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in the app, so its call is an approval card. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 

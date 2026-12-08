@@ -13,6 +13,26 @@ It asks before it writes or runs anything. By default it talks to flisk-inferenc
 git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bin/flisk-code.ts
 ```
 
+### Install on macOS
+
+The Mac app is a window around the same local server, with flisk-code compiled in — no Bun and no repo needed once it is built.
+
+```sh
+git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code
+./mac/build.sh --release          # builds "mac/build/Flisk Code.app" and "mac/build/Flisk-Code-macOS.zip"
+open "mac/build/Flisk Code.app"
+```
+
+Drag **Flisk Code.app** onto Applications to keep it, or keep `Flisk-Code-macOS.zip` to hand the app to someone else.
+
+The build is ad-hoc signed. The first time macOS may hold it back: right-click the app, choose **Open**, then **Open** again. After a download you can clear the flag instead:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"
+```
+
+To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for the build and run `mac/notarize.sh` ([details](mac/README.md)).
+
 **English** · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues) · [Discord](https://discord.gg/qMu5Xn8Kaq) · [Sponsor](https://github.com/sponsors/flisk-sh)
 
 <!-- SHIELD GROUP -->
@@ -38,6 +58,7 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
 <summary><kbd>Table of contents</kbd></summary>
 
 - [👋🏻 Getting Started & Join Our Community](#-getting-started--join-our-community)
+  - [Install on macOS](#install-on-macos)
   - [Prerequisites](#prerequisites)
   - [Quick start](#quick-start)
   - [Usage and start flags](#usage-and-start-flags)
@@ -72,9 +93,9 @@ flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a 
 
 ### Prerequisites
 
-- **Bun.** The repo does not pin a version; check yours with `bun --version`. Bun 1.4.4 passes the full suite.
+- **Bun.** To run from a checkout; the repo does not pin a version, and Bun 1.4.4 passes the full suite. The macOS app build uses Bun once and the app then needs nothing else.
 - **Node.js.** Only for `node scripts/check-budget.mjs`. The launcher itself runs on Bun.
-- **macOS or Linux.** `--open` uses `open` on macOS and `xdg-open` on Linux, and prints the URL elsewhere.
+- **macOS or Linux.** `--open` uses `open` on macOS and `xdg-open` on Linux, and prints the URL elsewhere. The app build needs macOS with the Xcode command-line tools (`swiftc`).
 
 ### Quick start
 

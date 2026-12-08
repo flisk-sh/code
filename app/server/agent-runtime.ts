@@ -84,7 +84,7 @@ export type ExternalTurn = (turn: ClaudeTurn) => Promise<string>
 
 export interface RuntimeOpts {
   /** The person's own skills folder (ADR-129). Unset: /name is sent as typed. */
-  skillsDir?: string
+  skillsDir?: string | string[]
   chat: ChatFn
   root: string
   dataDir: string

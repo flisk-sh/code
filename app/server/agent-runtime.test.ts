@@ -313,6 +313,22 @@ test('lists the skills with a one-line description', () => {
   expect(listSkills(join(dir, 'nope'))).toEqual([])
 })
 
+test('the project\'s skills are searched before the person\'s own', () => {
+  const project = mkdtempSync(join(tmpdir(), 'skills-project-'))
+  mkdirSync(join(project, 'fast'))
+  writeFileSync(join(project, 'fast', 'SKILL.md'), '---\nname: fast\ndescription: Project fast.\n---\n# Project fast\n')
+  mkdirSync(join(project, 'deploy'))
+  writeFileSync(join(project, 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: Ship it.\n---\n# Ship it\n')
+  const both = [project, dir]
+  expect(loadSkills('/fast', both)!.prompt).toContain('# Project fast')
+  expect(loadSkills('/fast', both)!.prompt).not.toContain('# Fast lane')
+  expect(loadSkills('/deploy', both)!.prompt).toContain('# Ship it')
+  // A skill that only the person's folder has still loads from there.
+  expect(loadSkills('/fast', [join(project, 'nope'), dir])!.prompt).toContain('# Fast lane')
+  expect(listSkills(both)).toContainEqual({ name: 'fast', description: 'Project fast.' })
+  expect(listSkills(both)).toContainEqual({ name: 'deploy', description: 'Ship it.' })
+})
+
 test('a to-do left in progress is not carried into the next turn', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-plan-'))
   let turns = 0

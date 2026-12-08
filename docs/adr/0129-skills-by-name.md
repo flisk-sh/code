@@ -10,8 +10,8 @@ The owner typed `/pr-fast-lane` in Flisk Code and nothing found it. Claude Code 
 
 ## Decision
 
-1. Each `/name` standing as its own word, anywhere in a message, loads `~/.claude/skills/name/SKILL.md` and sends its text to the model with that turn, at most 8 a message. It works for every model.
-2. The person's own folder, else `flisk-sh/flisk-skills` at one commit pinned in `app/server/skills.ts`. Their own wins a shared name. Never a skill from the project.
+1. Each `/name` standing as its own word, anywhere in a message, loads `<project>/.claude/skills/name/SKILL.md`, else `~/.claude/skills/name/SKILL.md`, and sends its text to the model with that turn, at most 8 a message. It works for every model. Claude Code's built-in skills are not files on disk and cannot be loaded.
+2. The project's folder first, then the person's own, else `flisk-sh/flisk-skills` at one commit pinned in `app/server/skills.ts`. A project skill wins a shared name (update 2026-12-08: project skills are read too, so the project sees the skills it ships).
 3. Only the text. Frontmatter is dropped, nothing is run, and the launch flags do not change.
 4. A remote skill is outside content (ADR-115): after one is loaded, the task allows no command by itself, neither an exact command allowed earlier nor Autopilot. The thread row names the repository and commit. Each file is capped at 20,000 bytes; the index and texts are read once and kept in memory.
 

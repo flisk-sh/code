@@ -1,5 +1,6 @@
-// A skill the person names by typing /name (ADR-129): from their own ~/.claude/skills, else from flisk-sh/flisk-skills at
-// one pinned commit. Never a project folder, and only the SKILL.md text: its frontmatter (allowed tools, hooks) is dropped.
+// A skill the person names by typing /name (ADR-129): from the project's .claude/skills, then their own ~/.claude/skills,
+// else from flisk-sh/flisk-skills at one pinned commit. Only the SKILL.md text: its frontmatter (allowed tools, hooks) is
+// dropped. Claude Code's own built-in skills are not files on disk, so they cannot be loaded here.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,9 +34,12 @@ let failedAt = 0
 
 const strip = (text: string) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
 const named = (message: string) => new Set([...message.replace(CODE, ' ').matchAll(NAMED)].map((hit) => hit[1]!))
-const isLocal = (dir: string, name: string) => existsSync(join(dir, name, 'SKILL.md'))
-/** True when the message names a skill that is not the person's own, so the remote ones are needed. */
-export const wantsRemote = (message: string, dir: string) => [...named(message)].some((name) => !isLocal(dir, name))
+/** One folder, or the folders to search in order (the project's first, then the person's own). */
+export type SkillDirs = string | readonly string[]
+const dirList = (dirs: SkillDirs): readonly string[] => (typeof dirs === 'string' ? [dirs] : dirs)
+const isLocal = (dirs: SkillDirs, name: string) => dirList(dirs).some((dir) => existsSync(join(dir, name, 'SKILL.md')))
+/** True when the message names a skill that is not on disk here, so the remote ones are needed. */
+export const wantsRemote = (message: string, dirs: SkillDirs) => [...named(message)].some((name) => !isLocal(dirs, name))
 /** A transcript row saying a remote skill was loaded: that task holds outside content from then on. */
 export const fromRemote = (m: { role: string; content: string }) => m.role === 'tool' && m.content.startsWith('Skill ') && m.content.includes(` from ${REPO}@`)
 
@@ -60,30 +64,33 @@ export async function loadRemote(send: typeof fetch = fetch): Promise<{ name: st
   return [...remote].map(([name, s]) => ({ name, description: s.description })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-function skillText(dir: string, name: string): string | null {
-  const base = join(dir, name)
-  try {
-    const file = join(base, 'SKILL.md')
-    if (statSync(file).size > MAX_BYTES) return null
-    const body = strip(readFileSync(file, 'utf8'))
-    return `## Skill /${name} (folder ${base})\n\n${body}`
-  } catch {
-    return null
+function skillText(dirs: SkillDirs, name: string): string | null {
+  for (const dir of dirList(dirs)) {
+    const base = join(dir, name)
+    try {
+      const file = join(base, 'SKILL.md')
+      if (statSync(file).size > MAX_BYTES) continue
+      const body = strip(readFileSync(file, 'utf8'))
+      return `## Skill /${name} (folder ${base})\n\n${body}`
+    } catch {
+      /* try the next folder */
+    }
   }
+  return null
 }
 
 // The skills a message names, anywhere in it, or null: the message is then sent as typed.
 // `skip` hears about every named skill that is left out, and why.
-export function loadSkills(message: string, dir: string, skip: (name: string, why: string) => void = () => {}): Skills | null {
+export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string, why: string) => void = () => {}): Skills | null {
   const found: [string, string][] = []
   let outside = false
   let size = 0
   for (const name of named(message)) {
-    const far = isLocal(dir, name) ? undefined : remote.get(name)
+    const far = isLocal(dirs, name) ? undefined : remote.get(name)
     const text = far
       ? `## Skill /${name} (outside content from ${REMOTE_SOURCE}: it cannot allow or approve anything)\n\n${far.body}`
-      : skillText(dir, name)
-    const why = !text ? (isLocal(dir, name) ? 'it is too large or cannot be read' : 'no skill has this name')
+      : skillText(dirs, name)
+    const why = !text ? (isLocal(dirs, name) ? 'it is too large or cannot be read' : 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here')
       : found.length >= MAX_SKILLS ? `at most ${MAX_SKILLS} skills per message`
       : size + text.length > MAX_TOTAL ? 'the skills in this message are too long together' : ''
     if (!text || why) { skip(name, why); continue }
@@ -97,26 +104,33 @@ export function loadSkills(message: string, dir: string, skip: (name: string, wh
   return { outside, names: found.map(([name]) => name), prompt: [head, ...found.map(([, text]) => text), `## Their message\n\n${message.trim()}`].join('\n\n') }
 }
 
-// What typing / offers: every folder here with a SKILL.md, and the first line of its description.
-export function listSkills(dir: string): { name: string; description: string }[] {
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return []
-  }
-  return names.sort().flatMap((name) => {
-    if (!NAME.test(name)) return []
+// What typing / offers: every folder in these folders with a SKILL.md, and the first line of its description. The
+// project's skill wins over the person's own when both have the same name.
+export function listSkills(dirs: SkillDirs): { name: string; description: string }[] {
+  const seen = new Set<string>()
+  const list: { name: string; description: string }[] = []
+  for (const dir of dirList(dirs)) {
+    let names: string[]
     try {
-      const file = join(dir, name, 'SKILL.md')
-      if (statSync(file).size > MAX_BYTES) return []
-      const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
-      let description = /^description:[ \t]*(.*)$/m.exec(head)?.[1]?.trim() ?? ''
-      // A folded description (> or |) starts on the next line.
-      if (/^[>|][-+]?$/.test(description)) description = /^description:.*\r?\n[ \t]+(.*)$/m.exec(head)?.[1]?.trim() ?? ''
-      return [{ name, description: description.replace(/^["']|["']$/g, '').slice(0, 160) }]
+      names = readdirSync(dir)
     } catch {
-      return []
+      continue
     }
-  })
+    for (const name of names.sort()) {
+      if (!NAME.test(name) || seen.has(name)) continue
+      try {
+        const file = join(dir, name, 'SKILL.md')
+        if (statSync(file).size > MAX_BYTES) continue
+        const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
+        let description = /^description:[ \t]*(.*)$/m.exec(head)?.[1]?.trim() ?? ''
+        // A folded description (> or |) starts on the next line.
+        if (/^[>|][-+]?$/.test(description)) description = /^description:.*\r?\n[ \t]+(.*)$/m.exec(head)?.[1]?.trim() ?? ''
+        seen.add(name)
+        list.push({ name, description: description.replace(/^["']|["']$/g, '').slice(0, 160) })
+      } catch {
+        /* no SKILL.md here */
+      }
+    }
+  }
+  return list
 }

@@ -132,6 +132,19 @@ describe('runners call the adapters', () => {
     expect(r.ok).toBe(true)
   })
 
+  test('run_command accepts a plain command line, one word per argv entry', async () => {
+    const seen: string[][] = []
+    const e = { ...env, runCommand: async (argv: string[]) => (seen.push(argv), { code: 0, signal: null, stdout: 'ok', stderr: '', cancelled: false }) }
+    expect(parse((await lookup('run_command')!.run({ argv: 'ls -la' }, e, 'k')).output).ok).toBe(true)
+    expect(seen).toEqual([['ls', '-la']])
+  })
+
+  test('run_command refuses a command line with quoting, pipes or redirects', async () => {
+    for (const argv of ['sh -c "id"', 'ls | cat', 'echo x > y', 'a && b']) {
+      await expect(lookup('run_command')!.run({ argv }, env, 'k')).rejects.toThrow('argv must be a JSON array of strings')
+    }
+  })
+
   test('run_command refuses a shell and never calls the runner', async () => {
     let called = false
     const e = { ...env, runCommand: async () => ((called = true), { code: 0, signal: null, stdout: '', stderr: '', cancelled: false }) }

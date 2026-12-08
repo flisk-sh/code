@@ -57,14 +57,17 @@ function optStr(a: ToolArgs, k: string, dflt: string): string {
 
 const json = (v: unknown): ToolRun => ({ output: JSON.stringify(v) })
 
-// argv arrives as an array or as a JSON string of an array (the schema types every argument as a string).
+// argv arrives as an array, a JSON string of an array, or a plain command line ("pwd", "ls -la") as some models send
+// it. No shell runs a command line: each word becomes one argv entry, and anything with quoting, pipes or redirects
+// is refused rather than guessed.
 function parseArgv(v: unknown): string[] {
   let arr: unknown = v
   if (typeof v === 'string') {
     try {
       arr = JSON.parse(v)
     } catch {
-      throw new ToolError('invalid', 'argv must be a JSON array of strings')
+      if (!/^[\w@%+=:,./~-]+(?:\s+[\w@%+=:,./~-]+)*$/.test(v.trim())) throw new ToolError('invalid', 'argv must be a JSON array of strings')
+      arr = v.trim().split(/\s+/)
     }
   }
   if (!Array.isArray(arr) || !arr.every((x) => typeof x === 'string')) {

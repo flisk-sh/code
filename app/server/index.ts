@@ -20,7 +20,7 @@ import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, lo
 
 export interface Deps {
   keyPath?: string
-  skillsDir?: string
+  skillsDir?: string | string[]
   dataDir?: string
   baseUrl?: string
   model?: string
@@ -100,7 +100,8 @@ export function start(port = 0, deps: Deps = {}) {
         knownKeys: () => savedKeys(),
       })
     : null
-  const skillsDir = deps.skillsDir ?? join(homedir(), '.claude', 'skills')
+  // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
+  const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
   const keyPaths = [...new Set([keyPath, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
   const savedKeys = (): string[] => keyPaths.flatMap((path) => {

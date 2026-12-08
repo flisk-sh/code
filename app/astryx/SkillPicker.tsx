@@ -154,7 +154,7 @@ export function SkillMenu({ value, forced, setForced, onCommand, children }) {
                 <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
               </div>
             ))}
-            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills in ~/.claude/skills.'}</p>}
+            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills in the project’s .claude/skills or ~/.claude/skills.'}</p>}
           </div>
         </div>
       )}

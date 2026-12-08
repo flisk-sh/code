@@ -2,7 +2,7 @@
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
 import { fromRemote, loadSkills } from './skills'
-import { loadThreads, saveThread, threadStamp, type Thread } from './threads'
+import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
@@ -202,6 +202,8 @@ export class TaskAgent implements AgentSession {
   private effort: Effort | undefined
   private title: string | undefined
   private archived = false
+  private pinnedTask = false
+  private deleted = false
   // Exact commands the person allowed for this task. In memory only: a restart forgets them.
   private readonly grants = new Set<string>()
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
@@ -249,6 +251,7 @@ export class TaskAgent implements AgentSession {
     this.createdAt = saved.createdAt
     this.title = saved.title
     this.archived = saved.archived === true
+    this.pinnedTask = saved.pinned === true
     this.outside = saved.outside === true
     this.stamp = saved.stamp ?? null
     Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started })
@@ -280,7 +283,7 @@ export class TaskAgent implements AgentSession {
 
   // Writes the thread. A save that fails does not end the turn, and the thread says so.
   private keep(): void {
-    if (!this.o.keepThreads || !this.goal) return
+    if (!this.o.keepThreads || !this.goal || this.deleted) return
     try {
       // Another window on the same data folder wrote this task. Its file stays; this copy gets its own.
       const onDisk = threadStamp(this.o.dataDir, this.fileId)
@@ -294,7 +297,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, outside: this.outside, ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -369,12 +372,19 @@ export class TaskAgent implements AgentSession {
     this.effort = effort
   }
 
-  meta(): { title?: string; archived: boolean } {
-    return { ...(this.title ? { title: this.title } : {}), archived: this.archived }
+  // The thread's file goes for good, and nothing writes it again.
+  remove(): void {
+    this.deleted = true
+    deleteThread(this.o.dataDir, this.fileId)
+  }
+
+  meta(): { title?: string; archived: boolean; pinned?: boolean } {
+    return { ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
   }
 
   // An empty title takes the name away.
-  setMeta(patch: { title?: string; archived?: boolean }): void {
+  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean }): void {
+    if (patch.pinned !== undefined) this.pinnedTask = patch.pinned
     if (patch.title !== undefined) this.title = patch.title || undefined
     if (patch.archived !== undefined) this.archived = patch.archived
     this.keep()

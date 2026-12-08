@@ -12,6 +12,7 @@ import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMe
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
+import { ContextMenu } from '@astryxdesign/core/ContextMenu'
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu'
 import { Icon } from '@astryxdesign/core/Icon'
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout'
@@ -108,7 +109,7 @@ import { SkillMenu } from './SkillPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, matchPath, plural, ranCommands, shellLines, timed, toolCalls, turns } from '../web/model.js'
+import { agentState, matchPath, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows } from '../web/model.js'
 import { agentCalls, Agents, Calls, Checklist, Mark, reveal, Steps, Terminal, Took } from './Steps'
 import { useOfferParallel, Working } from './Live'
 import { Actions, BranchGlyph, Pinned, useReadAloud } from './Actions'
@@ -158,27 +159,60 @@ function Delta({ added, removed }) {
   )
 }
 
-function TaskItem({ task, onSelect }) {
+function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   return (
+    <ContextMenu label={`Actions for ${task.title}`} items={menu} onOpenChange={(open) => open && onMenu(task.id)}>
     <SideNavItem
-      className="fl-task"
+      className={picked ? 'fl-task is-picked' : 'fl-task'}
+      aria-description={picked ? 'In the selection' : task.pinned ? 'Pinned' : undefined}
+      onDoubleClick={() => onRename(task)}
       label={task.title}
       href="#"
       isSelected={task.active}
       icon={task.waiting ? <StatusDot variant="warning" label="Waiting for you" /> : task.working ? <Spinner size="sm" label="Running" isLabelHidden /> : task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
-        onSelect(task.id)
+        onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.time}</Text>}
+      endContent={<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text>}
     />
+    </ContextMenu>
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, handleRef }) {
+function Rail({ agent, onNewTask, onOpenKey, onSkills, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   const groups = groupByProject(agent.tasks.filter((t) => t.archived === archived).map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
+  // Rows picked with Shift or Cmd. The menu on one of them acts on all of them.
+  const [picked, setPicked] = useState([])
+  const anchor = useRef(null)
+  const rows = groups.flatMap(([, items]) => items)
+  const ids = rows.map((t) => t.id)
+  const chosen = picked.filter((id) => ids.includes(id))
+  const pick = (id, keys) => {
+    const next = pickRows(ids, chosen, anchor.current ?? agent.activeId, id, keys)
+    anchor.current = next.anchor
+    setPicked(next.picked)
+    if (!keys.shift && !keys.toggle) agent.select(id)
+  }
+  const menu = (task) => {
+    const on = chosen.includes(task.id) ? rows.filter((t) => chosen.includes(t.id)) : [task]
+    const many = on.length > 1 ? ` ${on.length} tasks` : ''
+    const pin = !on.every((t) => t.pinned)
+    const change = async (patch) => {
+      setPicked([])
+      for (const t of on) await agent.update(t.id, patch)
+    }
+    return [
+      ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }]),
+      { label: `${pin ? 'Pin' : 'Unpin'}${many}`, isDisabled: agent.demo, onClick: () => change({ pinned: pin }) },
+      { label: `${archived ? 'Unarchive' : 'Archive'}${many}`, isDisabled: agent.demo, onClick: () => change({ archived: !archived }) },
+      { label: `Delete${many}`, isDisabled: agent.demo, onClick: () => onDelete(on) },
+    ]
+  }
+  // A right click outside the selection drops it.
+  const onMenu = (id) => { if (!chosen.includes(id)) setPicked([]) }
   return (
     <SideNav
       handleRef={handleRef}
@@ -212,7 +246,7 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, handleRef }) {
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
             <VStack gap={0.5}>
               {items.map((t) => (
-                <TaskItem key={t.id} task={t} onSelect={agent.select} />
+                <TaskItem key={t.id} task={t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
               ))}
             </VStack>
           </SideNavItem>
@@ -1142,6 +1176,16 @@ export function App() {
         agent.undoAll()
       },
     })
+  const deleteTasks = (list) =>
+    confirm.show({
+      title: list.length > 1 ? `Delete ${list.length} tasks?` : `Delete "${list[0].title}"?`,
+      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. Your files stay as they are.`,
+      actionLabel: 'Delete',
+      onAction: () => {
+        confirm.hide()
+        agent.remove(list.map((t) => t.id))
+      },
+    })
   // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
   const newTask = () => {
     setWide(false)
@@ -1160,7 +1204,7 @@ export function App() {
   }, [agent.select])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar

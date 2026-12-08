@@ -36,8 +36,10 @@ export interface AgentSession {
   /** How hard the model should think, from now on. */
   setEffort?(effort: Effort): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { title?: string; archived: boolean }
-  setMeta?(patch: { title?: string; archived?: boolean }): void
+  meta?(): { title?: string; archived: boolean; pinned?: boolean }
+  setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
+  /** Deletes what was saved of the task. */
+  remove?(): void
   /** When the last message was written, or when the task was made. */
   updatedAt?(): number
   /** The plan the agent keeps, when it has one. */
@@ -200,12 +202,20 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   }
 
   async function editTask(task: TaskRecord, req: Request): Promise<Response> {
-    const { title, archived } = await readJson(req)
-    if (title === undefined && archived === undefined) throw new InputError('title or archived is required')
+    const { title, archived, pinned } = await readJson(req)
+    if (title === undefined && archived === undefined && pinned === undefined) throw new InputError('title, archived or pinned is required')
+    if (pinned !== undefined && typeof pinned !== 'boolean') throw new InputError('pinned must be true or false')
     if (title !== undefined && (typeof title !== 'string' || title.length > MAX_TITLE_CHARS)) throw new InputError(`title must be text of at most ${MAX_TITLE_CHARS} characters`)
     if (archived !== undefined && typeof archived !== 'boolean') throw new InputError('archived must be true or false')
-    task.session.setMeta?.({ title: title?.trim(), archived })
+    task.session.setMeta?.({ title: title?.trim(), archived, pinned })
     return json(summary(task))
+  }
+
+  function deleteTask(task: TaskRecord): Response {
+    if (task.turns > 0 || task.session.busy?.()) return json({ error: 'This task is still working. Press Stop first.', code: 'busy' }, 409)
+    task.session.remove?.()
+    tasks.delete(task.id)
+    return json({ ok: true })
   }
 
   async function createTask(req: Request): Promise<Response> {
@@ -396,9 +406,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (taskMatch) {
-        if (req.method !== 'POST') return notAllowed()
+        if (req.method !== 'POST' && req.method !== 'DELETE') return notAllowed()
         const task = lookup(taskMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)
+        if (req.method === 'DELETE') return deleteTask(task)
         return await editTask(task, req)
       }
       if (pathname === '/api/diff') return diffRoute(req, searchParams)

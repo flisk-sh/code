@@ -356,6 +356,10 @@ describe('/api/tasks/:id/fork and /pin', () => {
       expect((await call(`/api/tasks/task-1/${path}`, 'POST', body)).status).toBe(400)
     }
     expect((await call('/api/tasks/task-1/fork')).status).toBe(405)
+    expect(await (await call('/api/tasks/task-2', 'POST', { pinned: true })).json()).toMatchObject({ id: 'task-2' })
+    expect((await call('/api/tasks/task-2', 'POST', { pinned: 'yes' })).status).toBe(400)
+    expect((await call('/api/tasks/task-2', 'DELETE')).status).toBe(200)
+    expect((await call('/api/tasks/task-2', 'DELETE')).status).toBe(404)
     expect((await call('/api/tasks/nope/pin', 'POST', { index: 0, pinned: true })).status).toBe(404)
 
     const turn = call('/api/tasks/task-1/messages', 'POST', { content: 'more' })

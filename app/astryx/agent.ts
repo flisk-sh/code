@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getChanges, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask } from '../web/api.js'
+import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getChanges, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -433,6 +433,23 @@ export function useAgent() {
     },
     [refresh, select],
   )
+  // One at a time, so one that is refused (still working) does not stop the others.
+  const remove = useCallback(async (ids) => {
+    if (DEMO) return
+    let failed
+    for (const id of ids) {
+      try {
+        await deleteTask(fetchImpl, id)
+        const { [id]: _gone, ...rest } = queuesRef.current
+        setQueue(rest)
+        if (activeRef.current === id) select(null)
+      } catch (err) {
+        failed = err
+      }
+    }
+    await refresh()
+    if (failed) setNotice(describeError(failed))
+  }, [refresh, select])
   // Fork opens the new task; Pin shows with the next poll. `index` is the message's place in the transcript.
   const mark = useCallback(async (change) => {
     const id = activeRef.current
@@ -531,11 +548,12 @@ export function useAgent() {
       stop,
       stopThread,
       update,
+      remove,
       fileDiff,
       branchChanges,
       branchDiff,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, fileDiff, branchChanges, branchDiff, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, clearNotice],
   )
 }

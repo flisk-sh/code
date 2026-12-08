@@ -67,6 +67,8 @@ nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-seco
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
 .fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-left: 17px; }
 .fl-task > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-task { user-select: none; }
+.fl-task.is-picked { background: color-mix(in srgb, var(--color-text-secondary) 22%, transparent); }
 
 /* Thread */
 .fl-main [role="log"] article { max-width: 100%; width: 100%; font-size: 0.95em; }

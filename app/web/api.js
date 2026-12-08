@@ -39,6 +39,7 @@ export function toTask(summary) {
     ...(summary?.working === true ? { working: true } : {}),
     ...(summary?.waiting === true ? { waiting: true } : {}),
     ...(summary?.archived === true ? { archived: true } : {}),
+    ...(summary?.pinned === true ? { pinned: true } : {}),
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
   }
 }
@@ -104,6 +105,11 @@ export function sendMessage(fetchImpl, taskId, content, effort, images) {
 // Renames ({ title }) or archives ({ archived }) a task.
 export function updateTask(fetchImpl, taskId, patch) {
   return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}`, { method: 'POST', body: JSON.stringify(patch) }).then(must)
+}
+
+// Deletes a task and its saved thread. Files the task changed stay as they are.
+export function deleteTask(fetchImpl, taskId) {
+  return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' }).then(must)
 }
 
 // Unified diff of one file the task changed: before the task, against now.

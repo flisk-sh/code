@@ -56,11 +56,27 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         working: t.working === true,
         waiting: t.waiting === true,
         archived: t.archived === true,
+        pinned: t.pinned === true,
         updatedAt,
         time: relativeTime(updatedAt, now),
       }
     })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .sort((a, b) => b.pinned - a.pinned || b.updatedAt - a.updatedAt)
+}
+
+// The sidebar's selection after a click. Shift takes every row from the anchor to this one, Cmd or Ctrl adds or
+// drops one. `ids` are the rows in the order shown.
+export function pickRows(ids, picked, anchor, id, { shift = false, toggle = false } = {}) {
+  const from = ids.indexOf(anchor)
+  if (shift && from >= 0) {
+    const to = ids.indexOf(id)
+    return { picked: ids.slice(Math.min(from, to), Math.max(from, to) + 1), anchor }
+  }
+  if (toggle) {
+    const start = picked.length || from < 0 ? picked : [anchor]
+    return { picked: start.includes(id) ? start.filter((p) => p !== id) : [...start, id], anchor: id }
+  }
+  return { picked: [], anchor: id }
 }
 
 // Messages are { role, content } from Session.messages. Consecutive tool messages fold into one steps group.

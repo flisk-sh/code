@@ -1,6 +1,6 @@
 // Threads kept on disk, one file per task under <dataDir>/threads, so closing or restarting Flisk Code loses
 // nothing (ADR-131). Written on every transcript change. A file that cannot be read is logged, skipped and left in place.
-import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Goal } from '../../packages/core/src/goal'
 import { writeAtomic } from '../../packages/core/src/journal'
@@ -22,6 +22,8 @@ export interface Thread {
   /** The name the person gave it. */
   title?: string
   archived?: boolean
+  /** Kept at the top of the task list. */
+  pinned?: boolean
   /** Content from outside the project reached this task (ADR-132). */
   outside?: boolean
 }
@@ -39,6 +41,10 @@ export function saveThread(dataDir: string, t: Thread): void {
   if (!ID.test(t.id)) return
   mkdirSync(folder(dataDir), { recursive: true, mode: 0o700 })
   writeAtomic(join(folder(dataDir), `${t.id}.json`), JSON.stringify(t), 0o600)
+}
+
+export function deleteThread(dataDir: string, id: string): void {
+  if (ID.test(id)) rmSync(join(folder(dataDir), `${id}.json`), { force: true })
 }
 
 export function loadThreads(dataDir: string, root: string): (Thread & { stamp: string | null })[] {
@@ -69,7 +75,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
         messages.push({ role: 'assistant', content: 'Flisk Code closed while this was running. Send a message to continue.' })
       }
-      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, outside: t.outside === true })
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true })
     } catch {
       // The name only: a parse error can quote the content.
       console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)

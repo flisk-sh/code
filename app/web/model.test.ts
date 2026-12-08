@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
+import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -582,4 +582,13 @@ test('a time is said only when it is known, and a reply is read aloud without it
 test('a running command carries its description to the live line', () => {
   const rows = transcriptRows([{ role: 'user', content: 'go' }, { role: 'tool', content: 'Ran sleep 99', call: 'c1', about: 'Wait for CI', at: 5000 }])
   expect(liveWork(rows).running[0]).toMatchObject({ name: 'sleep 99', about: 'Wait for CI' })
+})
+
+test('shift picks a range, cmd toggles, a plain click clears; pinned rows come first', () => {
+  const ids = ['a', 'b', 'c', 'd']
+  expect(pickRows(ids, [], 'c', 'a', { shift: true })).toEqual({ picked: ['a', 'b', 'c'], anchor: 'c' })
+  expect(pickRows(ids, [], 'a', 'c', { toggle: true })).toEqual({ picked: ['a', 'c'], anchor: 'c' })
+  expect(pickRows(ids, ['a', 'c'], 'c', 'a', { toggle: true }).picked).toEqual(['c'])
+  expect(pickRows(ids, ['a', 'c'], 'c', 'b')).toEqual({ picked: [], anchor: 'b' })
+  expect(sidebarTasks([{ id: 'new', updatedAt: 2 }, { id: 'old', updatedAt: 1, pinned: true }]).map((t) => t.id)).toEqual(['old', 'new'])
 })

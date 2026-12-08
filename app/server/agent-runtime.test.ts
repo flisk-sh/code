@@ -33,6 +33,57 @@ function scripted(replies: Reply[]): ChatFn {
 
 const taintOf = (agent: TaskAgent): TaintState => (agent as unknown as { taint: TaintState }).taint
 
+describe('subagents fan-out for any provider', () => {
+  test('two tasks run as their own loops and report back together', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-fan-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-fan-data-'))
+    const fan = (): Reply => ({
+      text: '',
+      model: 'test',
+      toolCalls: [{ id: 's1', name: 'subagents', args: { tasks: [{ prompt: 'look one', label: 'One' }, { prompt: 'look two', label: 'Two' }] } }],
+    })
+    const agent = new TaskAgent(
+      { chat: scripted([fan(), says('answer A'), says('answer B'), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
+      'task-fan',
+      'ask',
+    )
+    agent.append({ role: 'user', content: 'run two agents' })
+    await agent.run()
+    const rows = agent.messages as Array<{ spawn?: string; done?: string; detail?: string; parent?: string; tool_call_id?: string; content: string; batch?: string }>
+    expect(rows.filter((m) => m.spawn)).toHaveLength(2)
+    expect(rows.filter((m) => m.spawn).every((m) => m.batch === 's1')).toBe(true)
+    expect(rows.filter((m) => m.done).map((m) => [m.done, m.detail])).toEqual([['ok', 'answer A'], ['ok', 'answer B']])
+    const history = (agent as unknown as { history: Array<{ tool_call_id?: string; content: string }> }).history
+    expect(history.find((m) => m.tool_call_id === 's1')?.content).toContain('answer A')
+    expect(rows.find((m) => m.content === 'final')).toBeDefined()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
+  test('a subagent gets reads only: a write call is refused', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-fan2-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-fan2-data-'))
+    const fan = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 's2', name: 'subagents', args: { tasks: [{ prompt: 'write a file' }] } }] })
+    const tryWrite = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w1', name: 'write_file', args: { path: 'x.txt', content: 'hi' } }] })
+    const agent = new TaskAgent(
+      { chat: scripted([fan(), tryWrite(), says('could not write'), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
+      'task-fan2',
+      'ask',
+    )
+    agent.append({ role: 'user', content: 'run one agent' })
+    await agent.run()
+    let exists = true
+    try {
+      readFileSync(join(root, 'x.txt'))
+    } catch {
+      exists = false
+    }
+    expect(exists).toBe(false)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+})
+
 describe('TaskAgent taint across turns', () => {
   test('a tainted first turn keeps taint in the second turn', async () => {
     const agent = new TaskAgent(

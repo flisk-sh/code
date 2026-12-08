@@ -5,7 +5,7 @@ const names = (s: { name: string }[]) => s.map((t) => t.name)
 
 test('the model is offered every tool, with no internal class field', () => {
   expect(names(schemasFor())).toEqual(TOOLS.map((t) => t.name))
-  expect(schemasFor().length).toBe(14)
+  expect(schemasFor().length).toBe(15)
   for (const s of schemasFor()) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
 })
 

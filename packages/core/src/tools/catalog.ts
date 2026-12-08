@@ -16,6 +16,28 @@ const P = (...keys: string[]) => ({
 // Class 'read' is R: never mutates files, network or child processes.
 // Everything else is W; run_command is 'shell' and is carded or denied like W.
 const ENTRIES: readonly ToolEntry[] = [
+  {
+    name: 'subagents',
+    cls: 'read',
+    description: 'Run several independent agents at once. Each task gets its own context and read-only tools (files, git, maps, weather); answers come back together. Use for parallel research or when one answer needs several independent looks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              prompt: { type: 'string', description: 'What this one agent should find out or do.' },
+              label: { type: 'string', description: 'A few words for the transcript.' },
+            },
+            required: ['prompt'],
+          },
+        },
+      },
+      required: ['tasks'],
+    },
+  },
   { name: 'read_file', cls: 'read', description: 'Read a file under the project root.', parameters: P('path') },
   { name: 'list_dir', cls: 'read', description: 'List a directory under the project root.', parameters: P('path') },
   { name: 'search', cls: 'read', description: 'Search project files for a text pattern.', parameters: P('pattern') },

@@ -16,6 +16,29 @@ const P = (...keys: string[]) => ({
 
 // Class R is read-only (auto). Everything else is W; run_command is 'shell'.
 export const TOOLS: readonly ToolDef[] = [
+  {
+    // Fan-out for any provider: each task gets its own context and runs at the same time as its siblings.
+    name: 'subagents',
+    cls: 'read',
+    description: 'Run several independent agents at once. Each task gets its own context and read-only tools (files, git, maps, weather); answers come back together. Use for parallel research or when one answer needs several independent looks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              prompt: { type: 'string', description: 'What this one agent should find out or do.' },
+              label: { type: 'string', description: 'A few words for the transcript.' },
+            },
+            required: ['prompt'],
+          },
+        },
+      },
+      required: ['tasks'],
+    },
+  },
   { name: 'read_file', cls: 'read', description: 'Read a file under the project root.', parameters: P('path') },
   { name: 'list_dir', cls: 'read', description: 'List a directory under the project root.', parameters: P('path') },
   { name: 'search', cls: 'read', description: 'Search project files for a text pattern.', parameters: P('pattern') },
@@ -32,6 +55,9 @@ export const TOOLS: readonly ToolDef[] = [
 export function schemasFor(tools: readonly ToolDef[] = TOOLS): ToolSpec[] {
   return tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
 }
+
+/** What a subagent may use: reads only, never writes, commands or another fan-out. */
+export const SUBAGENT_TOOLS: readonly ToolDef[] = TOOLS.filter((t) => t.cls === 'read' && t.name !== 'subagents')
 
 // Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config),
 // root .github/** (CI workflows), and .claude/** and .mcp.json (agent configuration). Input is a project-relative path. Case-insensitive, like the default APFS volume.

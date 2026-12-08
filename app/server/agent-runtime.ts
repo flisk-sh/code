@@ -16,7 +16,7 @@ import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
 import { redact } from '../../packages/core/src/redact'
 import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
-import { TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
+import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
@@ -36,7 +36,7 @@ export function printed(result: string): { text: string; failed: boolean } {
   }
 }
 
-const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran' }
+const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents' }
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
 
@@ -109,6 +109,13 @@ export function approvalPayload(taskId: string, call: { name: string; args: unkn
 
 const MAX_STEPS = 50
 const MAX_EARLIER_CHARS = 40_000
+const MAX_SUBAGENTS = 8
+const SUBAGENT_STEPS = 6
+const SUBAGENT_SYSTEM = [
+  'You are one of several agents working at the same time. Only what you answer is returned to the agent that asked.',
+  'Use the read tools you have (project files, git, maps, weather). You cannot write, run commands or start more agents.',
+  'Find the answer from the tools, keep it under 200 words, and do not repeat the question.',
+].join(' ')
 const STOP_NOTES = {
   stopped: 'Stopped by you.',
   max_steps: `Paused at the limit of ${MAX_STEPS} steps for one message. Send "continue" to go on.`,
@@ -428,6 +435,8 @@ export class TaskAgent implements AgentSession {
         execute: async (call) => {
           // Here and not from the result, so a turn that fails later stays tainted.
           turnTaint = afterResult(turnTaint, call.name)
+          // Fan-out works with any provider: it is a loop over the same chat function, not a Claude-only tool.
+          if (call.name === 'subagents') return this.runSubagents(call, stopper.signal)
           const out = await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })
           if (call.name === 'web_fetch' || out.outsideRoot) this.outside = true
           return out.output
@@ -489,6 +498,53 @@ export class TaskAgent implements AgentSession {
     const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
     this.history.push(note)
     this.say(note)
+  }
+
+  // Fan-out for every provider (ADR-137): each task is its own loop over the same chat function, with read-only
+  // tools, the same Stop, and the spawn/parent/done rows Parallel execution already draws for Claude's subagents.
+  private async runSubagents(call: ProviderCall, signal: AbortSignal): Promise<string> {
+    const args = (call.args ?? {}) as { tasks?: unknown }
+    const wanted = (Array.isArray(args.tasks) ? args.tasks : [])
+      .slice(0, MAX_SUBAGENTS)
+      .map((t, i) => ({
+        prompt: String((t as { prompt?: unknown })?.prompt ?? '').trim().slice(0, 4000),
+        label: String((t as { label?: unknown })?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${i + 1}`,
+      }))
+      .filter((t) => t.prompt !== '')
+    if (wanted.length === 0) return JSON.stringify({ ok: false, error: 'tasks: at least one prompt is required' })
+    const runOne = async (task: { prompt: string; label: string }, i: number): Promise<{ label: string; answer: string }> => {
+      const id = `${call.id}-${i}`
+      this.say({ role: 'tool', content: `Agent: ${task.label}`, spawn: id, detail: task.prompt, batch: call.id })
+      const uses = new Map<string, WireCall['function']>()
+      try {
+        const result = await runAgent({
+          chat: this.o.chat,
+          signal,
+          messages: [{ role: 'system', content: SUBAGENT_SYSTEM }, { role: 'user', content: task.prompt }],
+          maxSteps: SUBAGENT_STEPS,
+          tools: SUBAGENT_TOOLS,
+          execute: async (c) => (await this.exec({ id: c.id, name: c.name, args: c.args as Record<string, unknown> })).output,
+          onMessage: (m) => {
+            if (m.role === 'assistant') {
+              for (const c of (m as { tool_calls?: WireCall[] }).tool_calls ?? []) uses.set(c.id, c.function)
+              if (m.content) this.say({ role: 'assistant', content: m.content, parent: id })
+            } else if (m.role === 'tool' && m.tool_call_id) {
+              const f = uses.get(m.tool_call_id)
+              if (f) this.say({ ...resultRow(f, m.content), parent: id })
+            }
+          },
+        })
+        const answer = result.text.trim().slice(0, 4000)
+        this.say({ role: 'tool', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
+        return { label: task.label, answer }
+      } catch (err) {
+        const why = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
+        this.say({ role: 'tool', parent: id, done: 'error', detail: why })
+        return { label: task.label, answer: `error: ${why}` }
+      }
+    }
+    const agents = await Promise.all(wanted.map(runOne))
+    return JSON.stringify({ ok: true, agents })
   }
 
   // Takes the message back when there was no key to send it with (routes-agent.ts).

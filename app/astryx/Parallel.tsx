@@ -116,8 +116,7 @@ export function ParallelView({ agent, picked, onOpen }) {
       {openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
     </HStack>
   )
-  // Only Claude on this computer starts subagents. The demo shows what that looks like.
-  const noAgents = !agent.demo && agent.status.provider && agent.status.provider !== 'claude-local'
+  // Every provider can fan out now: Claude on this computer, or a model asked to run several agents at once.
   // A list with no step marked is an earlier turn's: what comes next in it is not known to be next.
   const todos = agent.goal?.checklist ?? []
   const upNext = todos.some((i) => i.active) ? todos.find((i) => !i.done && !i.active)?.label : undefined
@@ -128,7 +127,7 @@ export function ParallelView({ agent, picked, onOpen }) {
       {!current && waiting}
       {commands.map((c) => <CommandCard key={c.key} command={c} onOpen={onOpen} onStop={current ? undefined : onStop} />)}
       {!current && !commands.length && (
-        <EmptyState isCompact icon={<Icon icon={RectangleStackIcon} size="md" />} title={noAgents ? 'Parallel agents need Claude (this computer)' : elsewhere ? 'Nothing is running in parallel in this thread' : 'Nothing is running in parallel'} description={noAgents ? 'Commands still show here while they run.' : 'Agents that work side by side, and long commands, show here.'} />
+        <EmptyState isCompact icon={<Icon icon={RectangleStackIcon} size="md" />} title={elsewhere ? 'Nothing is running in parallel in this thread' : 'Nothing is running in parallel'} description="Agents that work side by side, and long commands, show here. Ask for several looks at once — “run 5 agents on this” — and they appear while they work." />
       )}
       {elsewhere && (
         <VStack gap={1} hAlign="stretch">

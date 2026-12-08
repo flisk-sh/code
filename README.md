@@ -316,6 +316,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-128](docs/adr/0128-connectors-through-one-gateway.md) Connectors through one gateway, behind approval cards (proposed)
 - [ADR-129](docs/adr/0129-skills-by-name.md) A skill the person types by name (proposed)
 - [ADR-130](docs/adr/0130-subagents.md) Claude may start subagents, and the thread shows them (proposed)
+- [ADR-137](docs/adr/0137-subagents-for-every-provider.md) Parallel subagents for every provider
 - [ADR-131](docs/adr/0131-threads-on-disk.md) Threads are kept on disk and come back after a restart (accepted)
 - [ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md) Deny with a note, and allow one exact command for a task (proposed)
 - [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards (proposed)

@@ -64,7 +64,7 @@ Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per strea
 
 ### Skills, MCP, subagents, hooks
 
-Typing `/name` loads that skill's text from your own `~/.claude/skills` (ADR-129). There is no other skill support. Claude (this computer) can start subagents (ADR-130); other models cannot. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client, no subagent runner, and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, which runs read-only agents at the same time (ADR-137). Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 
@@ -98,7 +98,7 @@ The Git panel is read-only. `git_read` is read-only too. `git_write` (commit, br
 
 ### Parallel execution
 
-What is recorded is which subagents one reply of Claude (this computer) started, and when subagents and commands started and ended. There are no phase names, and no tokens, cost or model per subagent. Stop ends the whole run, not one subagent or command, and a command's output appears when it ends. Threads saved before the times were recorded, and whatever was running when Flisk Code closed, show no duration.
+What is recorded is which subagents one reply started (Claude's own, or a provider's `subagents` call), and when subagents and commands started and ended. There are no phase names, and no tokens, cost or model per subagent. Stop ends the whole run, not one subagent or command, and a command's output appears when it ends. Threads saved before the times were recorded, and whatever was running when Flisk Code closed, show no duration.
 
 ### Platform
 

@@ -8,12 +8,20 @@ import { ToolError, ToolFailure, readCapped, relPath, toFailure } from './read-f
 
 export const MAX_HITS = 100
 export const MAX_FILE_BYTES = 1024 * 1024
+// The walk is synchronous, so it must finish quickly even on a huge project: past these caps the answer says
+// it is truncated instead of freezing the server (every request shares one event loop).
+export const MAX_FILES = 5_000
+export const MAX_SCAN_BYTES = 32 * 1024 * 1024
 const MAX_LINE_CHARS = 400
 const SKIP_DIRS = new Set(['node_modules', '.git'])
 
 export interface SearchOptions {
   maxHits?: number
   maxFileBytes?: number
+  /** Files examined before the walk stops. Default MAX_FILES. */
+  maxFiles?: number
+  /** Total bytes read before the walk stops. Default MAX_SCAN_BYTES. */
+  maxScanBytes?: number
   appDataDir?: string
 }
 
@@ -41,6 +49,10 @@ interface Ctx {
   maxHits: number
   maxFileBytes: number
   appData: string | null
+  maxFiles: number
+  maxScanBytes: number
+  examined: number
+  bytesRead: number
   hits: SearchHit[]
   filesScanned: number
   truncated: boolean
@@ -63,6 +75,11 @@ function matcherFor(query: string | RegExp): (line: string) => boolean {
 }
 
 function scanFile(file: string, ctx: Ctx): void {
+  ctx.examined++
+  if (ctx.examined > ctx.maxFiles || ctx.bytesRead >= ctx.maxScanBytes) {
+    ctx.truncated = true
+    return
+  }
   let read: ReturnType<typeof readCapped>
   try {
     read = readCapped(file, ctx.maxFileBytes)
@@ -71,6 +88,7 @@ function scanFile(file: string, ctx: Ctx): void {
   }
   const text = read.text
   if (text.includes('\u0000')) return
+  ctx.bytesRead += text.length
   ctx.filesScanned++
   if (read.truncated) ctx.partialFiles.push(relPath(ctx.root, file))
   const lines = text.split('\n')
@@ -121,6 +139,10 @@ export function searchTool(root: string, query: string | RegExp, opts: SearchOpt
       maxHits,
       maxFileBytes: Math.floor(maxFileBytes),
       appData: opts.appDataDir ? realpathOfExisting(opts.appDataDir) : null,
+      maxFiles: Math.min(opts.maxFiles ?? MAX_FILES, MAX_FILES),
+      maxScanBytes: Math.min(opts.maxScanBytes ?? MAX_SCAN_BYTES, MAX_SCAN_BYTES),
+      examined: 0,
+      bytesRead: 0,
       hits: [],
       filesScanned: 0,
       truncated: false,

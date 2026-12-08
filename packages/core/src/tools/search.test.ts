@@ -93,6 +93,18 @@ test('caps hits at 100 and reports truncated', () => {
   }
 })
 
+test('stops after the file cap on a huge tree, and says it is truncated', () => {
+  const dir = join(root, 'lots')
+  mkdirSync(dir)
+  for (let i = 0; i < 30; i++) writeFileSync(join(dir, `f${i}.txt`), `nothing ${i}\n`)
+  const r = searchTool(root, 'nothing', { ...opts(), maxFiles: 5 })
+  expect(r.ok).toBe(true)
+  if (r.ok) {
+    expect(r.truncated).toBe(true)
+    expect(r.filesScanned).toBeLessThanOrEqual(5)
+  }
+})
+
 test('exactly 100 matches is not truncated', () => {
   const dir = join(root, 'exact100')
   mkdirSync(dir)

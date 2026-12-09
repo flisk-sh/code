@@ -1,0 +1,77 @@
+// Drops the style rules of the pre-compiled Astryx CSS that no class in a bundle uses.
+// @astryxdesign/core ships one astryx.css for every component; StyleX class names are literals in the compiled JS,
+// so a rule whose class names appear nowhere in the bundle cannot match an element the bundle renders.
+// Conservative: a rule stays if any class in its selector appears in the bundle text, or if it has no class at all.
+// At-rules other than @media/@layer/@supports/@container (@keyframes, @property, @font-face) are kept whole.
+// Used by scripts/build-astryx.mjs (ADR-151).
+
+// Index of the quote that closes the string opened at text[k].
+function stringEnd(text, k) {
+  const q = text[k]
+  while (++k < text.length && text[k] !== q) if (text[k] === '\\') k++
+  return k
+}
+
+// Index just past the block that opens at text[open] ('{'), skipping strings and comments.
+function blockEnd(text, open) {
+  let depth = 0
+  for (let k = open; k < text.length; k++) {
+    const c = text[k]
+    if (c === '/' && text[k + 1] === '*') k = text.indexOf('*/', k + 2) + 1
+    else if (c === '"' || c === "'") k = stringEnd(text, k)
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return k + 1
+  }
+  return text.length
+}
+
+// Index of the next '{' at this level, or of a ';' that ends a statement, skipping strings and comments.
+function nextStop(text, from) {
+  for (let k = from; k < text.length; k++) {
+    const c = text[k]
+    if (c === '/' && text[k + 1] === '*') k = text.indexOf('*/', k + 2) + 1
+    else if (c === '"' || c === "'") k = stringEnd(text, k)
+    else if (c === '{' || c === ';') return k
+  }
+  return text.length
+}
+
+const GROUPING = /^@(media|layer|supports|container)\b/
+const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+
+/** @returns {{ css: string, kept: number, dropped: string[] }} dropped = selectors of the removed rules */
+export function pruneCss(css, used) {
+  const dropped = []
+  let kept = 0
+  const walk = (text) => {
+    let out = ''
+    let i = 0
+    while (i < text.length) {
+      const stop = nextStop(text, i)
+      if (stop >= text.length || text[stop] === ';') {
+        out += text.slice(i, stop + 1)
+        i = stop + 1
+        continue
+      }
+      const end = blockEnd(text, stop)
+      const prelude = text.slice(i, stop)
+      const p = stripComments(prelude)
+      if (GROUPING.test(p)) {
+        const inner = walk(text.slice(stop + 1, end - 1))
+        if (stripComments(inner) !== '') out += `${prelude}{${inner}}`
+      } else if (p.startsWith('@')) {
+        out += text.slice(i, end)
+      } else {
+        const classes = [...p.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1])
+        if (classes.length > 0 && !classes.some((c) => used.includes(c))) dropped.push(p)
+        else {
+          kept++
+          out += text.slice(i, end)
+        }
+      }
+      i = end
+    }
+    return out
+  }
+  return { css: walk(css), kept, dropped }
+}

@@ -146,3 +146,22 @@ test('astryx.html serves the React UI: external script and css only, style-src l
     expect(r.headers.get('content-security-policy')).toBe(CSP)
   }
 })
+
+// ADR-151: each bundle's CSS keeps only the Astryx rules whose classes the bundle uses.
+test('pruneCss drops rules whose classes no bundle text uses, and keeps everything it cannot rule out', async () => {
+  const { pruneCss } = await import('../../scripts/prune-css.mjs')
+  const css = '@layer a{@property --x{syntax:"*";inherits:false}@media (x){.ua{color:red}.gone{content:"}"}}div{x:1}}@keyframes k{0%{a:1}}.gone,.ua{y:2}.gone .ua{z:3}@media (y){.gone{a:1}}'
+  const r = pruneCss(css, 'className:"ua"')
+  expect(r.css).toBe('@layer a{@property --x{syntax:"*";inherits:false}@media (x){.ua{color:red}}div{x:1}}@keyframes k{0%{a:1}}.gone,.ua{y:2}.gone .ua{z:3}')
+  expect(r.dropped).toEqual(['.gone', '.gone'])
+})
+
+test('the committed astryx.css and approvals.css hold the Astryx rules their bundle uses (rebuild with bun scripts/build-astryx.mjs)', async () => {
+  const { pruneCss } = await import('../../scripts/prune-css.mjs')
+  const { readFileSync } = await import('node:fs')
+  const core = readFileSync(Bun.resolveSync('@astryxdesign/core/astryx.css', join(import.meta.dir, '..')), 'utf8')
+  for (const name of ['astryx', 'approvals']) {
+    const web = (f: string) => readFileSync(join(import.meta.dir, '..', 'web', f), 'utf8')
+    expect(web(`${name}.css`).includes(pruneCss(core, web(`${name}.js`)).css)).toBe(true)
+  }
+})

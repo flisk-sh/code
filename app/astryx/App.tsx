@@ -627,7 +627,7 @@ function Thread({ agent, onOpen, onPaste }) {
               const ask = live && !!waiting
               const alive = isLast && agent.working
               const lastGroup = inside.findLast((r) => r.kind === 'tools')
-              // Undo sits where Tab meets it in the order it is drawn: after the closed header, or as the first row of the open one.
+              // Undo sits after the closed header; an open turn has it once, in its changed-files row.
               const undo = files && !live ? <Button label="Undo" variant="ghost" size="sm" className="fl-undo" onClick={agent.onUndo} /> : null
               const open = opened[key] === true
               return (
@@ -635,7 +635,6 @@ function Thread({ agent, onOpen, onPaste }) {
                   <Collapsible className="fl-turn" isOpen={open} onOpenChange={() => flip(key)} onKeyDown={escapeRow} trigger={
                     <WorkLine rows={agent.rows} parts={calls} ask={ask} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
                   }>
-                    {undo && open && <div className="fl-undo-row">{undo}</div>}
                     {inside.map((r) => r.kind === 'tools'
                       ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} run={turn.key} {...on} />
                       : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}

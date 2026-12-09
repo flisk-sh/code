@@ -356,6 +356,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no exceptions by tool and no taint (accepted)
 - [ADR-149](docs/adr/0149-goal-follows-the-thread.md) The Goal card follows the thread: later requests under the goal, "Waiting for you" while steps are open (accepted)
 - [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500 (accepted)
+- [ADR-151](docs/adr/0151-ui-bundles-stay-committed.md) The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses (proposed)
 
 </details>
 

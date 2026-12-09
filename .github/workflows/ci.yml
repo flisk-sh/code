@@ -28,4 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      # app/web/approvals.test.ts renders React: without the install, bun test cannot find 'react'.
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test

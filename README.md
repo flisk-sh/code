@@ -355,6 +355,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-147](docs/adr/0147-prod-loc-cap-16250.md) The production line cap goes from 16000 to 16250 (proposed)
 - [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no exceptions by tool and no taint (accepted)
 - [ADR-149](docs/adr/0149-goal-follows-the-thread.md) The Goal card follows the thread: later requests under the goal, "Waiting for you" while steps are open (accepted)
+- [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500 (proposed)
 
 </details>
 

@@ -65,7 +65,7 @@ describe('README content', () => {
     const adrFiles = readdirSync(join(ROOT, 'docs', 'adr'))
       .filter((f) => /^\d{4}-.*\.md$/.test(f))
       .sort()
-    expect(adrFiles.length).toBe(49)
+    expect(adrFiles.length).toBe(50)
     for (const f of adrFiles) {
       expect(text).toContain(`](docs/adr/${f})`)
     }

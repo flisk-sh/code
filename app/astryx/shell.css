@@ -582,3 +582,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-asks { list-style: none; margin: 0; padding: 0 0 0 32px; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
 .fl-asks li { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fl-asks li:not(.fl-time)::before { content: 'Also: '; color: var(--color-text-primary); }
+
+/* "New" above the first row that came in while the task was not in front of you: grey label, wavy rust line each side */
+.fl-new { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+.fl-new::before, .fl-new::after { content: '\a0'; flex: 1; overflow: hidden; white-space: pre; letter-spacing: 4000px; font-size: 8px; line-height: 12px; height: 12px; text-decoration: underline wavy #c4673d 1.5px; text-underline-offset: 0; transform: translateY(-4px); }
+/* A wavy underline of one wide space, clipped to each side: no image, so nothing for img-src to block. */

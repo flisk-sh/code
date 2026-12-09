@@ -526,14 +526,32 @@ const escapeRow = (e) => {
   requestAnimationFrame(() => trigger.focus())
 }
 
+// How many rows of a task this browser has shown with the window in front. Rows past it get a "New" divider when
+// the task is opened again or the window comes back to the front; rows arriving while you watch do not.
+function useSeen(id, n) {
+  const [at, setAt] = useState({ id, at: -1 })
+  const key = `fl-seen:${id}`
+  const seen = () => { try { return Number(localStorage.getItem(key) ?? NaN) } catch { return NaN } }
+  const keep = () => { try { if (document.hasFocus()) localStorage.setItem(key, String(n)) } catch { /* private window */ } }
+  const back = () => { const s = seen(); setAt({ id, at: s < n ? s : -1 }); keep() }
+  useEffect(() => { if (id && n) back() }, [id, n > 0])
+  useEffect(() => { if (id) keep() }, [id, n])
+  useEffect(() => { window.addEventListener('focus', back); return () => window.removeEventListener('focus', back) })
+  return at.id === id ? at.at : -1
+}
+
+const NewLine = () => <div className="fl-new" role="separator" aria-label="New messages"><span>New</span></div>
+
 function Thread({ agent, onOpen, onPaste }) {
   const { reading, toggle } = useReadAloud(agent.activeId)
+  const since = useSeen(agent.activeId, agent.demo ? 0 : agent.rows.length)
   const [opened, flip] = useOpen(agent.activeId, 'thread')
   const busy = !agent.demo && !agent.lost && agent.active?.state === 'running'
   const links = usePlanLinks(agent.activeId, agent.goal?.checklist ?? [], busy, agent.rows)
   if (!agent.activeId) return null
   const waiting = agent.approvals.find((a) => !a.expired)
   const all = turns(agent.rows, busy)
+  const fresh = since < 0 ? null : all.flatMap((t) => [t.ask, ...t.answer]).find((r) => r && agent.rows.indexOf(r) >= since)?.key
   const on = { onOpen, onPaste, diffOf: diffsOf(agent), folder: agent.status.project }
   // The row under a message. Fork and Pin write to the saved thread: not in the demo, nor with the server not answering.
   // The message of a turn still running cannot be forked yet.
@@ -594,6 +612,7 @@ function Thread({ agent, onOpen, onPaste }) {
         const text = said.map((row) => row.text).join('\n\n')
         return (
           <Fragment key={turn.key}>
+            {turn.ask?.key === fresh && <NewLine />}
             {turn.ask && show(turn.ask, { running: isLast && busy })}
             {(() => {
               const rows = threadRows(turn.work)
@@ -651,7 +670,7 @@ function Thread({ agent, onOpen, onPaste }) {
                 </div></>
               )
             })()}
-            {turn.answer.map((row) => show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined }))}
+            {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined })}</Fragment>)}
           </Fragment>
         )
       })}

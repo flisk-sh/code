@@ -1,6 +1,6 @@
 # ADR-150: The production line cap goes from 16250 to 16500
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-10
 **Amends:** ADR-102 (budgets in budget.json), ADR-147.
 

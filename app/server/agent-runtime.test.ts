@@ -249,6 +249,39 @@ describe('TaskAgent overlapping user messages', () => {
   })
 })
 
+describe('TaskAgent sends the pre-prompt (ADR-152)', () => {
+  const run = async (pre: string) => {
+    const calls: { role: string; content: unknown }[][] = []
+    const opts: RuntimeOpts = {
+      root: mkdtempSync(join(tmpdir(), 'agent-rt-pre-root-')),
+      dataDir: mkdtempSync(join(tmpdir(), 'agent-rt-pre-data-')),
+      approvals: { open: () => 'appr', status: () => 'pending' },
+      prePrompt: () => pre,
+      chat: async ({ messages }) => {
+        calls.push(messages.map((m) => ({ role: m.role, content: m.content })))
+        return { text: 'ok', toolCalls: [] }
+      },
+    }
+    const agent = new TaskAgent(opts, 'task-pre', 'ask')
+    for (const u of ['u1', 'u2']) {
+      agent.append({ role: 'user', content: u })
+      await agent.run()
+    }
+    return calls
+  }
+  test('first, as one system message at every turn, never kept in the history', async () => {
+    const calls = await run('Name the task.')
+    expect(calls.length).toBe(2)
+    for (const c of calls) {
+      expect(c[0]).toEqual({ role: 'system', content: 'Name the task.' })
+      expect(c.filter((m) => m.role === 'system')).toHaveLength(1)
+    }
+  })
+  test('a cleared pre-prompt sends no system message', async () => {
+    for (const c of await run('')) expect(c.some((m) => m.role === 'system')).toBe(false)
+  })
+})
+
 // The stored paste key has no fi- shape, so only the exact-value list (ADR-114 point 7) can mask it.
 describe('TaskAgent masks the stored paste key in tool output', () => {
   test('a read_file result containing the stored key reaches the model as [redacted]', async () => {

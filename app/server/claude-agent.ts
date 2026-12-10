@@ -98,6 +98,8 @@ export interface ClaudeOpts {
   usage?: UsageStore
   /** Read at each turn, so a change in Settings applies to the next turn. Default on. */
   attribution?: () => boolean
+  /** The pre-prompt from Settings, read at each turn (ADR-152). */
+  prePrompt?: () => string
 }
 
 type Event = Record<string, any>
@@ -493,7 +495,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       // Images ride on one stream-json line; Claude Code keeps them in its own session for later turns. Older programs get the words and are told.
       const n = t.images?.length ?? 0
       const json = n > 0 && imagesSupported(info.version)
-      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, attribution: attributed(), json, ...mcpArgs(t, settingsPath) })
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
       const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
       end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root)
     } finally {

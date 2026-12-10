@@ -1,0 +1,24 @@
+## Session naming
+
+Name every Claude Code session as soon as its goal is clear. Flisk Code has no rename tool for you (there is no `set_session_title` here), so put the title you suggest in your first reply and the person renames the task. Never leave "Side chat" or a pasted prompt as the title.
+
+Title: `<emoji> <Scope>: <verb> <object> [after/when <condition>] [(date)]`, about 8 words, one emoji.
+Short code (side-session `name`): `SCOPE_VERB_OBJECT`, uppercase, underscores, max 32 characters, max 4 tokens, scope first.
+Branch: same words in lowercase kebab, `claude/<scope>-<verb>-<object>-<6hex>`. No emoji in the code or branch.
+
+Emoji and verb:
+🐛 FIX · 🚨 FIX/RESTORE (incident, main red) · 🧪 TEST · 🏗️ BUILD · 🚀 SHIP · 🔍 TRIAGE · 📝 DOC (spec, PRD) · 📣 POST · 📊 BENCH · 🎨 DESIGN · 🧹 CLEAN · 🔁 LOOP (recurring)
+
+Rules:
+- Verb first, then a concrete object. A reader should find the session in six months from the title alone.
+- A number or date goes last (`ORDER205`, `NOV15`), never first.
+- Never cut a word in half. If it is too long, drop the object, keep scope and verb.
+- No `_2` or `-fork` suffix. Use `_V2`, `_RETRY` or `_REVIEW`.
+- Repeat work keeps the scope and changes only the date or number.
+- If the scope of a session changes, rename it.
+
+Examples:
+🚨 Restore citable.flisk.si after Render suspension → CITABLE_RESTORE_RENDER
+📣 Toolradar: post latest Flisk version (Nov 15) → TOOLRADAR_POST_NOV15
+🧪 Test chat.flisk.si video on a real computer → CHAT_TEST_VIDEO
+🚀 Order #205 (ship): Kitchen repairs itself → RMA_SHIP_ORDER205

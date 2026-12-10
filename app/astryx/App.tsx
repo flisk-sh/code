@@ -8,6 +8,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Token } from '@astryxdesign/core/Token'
+import { TextArea } from '@astryxdesign/core/TextArea'
 import { ComposerQueueButton } from './ComposerQueue'
 import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
@@ -1345,6 +1346,18 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ attribution: value }) }).catch(() => null)
     if (!r?.ok) setStatus((s) => ({ ...s, attribution: !value }))
   }
+  // The pre-prompt (ADR-152): null asks the server for its default again.
+  const [pre, setPre] = useState(null)
+  const [preNote, setPreNote] = useState('')
+  const text = pre ?? status?.prePrompt ?? ''
+  const savePre = async (value) => {
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ prePrompt: value }) }).catch(() => null)
+    if (!r?.ok) return setPreNote('Not saved')
+    const s = await call(keyFetch, '/api/status').catch(() => null)
+    if (s?.ok) setStatus(s.body)
+    setPre(null)
+    setPreNote(value === null ? 'Default restored' : 'Saved')
+  }
   return (
     <VStack gap={3}>
       <Card variant="muted" padding={3}>
@@ -1368,6 +1381,16 @@ function ProfilePanel({ status, setStatus }) {
           </VStack>
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
         </HStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={2}>
+          <TextArea label="Pre-prompt" description="Added to the instructions of every task, for every model. Clear it to send nothing." rows={8} htmlMaxLength={8000} value={text} isDisabled={!status} onChange={(v) => { setPre(v); setPreNote('') }} />
+          <HStack gap={2} hAlign="end" vAlign="center">
+            {preNote && <Text type="supporting" color="secondary">{preNote}</Text>}
+            <Button label="Reset to default" variant="ghost" isDisabled={!status || status.prePromptIsDefault} onClick={() => savePre(null)} />
+            <Button label="Save" variant="primary" isDisabled={pre === null} onClick={() => savePre(pre)} />
+          </HStack>
+        </VStack>
       </Card>
       <Text type="supporting" color="secondary">This is a local profile. Accounts and sign-in are not part of this app yet.</Text>
     </VStack>

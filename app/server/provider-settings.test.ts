@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_MODELS, defaultSettings, listModels, loadSettings, PRESETS, saveSettings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, validateProvider, validateSettings } from './provider-settings'
 
 const base = defaultSettings()
 
@@ -51,7 +51,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -128,5 +128,42 @@ describe('attribution setting', () => {
     expect([bad.attribution, bad.active]).toEqual([true, 'opencode-go'])
     writeFileSync(file, JSON.stringify({ active: 'opencode-go', attribution: false }))
     expect(loadSettings(file, base).attribution).toBe(false)
+  })
+})
+
+describe('pre-prompt setting (ADR-152)', () => {
+  test('nothing saved: the default session-naming text is used', () => {
+    expect(base.prePrompt).toBeNull()
+    expect(prePromptOf(base)).toBe(DEFAULT_PRE_PROMPT.trim())
+    expect(prePromptOf(base)).toStartWith('## Session naming')
+    // Flisk Code has no rename tool, so the default must not send the model looking for one.
+    expect(prePromptOf(base)).toContain('no rename tool')
+  })
+  test('edited text is used, cleared text sends nothing, null brings the default back', () => {
+    const edited = validateSettings({ prePrompt: 'Answer in French.' }, base)
+    expect(edited.ok && prePromptOf(edited.value)).toBe('Answer in French.')
+    const cleared = validateSettings({ prePrompt: '' }, base)
+    expect(cleared.ok && prePromptOf(cleared.value)).toBe('')
+    const reset = cleared.ok ? validateSettings({ prePrompt: null }, cleared.value) : cleared
+    expect(reset.ok && prePromptOf(reset.value)).toBe(DEFAULT_PRE_PROMPT.trim())
+    // Other changes keep it.
+    const kept = edited.ok ? validateSettings({ attribution: false }, edited.value) : edited
+    expect(kept.ok && kept.value.prePrompt).toBe('Answer in French.')
+    expect(validateSettings({ prePrompt: 3 }, base).ok).toBe(false)
+    expect(validateSettings({ prePrompt: 'x'.repeat(PRE_PROMPT_MAX + 1) }, base).ok).toBe(false)
+  })
+  test('survives a restart; an old file reads as the default; a bad value keeps the rest', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pre-'))
+    const file = join(dir, 'provider.json')
+    for (const prePrompt of ['Mine.', '']) {
+      const v = validateSettings({ prePrompt }, base)
+      if (v.ok) saveSettings(file, v.value)
+      expect(loadSettings(file, base).prePrompt).toBe(prePrompt)
+    }
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go' }))
+    expect(loadSettings(file, base).prePrompt).toBeNull()
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go', prePrompt: 42 }))
+    const bad = loadSettings(file, base)
+    expect([bad.prePrompt, bad.active]).toEqual([null, 'opencode-go'])
   })
 })

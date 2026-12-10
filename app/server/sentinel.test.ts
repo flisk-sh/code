@@ -54,7 +54,7 @@ async function track(p: Promise<Response>): Promise<Response> {
 test('sentinel key never appears in status, key, or chat responses (including upstream errors)', async () => {
   // Before the key is stored: status and chat refuse.
   const st0 = await track(call('/api/status', 'GET'))
-  expect(await st0.json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await st0.json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
 
   // PUT the sentinel key; the reply must not echo it.
   const put = await track(call('/api/key', 'PUT', { key: SENTINEL }))
@@ -62,7 +62,7 @@ test('sentinel key never appears in status, key, or chat responses (including up
 
   // Status reports the key exists without exposing it.
   const st1 = await track(call('/api/status', 'GET'))
-  expect(await st1.json()).toEqual({ hasKey: true, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await st1.json()).toEqual({ hasKey: true, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
 
   // Successful chat: the upstream echoes the key, the server must redact it.
   const ok = await track(call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] }))

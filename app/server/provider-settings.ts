@@ -5,6 +5,10 @@ import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
 import { readDefinition } from '../../packages/core/src/claude-code'
 import claudeLocal from '../connectors/claude-local.json'
+import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
+
+export { DEFAULT_PRE_PROMPT }
+export const PRE_PROMPT_MAX = 8000
 
 export interface ProviderPreset {
   id: string
@@ -41,6 +45,8 @@ export interface Settings {
   providers: Record<string, ProviderState>
   /** Say Flisk Code made the commits, pull requests and issues it writes. On unless turned off. */
   attribution: boolean
+  /** Text added to every task's instructions (ADR-152). null: the default from pre-prompt.txt; '' sends nothing. */
+  prePrompt: string | null
 }
 
 const MODEL_PATTERN = /^[\w./:-]{0,120}$/
@@ -55,7 +61,7 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
   // The launcher's flags set the first provider only (the flisk inference default), as before.
   if (launch.baseUrl) providers.flisk = { ...providers.flisk, baseUrl: launch.baseUrl }
   if (launch.model) providers.flisk = { ...providers.flisk, model: launch.model }
-  return { active: PRESETS[0].id, providers, attribution: true }
+  return { active: PRESETS[0].id, providers, attribution: true, prePrompt: null }
 }
 
 /** Checks one provider's fields. Missing fields keep the current value. */
@@ -73,11 +79,13 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
   const attribution = input.attribution ?? current.attribution !== false
+  if (input.prePrompt !== undefined && input.prePrompt !== null && (typeof input.prePrompt !== 'string' || input.prePrompt.length > PRE_PROMPT_MAX)) return { ok: false, error: `prePrompt must be text of at most ${PRE_PROMPT_MAX} characters, or null for the default` }
+  const prePrompt = input.prePrompt === undefined ? current.prePrompt ?? null : (input.prePrompt as string | null)
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
@@ -85,13 +93,13 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
-  return { ok: true, value: { active, providers, attribution } }
+  return { ok: true, value: { active, providers, attribution, prePrompt } }
 }
 
 export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
     if (checked.ok) return checked.value
     // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
@@ -103,10 +111,17 @@ export function loadSettings(path: string, fallback: Settings): Settings {
     const active = validateSettings({ active: v.active }, kept)
     if (active.ok) kept = active.value
     const flag = validateSettings({ attribution: v.attribution }, kept)
-    return flag.ok ? flag.value : kept
+    if (flag.ok) kept = flag.value
+    const pre = validateSettings({ prePrompt: v.prePrompt }, kept)
+    return pre.ok ? pre.value : kept
   } catch {
     return fallback
   }
+}
+
+/** The text that reaches the model: the person's own, or the default. Empty means nothing is added. */
+export function prePromptOf(s: Pick<Settings, 'prePrompt'>): string {
+  return (s.prePrompt ?? DEFAULT_PRE_PROMPT).trim()
 }
 
 export function saveSettings(path: string, value: Settings): void {

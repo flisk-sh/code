@@ -84,6 +84,12 @@ describe('what runs', () => {
     expect(said(false)).not.toContain('Co-Authored-By: Flisk')
     expect(said(true)).toContain(COMMIT_LINE)
   })
+  test('the pre-prompt is appended to the instructions; empty adds nothing (ADR-152)', () => {
+    const said = (prePrompt?: string) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, prePrompt }); return args[args.indexOf('--append-system-prompt') + 1]! }
+    expect(said('## Session naming\nName it.')).toEndWith('\n\n## Session naming\nName it.')
+    expect(said('')).toBe(said(undefined))
+    expect(said('  ')).toBe(said(undefined))
+  })
   test('init may list EndConversation and nothing else extra', () => {
     const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'default', plugins: [] }
     expect(checkInit(init)).toBeNull()

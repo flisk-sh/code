@@ -100,6 +100,8 @@ export interface ArgsInput {
   attribution?: boolean
   /** The prompt on stdin is one stream-json user line (see `userLine`), so it can carry images (ADR-141). */
   json?: boolean
+  /** The person's pre-prompt from Settings (ADR-152). Empty or unset adds nothing. */
+  prePrompt?: string
 }
 
 /** The first Claude Code that was run with an image block on stdin; older ones get the words only. */
@@ -155,7 +157,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}`, '--system-prompt-snapshot', 'off'] : []),

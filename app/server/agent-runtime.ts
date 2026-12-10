@@ -110,6 +110,8 @@ export interface RuntimeOpts {
   chatFor?: (pin: Pin) => ChatFn
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
   keepThreads?: boolean
+  /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
+  prePrompt?: () => string
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
@@ -605,6 +607,8 @@ export class TaskAgent implements AgentSession {
     const calls = new Map<string, WireCall['function']>()
     const commands = new Map<string, Message>() // rows of commands that are running
     const stopper = (this.stopper = new AbortController())
+    const said = this.o.prePrompt?.() ?? ''
+    const pre: Msg[] = said ? [{ role: 'system', content: said }] : []
     let result: Awaited<ReturnType<typeof runAgent>>
     try {
       result = await runAgent({
@@ -660,7 +664,7 @@ export class TaskAgent implements AgentSession {
           }
           return answer === 'auto' ? true : answer
         },
-        messages: [...this.history],
+        messages: [...pre, ...this.history],
         maxSteps: this.o.maxSteps ?? MAX_STEPS,
         tools: TOOLS,
       })
@@ -680,7 +684,7 @@ export class TaskAgent implements AgentSession {
       if (turnTaint.tainted) this.taint = turnTaint
       this.stopper = null
     }
-    this.history = result.messages
+    this.history = result.messages.slice(pre.length)
     if (result.stopReason === 'done') return true
     const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
     this.history.push(note)

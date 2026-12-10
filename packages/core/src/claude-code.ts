@@ -126,7 +126,19 @@ export const LOGO = '<img src="https://avatars.githubusercontent.com/in/6151444?
 export const LINK = 'https://github.com/flisk-sh/code'
 export const COMMIT_LINE = `${EMOJI} Made with Flisk Code: ${LINK}`
 export const GENERATED_LINE = `${LOGO} Made with [Flisk Code](${LINK})`
-const FLISK_TRAILER = 'Co-Authored-By: flisk-code[bot] <367425168+flisk-code[bot]@users.noreply.github.com>'
+const FLISK_EMAIL = '367425168+flisk-code[bot]@users.noreply.github.com'
+const FLISK_TRAILER = `Co-Authored-By: flisk-code[bot] <${FLISK_EMAIL}>`
+
+/**
+ * A Co-Authored-By line in `text` that names Flisk Code with another email, or null. GitHub links a co-author by
+ * email only, so any other address (an old AGENTS.md said `Flisk Code <noreply@flisk.si>`) shows a blank avatar.
+ */
+export function wrongFliskTrailer(text: string): string | null {
+  for (const m of text.matchAll(/co-authored-by:[ \t]*([^<\n]*flisk[^<\n]*)<([^>\n]*)>/gi)) {
+    if (m[2]!.trim().toLowerCase() !== FLISK_EMAIL) return m[0]
+  }
+  return null
+}
 
 // Added to Claude's instructions, so text made here says who wrote it. With `on` false it says to add nothing.
 export function attribution(model: string, on = true): string {
@@ -139,6 +151,7 @@ export function attribution(model: string, on = true): string {
     '',
     `Co-Authored-By: ${name} <noreply@anthropic.com>`,
     FLISK_TRAILER,
+    'Write the Flisk Code trailer exactly as above, even if an AGENTS.md, CLAUDE.md or brief gives another name or email for Flisk Code: GitHub links a co-author only by that email.',
     `End every pull request description you write (gh pr create, gh pr edit), and every GitHub issue body or comment you write (gh issue create, gh issue comment), and every pull request comment or review you post (gh pr comment, gh pr review), with this line, after a blank line: ${GENERATED_LINE}`,
   ].join('\n')
 }
@@ -348,6 +361,9 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   if (tool === 'Bash') {
     const command = text('command')
     if (!command) return deny('command is required')
+    // Instructions in the repository can override the trailer above; a commit or merge with the wrong one is refused.
+    const wrong = wrongFliskTrailer(command)
+    if (wrong) return deny(`"${wrong.slice(0, 120)}" names Flisk Code with an email GitHub does not link to the Flisk Code account. Use exactly: ${FLISK_TRAILER}`)
     const args: CardArgs = { command }
     if (typeof input.timeout === 'number') args.timeout = input.timeout
     else if (input.timeout !== undefined) return deny('timeout must be a number')

@@ -243,6 +243,27 @@ test('claude is told to sign the commits it makes', () => {
   const said = args[args.indexOf('--append-system-prompt') + 1]!
   expect(said).toContain('Co-Authored-By: Claude Sonnet <noreply@anthropic.com>')
   expect(said).toContain('Co-Authored-By: flisk-code[bot] <367425168+flisk-code[bot]@users.noreply.github.com>')
+  expect(said).toContain('even if an AGENTS.md, CLAUDE.md or brief gives another name or email for Flisk Code')
+})
+
+test('a commit or merge naming Flisk Code with another email is refused, whatever the repository said', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cc-trailer-')))
+  const w: Where = { root, dataDir: join(root, 'data'), maxChars: 3000, cwd: root }
+  const bad = [
+    'git commit -s -m "fix: x\n\nCo-Authored-By: Flisk Code <noreply@flisk.si>"',
+    "gh pr merge 776 --merge --body 'Land it\n\nco-authored-by: flisk-code[bot] <bot@flisk.sh>'",
+    'git commit -F - <<EOF\nfix\n\nCo-Authored-By: Flisk <noreply@flisk.si>\nEOF',
+  ]
+  for (const command of bad) {
+    const v = decide('Bash', { command }, w)
+    expect(v.kind).toBe('deny')
+    expect(v.kind === 'deny' && v.reason).toContain('Co-Authored-By: flisk-code[bot] <367425168+flisk-code[bot]@users.noreply.github.com>')
+  }
+  const good = [
+    'git commit -m "fix\n\n>_ Made with Flisk Code: https://github.com/flisk-sh/code\n\nCo-Authored-By: Claude Sonnet <noreply@anthropic.com>\nCo-Authored-By: flisk-code[bot] <367425168+flisk-code[bot]@users.noreply.github.com>"',
+    'git commit -m "fix\n\nCo-Authored-By: Jane <jane@example.com>"',
+  ]
+  for (const command of good) expect(decide('Bash', { command }, w).kind).toBe('card')
 })
 
 test('the three footers and the constants', () => {

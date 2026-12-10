@@ -13,7 +13,10 @@ import { explainInference, type ImagePart } from '../../packages/core/src/provid
 import { payloadHash } from './approval'
 import type { PullRequest } from './pull-requests'
 import type { Worktree } from './worktrees'
-import { stripAttachments } from '../web/routines.js'
+
+// Same as stripAttachments in app/web/routines.js. Not imported from there: web-files.ts embeds that file as an
+// asset, and `bun build --compile` cannot bundle one file both as code and as a file, so the release build fails.
+const stripAttachments = (text: unknown): string => String(text ?? '').split(/\n*Attached (?:image|file): /)[0].trim()
 
 function realpathOrSelf(p: string): string {
   try {

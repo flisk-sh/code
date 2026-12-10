@@ -2,12 +2,14 @@
 // The bearer token from start() is never printed or logged. The one-time launch link is printed to this terminal
 // and opened in the browser unless --no-open is passed (default on macOS and Linux).
 // Subcommands: start (the default), doctor, version. See bin/subcommands.ts.
-import { readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { homedir } from 'node:os'
 import { USAGE, expandHome, parseLaunchArgs } from './args'
 import { EXIT, dispatch, readVersion } from './subcommands'
+// Embedded at build time so `version` also works in the compiled Mac app, which has no package.json on disk.
+import pkgText from '../package.json' with { type: 'text' }
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
 
@@ -99,8 +101,7 @@ function main(argv: string[]): void {
       process.exit(EXIT.usage)
       return
     case 'version': {
-      const root = resolve(import.meta.dir, '..')
-      const v = readVersion((p) => readFileSync(p, 'utf8'), join(root, 'package.json'))
+      const v = readVersion(() => pkgText, 'package.json')
       if (!v.ok) {
         console.error(v.error)
         process.exit(EXIT.fail)

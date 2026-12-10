@@ -528,6 +528,18 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--add-dir')
   })
 
+  test('Autopilot allows another folder without a card, and still refuses its secret file (ADR-148)', async () => {
+    const other = repo()
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    expect((await a.send(id, steps(other))).status).toBe(201)
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
+    expect(existsSync(join(other, 'ran.txt'))).toBe(true)
+    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ tool: 'Read', allowed: false, content: expect.stringContaining('secret') })
+    expect(readDecisions(dataDir).filter((l) => (l.payload as any).tool === 'add_folder').map((l) => (l.payload as any).auto)).toEqual([true])
+  })
+
   test('a resumed run that fails keeps what ran before the folder card in the turn', async () => {
     configure({ failResume: true })
     const other = repo()

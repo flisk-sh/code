@@ -542,7 +542,7 @@ export function liveLine(rows = [], now = Date.now()) {
   const { running } = liveWork(rows)
   const [first] = running.filter((r) => r.about).concat(running)
   if (first) {
-    const words = first.about ?? (first.name.startsWith('Agent: ') ? first.name.slice(7) : 'Running a command')
+    const words = first.about ?? (first.name.startsWith('Agent: ') ? first.name.slice(7) : first.command ? `Running ${first.command.replace(/\s+/g, ' ').slice(0, 60)}` : 'Running a command')
     return { text: words + (running.length > 1 ? ` +${running.length - 1}` : ''), source: first.about ? 'about' : 'tool' }
   }
   let item
@@ -668,7 +668,7 @@ export function liveWork(rows = []) {
     for (const it of row.items ?? []) {
       seen(it.at, it.endedAt)
       const { verb, rest, failed, refused } = toolLineView(it.text)
-      if (it.running) running.push({ name: rest, startedAt: it.at, ...(it.about ? { about: it.about } : {}) })
+      if (it.running) running.push({ name: rest, startedAt: it.at, ...(it.about ? { about: it.about } : {}), ...(verb === 'Ran' ? { command: rest } : {}) })
       else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at, verb === 'Ran' ? { command: rest, ...(it.about ? { about: it.about } : {}) } : {})
     }
   }

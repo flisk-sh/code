@@ -340,10 +340,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
           asking.set(dir, ask)
           const yes = await ask
           if (left.aborted) return no('nobody is waiting for this call any more')
-          // Only the person's own yes: never 'auto'.
-          if (yes !== true) return no(`the person did not allow the folder ${dir}${typeof yes === 'object' ? `. They said what to do instead: ${yes.note}` : ''}`)
+          // The person's yes, or Autopilot's (ADR-148).
+          if (yes !== true && yes !== 'auto') return no(`the person did not allow the folder ${dir}${typeof yes === 'object' ? `. They said what to do instead: ${yes.note}` : ''}`)
           if (!t.folders.includes(dir)) {
-            log('add_folder', id, 'allow', dir)
+            log('add_folder', id, 'allow', dir, yes === 'auto')
             t.folders.push(dir)
             t.say({ role: 'tool', content: clean(`Allowed folder ${dir} for this task`) })
           }

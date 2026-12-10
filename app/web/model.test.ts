@@ -644,7 +644,7 @@ test('the live line follows the model: a command description, a phrase from the 
   const one = { role: 'tool', content: 'Ran sleep 9', call: 'a', about: 'Wait for CI', at: at - 50_000 }
   expect(line(rows(one))).toEqual({ text: 'Wait for CI', source: 'about' })
   expect(line(rows(one, { ...one, call: 'b', about: 'Second', at: at - 1000 })).text).toBe('Wait for CI +1')
-  expect(line(rows({ role: 'tool', content: 'Ran ls', call: 'c', at: at - 10 })).text).toBe('Running a command')
+  expect(line(rows({ role: 'tool', content: 'Ran ls', call: 'c', at: at - 10 })).text).toBe('Running ls')
   // A command that ended a moment ago keeps its words for 10s, then a tool phrase takes over until 15s.
   const done = { role: 'tool', content: 'Ran ls', call: 'c', about: 'List files', detail: 'a', at: at - 12_000, endedAt: at - 11_000 }
   expect(line(rows(done))).toMatchObject({ text: 'Running a command', source: 'tool' })

@@ -620,7 +620,7 @@ function Thread({ agent, onOpen, onPaste }) {
               const live = isLast && busy
               const inside = rows.filter((r) => r.kind === 'tools' || (r.role === 'assistant' && !/^Interrupted: /.test(r.text)))
               const calls = inside.flatMap((r) => (r.parts ?? []).flatMap((p) => p.agents ?? [p]))
-              const plan = isLast ? agent.goal?.checklist ?? [] : []
+              const plan = isLast && live ? agent.goal?.checklist ?? [] : []
               const files = isLast && agent.changes && !agent.changes.empty ? agent.changes : null
               const lead = rows.filter((r) => !inside.includes(r)).map((r) => show(r))
               if (!calls.length && !live && !files && !plan.length) return <>{lead}{inside.map((r) => show(r))}</>

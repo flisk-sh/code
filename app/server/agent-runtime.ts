@@ -758,8 +758,8 @@ export class TaskAgent implements AgentSession {
 
   // A dynamic workflow (ADR-138): the model writes a short script using the hooks the workflow-authoring skill
   // describes, and this runs it. The plan lives in the script, so a 25-agent workflow is ~20 lines of tool call
-  // instead of a huge JSON blob that a model's output limit can cut in half. The call is class 'write', so a person
-  // approves the script before it runs, Autopilot or not (awaitApproval never auto-answers it).
+  // instead of a huge JSON blob that a model's output limit can cut in half. The call is class 'write', so in Co-pilot a
+  // person approves the script before it runs; Autopilot runs it without asking (ADR-148).
   private async runWorkflow(call: ProviderCall, signal: AbortSignal): Promise<string> {
     const args = (call.args ?? {}) as { script?: unknown }
     const script = typeof args.script === 'string' ? args.script : ''

@@ -260,7 +260,7 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usa
         </HStack>
       }
       footer={
-        <SideNavSection title="Account" isHeaderHidden>
+        <SideNavSection title="Project" isHeaderHidden>
           <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Settings" className="fl-gear" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
         </SideNavSection>
       }>
@@ -1409,7 +1409,7 @@ function ProfilePanel({ status, setStatus }) {
           </HStack>
         </VStack>
       </Card>
-      <Text type="supporting" color="secondary">This is a local profile. Accounts and sign-in are not part of this app yet.</Text>
+      <Text type="supporting" color="secondary">This is a local profile. Cloud sign-in is not part of this app; provider accounts appear under Usage.</Text>
     </VStack>
   )
 }
@@ -1432,7 +1432,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
       <HStack gap={0} style={{ minHeight: 420 }}>
         <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'hidden', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
-            <SideNavSection title="Account" isHeaderHidden>
+            <SideNavSection title="Profile" isHeaderHidden>
               <SideNavItem label="Profile" icon={UserCircleIcon} isSelected={panel === 'profile'} href="#" onClick={(e) => { e.preventDefault(); setPanel('profile') }} />
             </SideNavSection>
             <SideNavSection title="Workspace" isHeaderHidden>

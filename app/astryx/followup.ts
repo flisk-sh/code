@@ -20,3 +20,15 @@ export function followUps(rows: FollowRow[], limit = 3): string[] {
   for (const change of FALLBACK) if (out.length < limit && !out.includes(change)) out.push(change)
   return out.slice(0, limit)
 }
+
+// What a key does while the composer holds a filled suggestion (or offers one on an empty box). Tab on an empty box fills
+// the suggestion; Escape clears a filled one; a printable key replaces it with that key. Null: the key is left alone.
+export type ComposerKeyAction = 'accept' | 'clear' | 'type' | null
+export function composerKey(key: string, value: string, suggestion: string | undefined, filled: string | null, shift = false, mod = false): ComposerKeyAction {
+  if (key === 'Tab' && !shift && value === '' && suggestion) return 'accept'
+  if (filled !== null && value === filled) {
+    if (key === 'Escape') return 'clear'
+    if (key.length === 1 && !mod) return 'type'
+  }
+  return null
+}

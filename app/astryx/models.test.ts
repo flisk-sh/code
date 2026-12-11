@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { followUps } from './followup'
+import { composerKey, followUps } from './followup'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -311,4 +311,19 @@ test('follow-up suggestions come from the last real reply', () => {
   expect(followUps(rows)[0]).toBe('Fix the failing part and run the tests again')
   expect(followUps([{ role: 'assistant', text: 'All done.' }])).toEqual(['Show me the diff', 'Explain what you changed'])
   expect(followUps([{ role: 'assistant', text: 'Added X, TODO: Y' }], 2)).toEqual(['Finish what is still open from the last reply', 'Add a test for this change'])
+})
+
+// Tab fills the empty composer with the follow-up suggestion; Escape or typing clears the filled text (followup.ts).
+test('Tab accepts the follow-up suggestion; Escape and typing clear it', () => {
+  const s = 'Show me the diff'
+  expect(composerKey('Tab', '', s, null)).toBe('accept')
+  expect(composerKey('Tab', '', undefined, null)).toBe(null)
+  expect(composerKey('Tab', 'typed', s, null)).toBe(null)
+  expect(composerKey('Tab', '', s, null, true)).toBe(null)
+  expect(composerKey('Escape', s, s, s)).toBe('clear')
+  expect(composerKey('k', s, s, s)).toBe('type')
+  expect(composerKey('k', s, s, s, false, true)).toBe(null)
+  expect(composerKey('Enter', s, s, s)).toBe(null)
+  expect(composerKey('k', 'edited', s, s)).toBe(null)
+  expect(composerKey('Escape', '', s, null)).toBe(null)
 })

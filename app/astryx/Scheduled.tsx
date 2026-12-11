@@ -75,6 +75,7 @@ export function useRepeat(rawTasks, routines, dismissed) {
 }
 
 const EVERY = [
+  { value: 'minutes', label: 'Every few minutes' },
   { value: 'hour', label: 'Every hour' },
   { value: 'day', label: 'Every day' },
   { value: 'week', label: 'Every week' },
@@ -107,14 +108,14 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
         <TextInput label="Name" value={form.name} onChange={(name) => set({ name })} placeholder="Short name for the list" isOptional />
         <TextArea label="Prompt" description="This is sent as a new task every time the routine runs." rows={4} value={form.prompt} onChange={(prompt) => set({ prompt })} />
         <HStack gap={3} wrap="wrap" vAlign="end">
-          <Selector label="Repeat" value={form.every} onChange={(every) => set({ every, time: every === 'hour' ? '0' : '09:00' })} options={EVERY} width={160} />
+          <Selector label="Repeat" value={form.every} onChange={(every) => set({ every, time: every === 'minutes' ? '5' : every === 'hour' ? '0' : '09:00' })} options={EVERY} width={160} />
           {form.every === 'week' && <Selector label="Day" value={form.weekday} onChange={(weekday) => set({ weekday })} options={WEEKDAYS} width={160} />}
           <TextInput
-            label={form.every === 'hour' ? 'Minutes past the hour (0 to 59)' : 'Time (24 hours, like 09:30)'}
+            label={form.every === 'minutes' ? 'Minutes between runs (5 to 59)' : form.every === 'hour' ? 'Minutes past the hour (0 to 59)' : 'Time (24 hours, like 09:30)'}
             value={form.time}
             onChange={(time) => set({ time })}
-            status={schedule === null ? { type: 'error', message: form.every === 'hour' ? 'Enter a number from 0 to 59.' : 'Enter a time like 09:30.' } : undefined}
-            width={form.every === 'hour' ? 240 : 190}
+            status={schedule === null ? { type: 'error', message: form.every === 'minutes' ? 'Enter a number from 5 to 59.' : form.every === 'hour' ? 'Enter a number from 0 to 59.' : 'Enter a time like 09:30.' } : undefined}
+            width={form.every === 'hour' || form.every === 'minutes' ? 240 : 190}
           />
         </HStack>
         <Text type="supporting" color="secondary">Times are on this computer. Routines run only while Flisk Code is open, and every change the task wants still waits for your approval.</Text>

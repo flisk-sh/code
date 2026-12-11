@@ -86,6 +86,7 @@ export function findRepeat(prompts, { dismissed = [], routines = [], min = MIN_R
 const pad = (n) => String(n).padStart(2, '0')
 
 export function describeSchedule(s) {
+  if (s?.every === 'minutes') return `Every ${s.interval} minutes`
   if (s?.every === 'hour') return `Every hour at ${pad(s.minute)} minutes past`
   if (s?.every === 'day') return `Every day at ${pad(s.hour)}:${pad(s.minute)}`
   if (s?.every === 'week') return `Every ${DAYS[s.weekday] ?? 'week'} at ${pad(s.hour)}:${pad(s.minute)}`
@@ -115,6 +116,7 @@ export function nextRunLabel(routine, now) {
 // for hourly it is the minute only.
 export function buildSchedule({ every, weekday = '1', time = '' }) {
   const text = String(time).trim()
+  if (every === 'minutes') return /^\d{1,2}$/.test(text) && Number(text) >= 5 && Number(text) < 60 ? { every, interval: Number(text) } : null
   if (every === 'hour') return /^\d{1,2}$/.test(text) && Number(text) < 60 ? { every, minute: Number(text) } : null
   const m = /^(\d{1,2}):(\d{2})$/.exec(text)
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null
@@ -125,6 +127,7 @@ export function buildSchedule({ every, weekday = '1', time = '' }) {
 
 // The form fields for a saved schedule, so editing starts from what it is.
 export function scheduleFields(s) {
+  if (s?.every === 'minutes') return { every: 'minutes', weekday: '1', time: String(s.interval) }
   if (s?.every === 'hour') return { every: 'hour', weekday: '1', time: String(s.minute) }
   const time = s ? `${pad(s.hour)}:${pad(s.minute)}` : '09:00'
   return { every: s?.every ?? 'day', weekday: String(s?.weekday ?? 1), time }

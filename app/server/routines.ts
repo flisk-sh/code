@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../packages/core/src/journal'
 import { MAX_MESSAGE_CHARS } from './routes-agent'
 
-export type Schedule = { every: 'hour'; minute: number } | { every: 'day'; hour: number; minute: number } | { every: 'week'; weekday: number; hour: number; minute: number }
+export type Schedule = { every: 'minutes'; interval: number } | { every: 'hour'; minute: number } | { every: 'day'; hour: number; minute: number } | { every: 'week'; weekday: number; hour: number; minute: number }
 
 export interface Routine {
   id: string
@@ -39,12 +39,17 @@ export const MAX_NAME_CHARS = 100
 const MAX_DISMISSED = 100
 const MAX_KEY_CHARS = 300
 const TICK_MS = 30_000
+const MIN_INTERVAL = 5 // minutes: a run starts a whole task, so not faster than this
 
 const int = (v: unknown, lo: number, hi: number): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null)
 
 /** A schedule from untrusted input, or null. Only the fields of its kind are kept. */
 export function parseSchedule(v: unknown): Schedule | null {
   const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  if (o.every === 'minutes') {
+    const interval = int(o.interval, MIN_INTERVAL, 59)
+    return interval === null ? null : { every: 'minutes', interval }
+  }
   const minute = int(o.minute, 0, 59)
   if (minute === null) return null
   if (o.every === 'hour') return { every: 'hour', minute }
@@ -57,6 +62,7 @@ export function parseSchedule(v: unknown): Schedule | null {
 
 /** The first slot after `after` (ms), in this computer's time. Weekday 0 is Sunday. */
 export function nextRun(s: Schedule, after: number): number {
+  if (s.every === 'minutes') return after + s.interval * 60_000 // counted from the last run, never from the clock
   const d = new Date(after)
   if (s.every === 'hour') {
     d.setMinutes(s.minute, 0, 0)
@@ -208,7 +214,7 @@ export function createRoutines(deps: RoutineDeps) {
     const name = body.name === undefined ? into?.name ?? prompt.trim().slice(0, 60) : body.name
     if (typeof name !== 'string' || name.trim() === '' || name.length > MAX_NAME_CHARS) return json({ error: `name must be text of at most ${MAX_NAME_CHARS} characters` }, 400)
     const schedule = body.schedule === undefined && into ? into.schedule : parseSchedule(body.schedule)
-    if (!schedule) return json({ error: 'schedule must be hourly, daily or weekly, with a valid time' }, 400)
+    if (!schedule) return json({ error: 'schedule must be every 5 to 59 minutes, hourly, daily or weekly, with a valid time' }, 400)
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return json({ error: 'enabled must be true or false' }, 400)
     const at = now()
     const enabled = body.enabled ?? into?.enabled ?? true

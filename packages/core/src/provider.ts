@@ -32,6 +32,15 @@ export function parseUsage(u: any): Usage | undefined {
   return { input: cached !== null ? Math.max(0, input - cached) : input, output, ...(cached !== null ? { cached } : {}) }
 }
 
+/**
+ * One API path under an OpenAI-compatible base URL. A base that already ends in `/v1` keeps it, so a saved
+ * `https://host/.../v1` does not become `/v1/v1/...` (OpenCode Go's endpoint is saved that way).
+ */
+export function apiUrl(baseUrl: string, path: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  return `${base.endsWith('/v1') ? base : `${base}/v1`}/${path.replace(/^\/+/, '')}`
+}
+
 export const MAX_TOKENS_CAP = 8192
 export const DEFAULT_MAX_TOKENS = 1024
 export const DEFAULT_TIMEOUT_MS = 60_000
@@ -136,7 +145,7 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
     else o.signal?.addEventListener('abort', stop, { once: true })
     const sent = { ctl, disarm: () => { clearTimeout(timer); o.signal?.removeEventListener('abort', stop) }, timedOut: () => timedOut }
     try {
-      const res = await f(`${o.baseUrl}/v1/chat/completions`, {
+      const res = await f(apiUrl(o.baseUrl, 'chat/completions'), {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}` },
         body: JSON.stringify(body),

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, explainInference, MAX_TOKENS_CAP, retryAfterMs } from './provider'
+import { apiUrl, chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, explainInference, MAX_TOKENS_CAP, retryAfterMs } from './provider'
 import { BROKEN_CALL_NOTE, parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
 import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
@@ -13,6 +13,11 @@ const fake = (status: number, json: unknown, seen?: { body?: any; auth?: string 
     return new Response(JSON.stringify(json), { status })
   }) as unknown as typeof fetch
 
+test('apiUrl adds /v1 once, even when the saved base already ends in it', () => {
+  expect(apiUrl('https://x', 'chat/completions')).toBe('https://x/v1/chat/completions')
+  expect(apiUrl('https://opencode.ai/inference/openai/v1', 'chat/completions')).toBe('https://opencode.ai/inference/openai/v1/chat/completions')
+  expect(apiUrl('https://x/v1/', '/models')).toBe('https://x/v1/models')
+})
 test('parses text and tool calls, caps max_tokens', async () => {
   const seen: any = {}
   const r = await chat({

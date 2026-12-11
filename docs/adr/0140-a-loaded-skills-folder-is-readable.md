@@ -26,9 +26,13 @@ already describe.
    a path in `~/.claude/skills` or anywhere else is not.
 3. Every existing rule still applies inside a skill folder: the secret deny list (a `.env` beside `SKILL.md` is
    refused), the app data dir, `.git`, symlinks that point out, and the file-size caps.
-4. Read-only. `write_file` and `edit_file` stay confined to the project root. A remote skill (ADR-129 point 4) brings
+4. Claude (this computer) gets the same, 2026-12-11: the skill folders go to its run as read-only `readRoots`, so `Read`, `Glob`
+   and `Grep` may look in them (also when the skill is a link into a hidden folder such as `~/.local/share/...`), and
+   they are added with `--add-dir`. `Edit`, `Write` and `Bash` get nothing from them. Secrets and the app data
+   refusals still apply.
+5. Read-only. `write_file` and `edit_file` stay confined to the project root. A remote skill (ADR-129 point 4) brings
    no folder and grants nothing.
-5. The model is told nothing new: the skill text already names the folder.
+6. The model is told nothing new: the skill text already names the folder.
 
 ## Consequences
 

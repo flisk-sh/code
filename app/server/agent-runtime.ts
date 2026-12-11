@@ -565,6 +565,7 @@ export class TaskAgent implements AgentSession {
         effort: this.effort,
         root: this.cwd,
         folders: this.folders,
+        skillFolders: [...this.skillFolders],
         say: (m) => this.say(m),
         changed: () => this.keep(),
         plan: (checklist) => {

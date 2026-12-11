@@ -37,6 +37,15 @@ branch. Two tasks edited the same files and switched the same branch.
    dash, no `refs/`, no `..`. git always gets a fixed argv, never a shell, with the same forced config as `git_read`
    (hooks off, no fsmonitor, no pager); the repository's own hooks do not run on checkout.
 
+## Amendment 2026-12-11: partial clones
+
+A blobless clone has to fetch the files of the base branch from origin, and the hardened git environment (no global
+config, no prompts) has no credentials, so the worktree failed and the task silently worked in the project folder, on
+the person's own branch with their unsaved changes. Now: (1) when git fails for that reason, the same command is tried
+once more with the person's own `credential.helper` and `credential.<url>.helper` keys from their global git config
+(never a repository's config); (2) if the base still cannot be fetched, the worktree is cut from the checkout's HEAD,
+which is on disk, and the thread says so. The checkout, its branch and its changes are not touched either way.
+
 ## Consequences
 
 - Two tasks no longer touch the same files unless one is a fork: a fork shares its parent's folder and never removes it,

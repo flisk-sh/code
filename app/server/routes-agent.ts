@@ -260,6 +260,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (body.workIn === 'worktree' && deps.newWorktree) {
       try {
         worktree = await deps.newWorktree(goal.text)
+        if (worktree.note) note = worktree.note
       } catch (err) {
         note = `Worktree: none was made (${(err as Error).message.slice(0, 300)}). This task works in the project folder.`
       }

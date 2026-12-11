@@ -1,7 +1,7 @@
 // Regression: a user message appended while a turn is still awaiting chat must survive into the next turn's context.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
-import { createWorktree, removeWorktree, slug, trusted } from './worktrees'
+import { createWorktree, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
 import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
 import { createAgentRuntime } from './agent-runtime'
@@ -854,6 +854,32 @@ describe('task worktrees', () => {
     expect(slug('--Fix: the "bug" refs/heads/x ../../etc')).toBe('fix-the-bug-refs-heads-x-etc')
     expect(slug('---')).toBe('task')
     expect(slug('Ünï ✓')).toBe('n')
+  })
+
+  test('a partial clone whose origin cannot be reached gets a worktree cut from HEAD, with a note (ADR-146)', async () => {
+    expect(needsCredentials("fatal: could not read Username for 'https://github.com': terminal prompts disabled\nfatal: could not fetch 0b8f from promisor remote")).toBe(true)
+    expect(needsCredentials('fatal: a branch named x already exists')).toBe(false)
+    const origin = realpathSync(mkdtempSync(join(tmpdir(), 'wt-origin-')))
+    sh(origin, 'init', '-q', '-b', 'main')
+    sh(origin, 'config', 'uploadpack.allowFilter', 'true')
+    writeFileSync(join(origin, 'a.txt'), 'one\n')
+    sh(origin, 'add', '.')
+    sh(origin, 'commit', '-qm', 'one')
+    const repo = join(realpathSync(mkdtempSync(join(tmpdir(), 'wt-clone-'))), 'c')
+    sh(origin, 'clone', '-q', '--filter=blob:none', `file://${origin}`, repo)
+    const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'wt-data-')))
+    // origin moves on; its new file is fetched as a commit but never as a file, then origin is gone.
+    writeFileSync(join(origin, 'a.txt'), 'two\n')
+    sh(origin, 'commit', '-qam', 'two')
+    sh(repo, 'fetch', '-q', 'origin')
+    sh(repo, 'checkout', '-q', '-b', 'work')
+    sh(repo, 'branch', '-f', 'main', 'origin/main')
+    rmSync(origin, { recursive: true })
+    const wt = await createWorktree(repo, dataDir, 'fix it')
+    expect(wt.base).toBe('HEAD')
+    expect(wt.note).toContain('main could not be fetched')
+    expect(readFileSync(join(wt.path, 'a.txt'), 'utf8')).toBe('one\n')
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('work')
   })
 
   test('a new task gets its own folder and branch, and the main checkout is untouched', async () => {

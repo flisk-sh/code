@@ -116,6 +116,7 @@ import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
 import { liveMessage, modelCommand, modelOption, providerFor } from './models'
+import { followUps } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
@@ -882,7 +883,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
           setFiles(files)
         }
       }}
-      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
+      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
       status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>

@@ -111,6 +111,12 @@ describe('listModels', () => {
     expect(sent.init.headers.authorization).toBe('Bearer sk-test-123456')
     expect(sent.init.redirect).toBe('error')
   })
+  test('a saved base URL that already ends in /v1 does not get a second one', async () => {
+    let url = ''
+    const f = (async (u: string) => { url = u; return Response.json({ data: [{ id: 'a' }] }) }) as unknown as typeof fetch
+    expect(await listModels('https://opencode.ai/inference/openai/v1', 'sk-test-123456', f)).toEqual(['a'])
+    expect(url).toBe('https://opencode.ai/inference/openai/v1/models')
+  })
   test('a provider error throws without the key', async () => {
     const f = (async () => new Response('nope', { status: 401 })) as unknown as typeof fetch
     await expect(listModels('https://x.example', 'sk-test-123456', f)).rejects.toThrow('provider answered 401')

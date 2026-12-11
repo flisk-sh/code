@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
 import { readDefinition } from '../../packages/core/src/claude-code'
+import { apiUrl } from '../../packages/core/src/provider'
 import claudeLocal from '../connectors/claude-local.json'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { FLISK_PROVIDER_LABEL } from '../astryx/models'
@@ -145,7 +146,7 @@ function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown 
 
 // The provider's model ids. The key goes only as a bearer header; redirects are refused; the reply carries ids only.
 export async function listModels(baseUrl: string, key: string, f: typeof fetch = fetch): Promise<string[]> {
-  const res = await f(`${baseUrl}/v1/models`, {
+  const res = await f(apiUrl(baseUrl, 'models'), {
     headers: { authorization: `Bearer ${key}` },
     redirect: 'error',
     signal: AbortSignal.timeout(15000),

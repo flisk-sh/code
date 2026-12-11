@@ -12,6 +12,16 @@ export function modelOption(model: string, catalog: readonly CatalogModel[] = []
   return match ? { value: model, label: match.name } : model
 }
 
+// Settings only offers the models Flisk actually serves for chat. Its /v1/models endpoint also exposes the
+// specialised service models (flisk-wolf, flisk-wolf-large, flisk-wolf-vision), which are not chat models.
+export function settingsModelOptions(provider: string, models: readonly string[] = [], catalog: readonly CatalogModel[] = [], current: string = ''): Array<string | { value: string; label: string }> {
+  const listed = provider === 'flisk'
+    ? catalog.filter((entry) => entry.free).map((entry) => entry.model)
+    : [...models]
+  const ids = current && !listed.includes(current) ? [...listed, current] : listed
+  return ids.map((model) => (provider === 'flisk' ? modelOption(model, catalog) : model))
+}
+
 // Company id -> the words a person may search it by. The first is the name shown.
 const COMPANIES: Record<string, string[]> = {
   flisk: ['Flisk'],

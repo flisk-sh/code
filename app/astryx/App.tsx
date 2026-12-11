@@ -116,7 +116,7 @@ import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
 import { liveMessage, modelCommand, modelOption, providerFor } from './models'
-import { followUps } from './followup'
+import { composerKey, followUps } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
@@ -778,6 +778,17 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
+  // The follow-up suggestion shown as the placeholder: Tab fills the empty box with it (filled), Escape or typing clears it.
+  const suggestion = agent.activeId && !agent.willQueue ? followUps(agent.rows)[0] : undefined
+  const [filled, setFilled] = useState(null)
+  const onComposerKey = (e) => {
+    const act = composerKey(e.key, value, suggestion, filled, e.shiftKey, e.metaKey || e.ctrlKey)
+    if (!act) return
+    e.preventDefault()
+    if (act === 'accept') { setValue(suggestion); setFilled(suggestion) }
+    else if (act === 'clear') { setValue(''); setFilled(null) }
+    else { setValue(e.key); setFilled(null) }
+  }
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
   const [files, setFiles] = useState([])
   const [refused, setRefused] = useState([])
@@ -846,7 +857,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
-      input={<ChatComposerInput onFiles={attach} />}
+      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} />}
       drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}

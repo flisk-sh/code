@@ -5,7 +5,7 @@ import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote }
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
 import { FIND_ROOTS, matchOffsets, taskMatches } from './match'
-import { buildRows, companyOf, liveMessage, modelCommand, modelOption, providerFor, searchRows, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
+import { buildRows, companyOf, liveMessage, modelCommand, modelOption, providerFor, searchRows, settingsModelOptions, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
   { id: 'flisk', label: 'Flisk inference' },
@@ -297,6 +297,17 @@ test('Settings and model picker share the Flisk provider label and catalog model
   expect(FREE).toBe(FLISK_PROVIDER_LABEL)
   const catalog = [{ id: 'wolf-lite', name: 'Flisk Wolf Lite', provider: 'flisk', providerName: 'Flisk', price: 'Free', free: true, model: 'flisk-wolf-chat-lite' }]
   expect(modelOption('flisk-wolf-chat-lite', catalog)).toEqual({ value: 'flisk-wolf-chat-lite', label: 'Flisk Wolf Lite' })
+})
+
+test('Settings offers only the public chat models for the Flisk provider', () => {
+  const catalog = [
+    { id: 'wolf', name: 'Flisk Wolf', provider: 'flisk', providerName: 'Flisk', price: 'free', free: true, model: 'flisk-wolf-chat' },
+    { id: 'wolf-lite', name: 'Flisk Wolf Lite', provider: 'flisk', providerName: 'Flisk', price: 'free', free: true, model: 'flisk-wolf-chat-lite' },
+  ]
+  const options = settingsModelOptions('flisk', ['flisk-wolf', 'flisk-wolf-large', 'flisk-wolf-vision'], catalog, 'flisk-wolf-chat')
+  expect(options.map((option) => (typeof option === 'string' ? option : option.value))).toEqual(['flisk-wolf-chat', 'flisk-wolf-chat-lite'])
+  expect(options.map((option) => (typeof option === 'string' ? option : option.label))).toEqual(['Flisk Wolf', 'Flisk Wolf Lite'])
+  expect(settingsModelOptions('flisk', [], catalog, 'flisk-wolf').map((option) => (typeof option === 'string' ? option : option.value))).toEqual(['flisk-wolf-chat', 'flisk-wolf-chat-lite', 'flisk-wolf'])
 })
 
 // Follow-up suggestions for the composer placeholder (followup.ts).

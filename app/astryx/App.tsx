@@ -115,7 +115,7 @@ import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
-import { liveMessage, modelCommand, modelOption, providerFor } from './models'
+import { liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
 import { composerKey, followUps } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
@@ -1266,7 +1266,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
-  const [catalog, setCatalog] = useState([])
+  const [catalog, setCatalog] = useState(null)
   const [loadingModels, setLoadingModels] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1277,10 +1277,15 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (tab === 'flisk' && !catalog.length && !DEMO) {
-      call(keyFetch, '/api/catalog').then((r) => {
-        if (r?.ok && Array.isArray(r.body?.models)) setCatalog(r.body.models)
-      }).catch(() => {})
+    if (tab === 'flisk' && !DEMO) {
+      if (catalog === null) {
+        setLoadingModels(true)
+        call(keyFetch, '/api/catalog')
+          .then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : []))
+          .catch(() => setCatalog([]))
+          .finally(() => setLoadingModels(false))
+      }
+      return
     }
     if (!(current?.hasKey || current?.agent) || current?.off || DEMO) return
     if (models[tab]) return
@@ -1313,8 +1318,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     }
   }
 
-  const rawModels = (models[tab] && models[tab].length ? models[tab] : []).concat(draft.model && !(models[tab] ?? []).includes(draft.model) ? [draft.model] : [])
-  const modelOptions = tab === 'flisk' ? rawModels.map((m) => modelOption(m, catalog)) : rawModels
+  const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
   const removeKey = async () => {
     if (!window.confirm(`Remove the saved ${current.label} key? Tasks already running on it will stop being able to call it.`)) return

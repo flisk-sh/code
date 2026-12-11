@@ -830,8 +830,8 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
         model = list?.ok ? String(list.body?.models?.[0] ?? '') : ''
       }
       if (!model) return failed(`${p.label} listed no models. Open the picker and choose one.`)
-      const saved = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: p.id, providers: { [p.id]: { baseUrl: p.baseUrl ?? '', model } } }) })
-      if (!saved?.ok) return failed('Could not switch model. Try again.')
+      const saved = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: p.id, providers: { [p.id]: { model } } }) })
+      if (!saved?.ok) return failed(saved?.body?.error ? `Could not switch model: ${saved.body.error}` : 'Could not switch model. Try again.')
       agent.refreshStatus?.()
       toast({ body: `Model: ${p.label} · ${model}`, uniqueID: 'modelcmd' })
     } catch {

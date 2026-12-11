@@ -86,8 +86,8 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   const say = (body, type) => toast({ body, type, uniqueID: 'model' })
   const select = async (r) => {
     const p = providers.find((x) => x.id === r.provider)
-    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
-    if (!res?.ok) { say('Could not switch model. Try again.', 'error'); return }
+    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { model: r.model } } }) })
+    if (!res?.ok) { say(res?.body?.error ? `Could not switch model: ${res.body.error}` : 'Could not switch model. Try again.', 'error'); return }
     loadStatus()
     onChanged()
   }

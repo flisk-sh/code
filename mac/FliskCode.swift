@@ -214,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // The page may ask for the approval card to be shown (the page never learns the link), and says whether messages wait.
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == "sidebar" { fitSwitcher(sidebarRight: CGFloat(message.body as? Double ?? 0)); return }
     if message.name == "unsent" { unsent = message.body as? Bool ?? false } else { openApprovals() }
   }
 
@@ -276,6 +277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     cfg.userContentController.addUserScript(nativeMark)
     cfg.userContentController.add(self, name: "openApprovals")
     cfg.userContentController.add(self, name: "unsent")
+    cfg.userContentController.add(self, name: "sidebar")
+    cfg.userContentController.addUserScript(WKUserScript(source: "new ResizeObserver(() => { const s = document.querySelector('.fl-sidehead'); const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1; const r = s ? s.closest('nav,aside,[class*=SideNav]')?.getBoundingClientRect() : null; webkit.messageHandlers.sidebar.postMessage(r ? r.right * z : 0) }).observe(document.documentElement)", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self; web.uiDelegate = self
@@ -290,6 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // MARK: app switcher (Code | Browser), the same pill as in Flisk Browser
   var switcher: NSView?
+  var hints: [NSView] = [], labels: [NSView] = []
+  let switcherX: CGFloat = 164  // right after the sidebar, back and forward buttons
 
   func buildSwitcher() {
     func segment(_ name: String, _ label: String, _ key: String, _ selected: Bool, _ action: Selector) -> NSView {
@@ -306,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       k.textColor = NSColor(white: 1, alpha: 0.4)
       let stack = NSStackView(views: [icon, t, k]); stack.spacing = 7; stack.alignment = .centerY
       stack.edgeInsets = NSEdgeInsets(top: 0, left: 7, bottom: 0, right: 11)
+      hints.append(k); labels.append(t)
       stack.translatesAutoresizingMaskIntoConstraints = false; icon.translatesAutoresizingMaskIntoConstraints = false
       stack.setClippingResistancePriority(.required, for: .horizontal)
       b.addSubview(stack)
@@ -322,8 +328,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     for v in pill.arrangedSubviews { v.heightAnchor.constraint(equalToConstant: 30).isActive = true }
     let host = window.contentView!
     host.addSubview(pill, positioned: .above, relativeTo: web)
-    NSLayoutConstraint.activate([pill.centerXAnchor.constraint(equalTo: host.centerXAnchor), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 8)])
+    NSLayoutConstraint.activate([pill.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: switcherX), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 12)])
     switcher = pill
+  }
+
+  /// The page reports where the sidebar ends. If the pill does not fit before it: shortcut hints go first, then labels (icons only).
+  func fitSwitcher(sidebarRight: CGFloat) {
+    guard let pill = switcher else { return }
+    let room = sidebarRight - switcherX - 8
+    for (hide, group) in [(false, [] as [NSView]), (true, hints), (true, labels)] {
+      group.forEach { $0.isHidden = hide }
+      pill.layoutSubtreeIfNeeded()
+      if pill.fittingSize.width <= room { break }
+    }
   }
 
   @objc func focusCode() { showWindow() }

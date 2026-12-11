@@ -28,4 +28,4 @@ Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Appl
 `build.sh --release`, then run `mac/notarize.sh` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.
 
-App switcher: a Code | Browser pill in the title bar (⌘1, ⌘2, View menu). Browser activates or opens Flisk Browser (`si.flisk.browser`); if it is not installed a sheet links to its releases. Logos: `mac/resources/*.svg` from flisk.si, pre-rendered to the PNGs the app draws.
+App switcher: a Code | Browser pill in the title bar (⌘1, ⌘2, View menu). Browser activates or opens Flisk Browser (`si.flisk.browser`); if it is not installed a sheet links to its releases. It sits left, after the back and forward buttons, and drops the shortcut hints, then the labels, when the sidebar is narrow. Code uses the app icon; Browser the flisk.si logo (`mac/resources/browser.svg`, pre-rendered to PNG).

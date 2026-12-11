@@ -285,6 +285,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       NotificationCenter.default.addObserver(forName: n, object: window, queue: .main) { [weak self] _ in self?.placeTrafficLights() }
     }
     placeTrafficLights()
+    buildSwitcher()
+  }
+
+  // MARK: app switcher (Code | Browser), the same pill as in Flisk Browser
+  var switcher: NSView?
+
+  func buildSwitcher() {
+    func segment(_ name: String, _ label: String, _ key: String, _ selected: Bool, _ action: Selector) -> NSView {
+      let b = NSButton(title: "", target: self, action: action)
+      b.isBordered = false; b.wantsLayer = true; b.layer?.cornerRadius = 15
+      b.layer?.backgroundColor = selected ? NSColor(white: 1, alpha: 0.14).cgColor : NSColor.clear.cgColor
+      b.toolTip = "\(label) (⌘\(key))"
+      let icon = NSImageView()
+      if let url = Bundle.main.url(forResource: name, withExtension: "png"), let img = NSImage(contentsOf: url) { icon.image = img }
+      icon.alphaValue = selected ? 1 : 0.6
+      let t = NSTextField(labelWithString: label); t.font = .systemFont(ofSize: 13, weight: .medium)
+      t.textColor = selected ? .white : NSColor(white: 1, alpha: 0.7)
+      let k = NSTextField(labelWithString: "⌘\(key)"); k.font = .systemFont(ofSize: 11)
+      k.textColor = NSColor(white: 1, alpha: 0.4)
+      let stack = NSStackView(views: [icon, t, k]); stack.spacing = 7; stack.alignment = .centerY
+      stack.edgeInsets = NSEdgeInsets(top: 0, left: 7, bottom: 0, right: 11)
+      stack.translatesAutoresizingMaskIntoConstraints = false; icon.translatesAutoresizingMaskIntoConstraints = false
+      stack.setClippingResistancePriority(.required, for: .horizontal)
+      b.addSubview(stack)
+      NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 20), icon.heightAnchor.constraint(equalToConstant: 20),
+        stack.leadingAnchor.constraint(equalTo: b.leadingAnchor), stack.trailingAnchor.constraint(equalTo: b.trailingAnchor),
+        stack.topAnchor.constraint(equalTo: b.topAnchor), stack.bottomAnchor.constraint(equalTo: b.bottomAnchor)])
+      return b
+    }
+    let pill = NSStackView(views: [segment("code", "Code", "1", true, #selector(focusCode)), segment("browser", "Browser", "2", false, #selector(openBrowser))])
+    pill.spacing = 2; pill.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
+    pill.wantsLayer = true; pill.layer?.cornerRadius = 18
+    pill.layer?.backgroundColor = NSColor(white: 1, alpha: 0.05).cgColor
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    for v in pill.arrangedSubviews { v.heightAnchor.constraint(equalToConstant: 30).isActive = true }
+    let host = window.contentView!
+    host.addSubview(pill, positioned: .above, relativeTo: web)
+    NSLayoutConstraint.activate([pill.centerXAnchor.constraint(equalTo: host.centerXAnchor), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 8)])
+    switcher = pill
+  }
+
+  @objc func focusCode() { showWindow() }
+
+  /// Activates Flisk Browser (running, else launched); when it is not installed, a small message with the releases link.
+  @objc func openBrowser() {
+    let id = "si.flisk.browser", ws = NSWorkspace.shared
+    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first { running.activate(options: [.activateAllWindows]); return }
+    if let url = ws.urlForApplication(withBundleIdentifier: id) { ws.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()); return }
+    let alert = NSAlert()
+    alert.messageText = "Flisk Browser is not installed"
+    alert.informativeText = "Get it from https://github.com/flisk-sh/browser/releases"
+    alert.addButton(withTitle: "Open releases"); alert.addButton(withTitle: "Close")
+    alert.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { ws.open(URL(string: "https://github.com/flisk-sh/browser/releases")!) } }
   }
 
   // Put the traffic lights inside the web header's pill (left 8, top 8, height 44; dots 14pt, 20pt apart from x 22).
@@ -343,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     sub("Edit", [it("Undo", Selector(("undo:")), "z"), it("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
       it("Cut", #selector(NSText.cut(_:)), "x"), it("Copy", #selector(NSText.copy(_:)), "c"),
       it("Paste", #selector(NSText.paste(_:)), "v"), it("Select All", #selector(NSText.selectAll(_:)), "a")])
-    sub("View", [it("Reload", #selector(reload), "r")])
+    sub("View", [it("Reload", #selector(reload), "r"), .separator(), it("Flisk Code", #selector(focusCode), "1"), it("Flisk Browser", #selector(openBrowser), "2")])
     sub("Window", [it("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
     NSApp.windowsMenu = main.items.last!.submenu
     NSApp.mainMenu = main

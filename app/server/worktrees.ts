@@ -4,8 +4,10 @@
 // hooks and config keys that run code are switched off (GUARD). Nothing here touches the main checkout's files or branch.
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
+import { childEnv } from '../../packages/core/src/env'
 import { GUARD, runGit } from '../../packages/core/src/git'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 
@@ -17,6 +19,8 @@ export interface Worktree {
   base: string
   /** A fork of a task that has one shares its folder and never removes it. */
   shared?: boolean
+  /** Said once in the thread when the base was not the default branch. Never saved. */
+  note?: string
 }
 
 const git = (cwd: string, ...argv: string[]) => runGit(cwd, [...GUARD, ...argv], 20_000)
@@ -42,6 +46,29 @@ async function baseOf(repo: string): Promise<string> {
   return 'HEAD'
 }
 
+/** True when git could not fetch the files of the base because it has no credentials: a blobless or other partial clone
+ *  reads them from origin on demand, and the hardened environment below has no credential helper. */
+export const needsCredentials = (reason: string): boolean => /promisor|could not read (Username|Password)|terminal prompts are disabled|Authentication failed/i.test(reason)
+
+// The person's own credential helpers (`credential.helper` and the per-host `credential.<url>.helper`), from their global
+// git config only: never a repository's config, which a clone can set. An empty value resets the list, so order is kept.
+function ownHelpers(): string[] {
+  const r = spawnSync('git', ['config', '--global', '--get-regexp', '^credential\\..*helper$'], { cwd: homedir(), encoding: 'utf8', env: { ...childEnv(process.env), GIT_CONFIG_NOSYSTEM: '1' }, timeout: 5_000 })
+  if (r.status !== 0) return []
+  return r.stdout.split('\n').filter((l) => l.length < 400 && /^credential\.\S*helper(\s|$)/.test(l)).slice(0, 12).map((l) => l.replace(/\s+/, '='))
+}
+
+// A partial clone has to fetch the files of the base branch from origin, which needs the person's credentials. Only this
+// command gets them, and only after it failed for that reason (ADR-146).
+async function addWorktree(repo: string, branch: string, path: string, base: string) {
+  const r = await git(repo, 'worktree', 'add', '--no-track', '-b', branch, path, base)
+  if (r.ok || !needsCredentials(r.reason)) return r
+  const helpers = ownHelpers()
+  if (!helpers.length) return r
+  // -B: the first try may have left the new branch behind.
+  return runGit(repo, [...GUARD, ...helpers.flatMap((h) => ['-c', h]), 'worktree', 'add', '--no-track', '-B', branch, path, base], 120_000)
+}
+
 /** Makes the worktree and its branch. Throws an Error with git's own reason when it cannot. */
 export async function createWorktree(repo: string, dataDir: string, title: string): Promise<Worktree> {
   const id = randomBytes(3).toString('hex')
@@ -53,9 +80,15 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   const base = await baseOf(repo)
   const path = join(parent, name)
-  const r = await git(repo, 'worktree', 'add', '--no-track', '-b', branch, path, base)
-  if (!r.ok) throw new Error(r.reason)
-  return { path: realpathSync(path), branch, base }
+  const r = await addWorktree(repo, branch, path, base)
+  if (r.ok) return { path: realpathSync(path), branch, base }
+  // A partial clone whose origin cannot be reached lacks the base branch's files. Its committed HEAD is on disk: a worktree
+  // cut from that still leaves the person's checkout, branch and unsaved changes alone, which the project folder does not.
+  if (base !== 'HEAD' && needsCredentials(r.reason + (/Access to this repository|error: 40[134]|unable to access/i.test(r.reason) ? ' promisor' : ''))) {
+    const again = await git(repo, 'worktree', 'add', '--no-track', '-B', branch, path, 'HEAD')
+    if (again.ok) return { path: realpathSync(path), branch, base: 'HEAD', note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the checkout's HEAD. Your checkout and its changes are not touched.` }
+  }
+  throw new Error(r.reason)
 }
 
 /** The worktree as a saved thread names it, or null when it is not one this app could have made for THIS project (its

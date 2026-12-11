@@ -15,8 +15,7 @@ version="${version#v}"
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$out/tmp"
 
 # icon
-swiftc -O "$here/icon/render-icon.swift" -o "$out/tmp/render-icon"
-"$out/tmp/render-icon" "$here/icon/code.svg" "$out/tmp/icon-1024.png"
+rsvg-convert -w 1024 -h 1024 "$here/icon/compass-flisk.svg" -o "$out/tmp/icon-1024.png"
 set_dir="$out/tmp/AppIcon.iconset"; rm -rf "$set_dir"; mkdir -p "$set_dir"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$out/tmp/icon-1024.png" --out "$set_dir/icon_${s}x${s}.png" >/dev/null

@@ -45,3 +45,10 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Sign-in (github, linear, notion, slack, google-drive, thor) | n/a | n/a | n/a | n/a |
 | Own key (host, commerce) | n/a | n/a | n/a | n/a |
 | Flisk's key (fleet-computers, github-app, google-maps, voice) | n/a | n/a | n/a | n/a |
+
+## Mac app switcher (Code | Browser)
+
+| Check | Mac app |
+|---|---|
+| Title bar shows the Code / Browser pill with the real logos; Code selected | `[x]` |
+| Browser / ⌘2 activates or opens Flisk Browser; "not installed" sheet with the releases link | `[ ]` |

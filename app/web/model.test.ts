@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -725,4 +725,14 @@ test('the banner reset time reads Sat, Dec 12, 1:00 PM in an en-US browser', () 
   const at = new Date(2026, 11, 12, 13, 0).getTime() / 1000
   if (new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US') expect(resetsLong(at)).toBe('Resets Sat, Dec 12, 1:00 PM')
   else expect(resetsLong(at)).toMatch(/^Resets /)
+})
+
+describe('wasInterrupted', () => {
+  const note = { role: 'assistant', content: 'Interrupted: Flisk Code was closed. Anything already changed stays.' }
+  test('true only while the closing note is the last thing in the thread', () => {
+    expect(wasInterrupted([{ role: 'user', content: 'go' }, note])).toBe(true)
+    expect(wasInterrupted([note, { role: 'user', content: 'Continue where you stopped.' }])).toBe(false)
+    expect(wasInterrupted([{ role: 'assistant', content: 'Stopped by you.' }])).toBe(false)
+    expect(wasInterrupted([])).toBe(false)
+  })
 })

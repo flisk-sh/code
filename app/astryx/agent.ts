@@ -3,7 +3,7 @@
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -526,6 +526,8 @@ export function useAgent() {
   const occupied = sending || (!DEMO && lost === '' && (active?.working === true || active?.canStop === true))
   const queue = activeId ? queues[activeId] : undefined
   const willQueue = !DEMO && activeId !== null && wouldQueue(queues, activeId, occupied)
+  // The app was closed in the middle of a turn: offer to carry on, so the request is not typed again.
+  const interrupted = !DEMO && here && !occupied && wasInterrupted(said)
   const parallel = useMemo(() => parallelRuns(flat, { live: working }), [flat, working])
   const otherRunning = useMemo(
     () => (lost ? [] : tasks.filter((t) => t.working && String(t.id) !== activeId).map((t) => ({ id: String(t.id), title: t.title || 'Untitled task', canStop: t.canStop === true, waiting: t.waiting === true }))),
@@ -577,6 +579,7 @@ export function useAgent() {
       occupied,
       queue,
       willQueue,
+      interrupted,
       sendQueued,
       sendNow,
       removeQueued,
@@ -605,6 +608,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

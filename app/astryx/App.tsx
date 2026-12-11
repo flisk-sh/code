@@ -846,9 +846,15 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} />}
-      drawer={files.length || agent.queue || refused.length ? (
+      drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}
+          {agent.interrupted && (
+            <HStack gap={2} vAlign="center">
+              <Text type="supporting" color="secondary">Flisk Code was closed during the last turn.</Text>
+              <Button label="Continue" variant="secondary" size="sm" onClick={() => agent.send('Continue where you stopped.')} />
+            </HStack>
+          )}
           <ComposerImages images={pictures} onRemove={(name) => setFiles((all) => all.filter((x) => x.name !== name))} />
           <HStack gap={1} wrap="wrap">
             {files.filter((f) => !f.image).map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}

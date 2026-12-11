@@ -87,7 +87,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   const select = async (r) => {
     const p = providers.find((x) => x.id === r.provider)
     const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { model: r.model } } }) })
-    if (!res?.ok) { say(res?.body?.error ? `Could not switch model: ${res.body.error}` : 'Could not switch model. Try again.', 'error'); return }
+    if (!res?.ok) { console.error('model switch failed', res); say(res?.body?.error ? `Could not switch model: ${res.body.error}` : `Could not switch model (${res?.status ?? 'network'}). Try again.`, 'error'); return }
     loadStatus()
     onChanged()
   }

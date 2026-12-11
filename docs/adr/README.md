@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0153
+# ADR index: ADR-0101 to ADR-0154
 
 Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-11. The ADR files themselves are not edited by this index.
 
@@ -57,3 +57,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0151 | The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses | Proposed | [0151-ui-bundles-stay-committed.md](0151-ui-bundles-stay-committed.md) |
 | 0152 | Every task gets an editable pre-prompt, by default the session-naming rules | Proposed | [0152-editable-pre-prompt.md](0152-editable-pre-prompt.md) |
 | 0153 | An agent key and an MCP that drive tasks, in Co-pilot only | Accepted | [0153-agent-api-and-mcp.md](0153-agent-api-and-mcp.md) |
+| 0154 | Claude acts on short replies and reads its own saved output | Accepted | [0154-claude-acts-on-short-replies-and-reads-its-saved-output.md](0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) |

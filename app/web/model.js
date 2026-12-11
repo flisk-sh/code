@@ -650,6 +650,12 @@ export function parallelRuns(rows = [], { live = false } = {}) {
 // What the turn being worked on is doing, for the Working line: the steps with no result yet (longest first), the one
 // that finished last, and when anything was last recorded. Claude Code sends a start time for commands and agents
 // only: any other step is written down when it ends.
+/** True when the last thing in the thread is the note that Flisk Code was closed during a turn (nothing has run since). */
+export const wasInterrupted = (messages) => {
+  const last = messages[messages.length - 1]
+  return last?.role === 'assistant' && String(last.content ?? '').startsWith('Interrupted: Flisk Code was closed.')
+}
+
 export function liveWork(rows = []) {
   const running = []
   let last

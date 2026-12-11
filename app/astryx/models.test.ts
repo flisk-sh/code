@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { followUps } from './followup'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -296,4 +297,18 @@ test('Settings and model picker share the Flisk provider label and catalog model
   expect(FREE).toBe(FLISK_PROVIDER_LABEL)
   const catalog = [{ id: 'wolf-lite', name: 'Flisk Wolf Lite', provider: 'flisk', providerName: 'Flisk', price: 'Free', free: true, model: 'flisk-wolf-chat-lite' }]
   expect(modelOption('flisk-wolf-chat-lite', catalog)).toEqual({ value: 'flisk-wolf-chat-lite', label: 'Flisk Wolf Lite' })
+})
+
+// Follow-up suggestions for the composer placeholder (followup.ts).
+test('follow-up suggestions come from the last real reply', () => {
+  expect(followUps([])).toEqual([])
+  expect(followUps([{ role: 'user', text: 'make a page' }])).toEqual([])
+  const rows = [
+    { role: 'assistant', text: 'Added the page. Two tests failed.' },
+    { role: 'assistant', text: 'Interrupted: stopped' },
+    { role: 'assistant', kind: 'tools', text: 'ran npm test' },
+  ]
+  expect(followUps(rows)[0]).toBe('Fix the failing part and run the tests again')
+  expect(followUps([{ role: 'assistant', text: 'All done.' }])).toEqual(['Show me the diff', 'Explain what you changed'])
+  expect(followUps([{ role: 'assistant', text: 'Added X, TODO: Y' }], 2)).toEqual(['Finish what is still open from the last reply', 'Add a test for this change'])
 })

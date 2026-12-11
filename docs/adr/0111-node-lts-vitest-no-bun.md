@@ -1,6 +1,6 @@
 # ADR-111: Node LTS runtime, Vitest test runner, no Bun in the app
 
-**Status:** Proposed
+**Status:** Superseded (Bun is used as the app runtime and `bun test` as the test runner; Node.js is used only for `scripts/check-budget.mjs`)
 **Date:** 2026-12-02
 
 ## Context

@@ -1,6 +1,7 @@
 # ADR-131: Threads are kept on disk
 
-Status: Accepted (2026-12-07)
+**Status:** Accepted
+**Date:** 2026-12-07
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-123: Astryx (React) UI as a pre-built bundle
 
-Status: proposed
+**Status:** Accepted
 
 ## Context
 

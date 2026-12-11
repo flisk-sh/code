@@ -1,7 +1,7 @@
 // The adapter for the unmodified Claude Code program as an outside coding agent (ADR-125). The connector file defines
 // the login (models, protocol, minimum version). Everything that decides what runs is here, not in that file: the
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -165,6 +165,9 @@ const FOLDERS = [
 // The person watches the plan to know what to expect; left to itself the model rarely writes one.
 const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
 
+// Short replies answer the last question. Asking it again made the person type the same request many times.
+const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. There is no scheduler here, so for "every N minutes" or /loop say so once and do one round now.'
+
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {
   return [
@@ -173,7 +176,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}`, '--system-prompt-snapshot', 'off'] : []),
@@ -229,6 +232,8 @@ export interface Where {
   folders?: readonly string[]
   /** Real paths of the folders of skills the person named: Read, Glob and Grep may look in them, nothing may change them (ADR-140). */
   readRoots?: readonly string[]
+  /** The Claude Code session of this call: its own saved tool output (the tool-results folder of the session, under the Claude projects folder) is readable. */
+  session?: string
   /** Where the command runs, as Claude Code reports it. Without it no Bash line counts as read-only (docs/known-limits.md). */
   cwd?: string
 }
@@ -279,6 +284,18 @@ function editResult(path: string, from: string, to: string, all: boolean): strin
   if (from === '') return before === '' ? to : undefined
   const parts = before.split(from)
   return parts.length < 2 || (!all && parts.length > 2) ? undefined : parts.join(to)
+}
+
+// A big result is saved by Claude Code in its own folder, and it tells the model to read that file. Only this run's own
+// folder of them is opened, to read (the secret and app-data refusals still apply inside it).
+function savedOutput(session: string | undefined): string[] {
+  if (!session || !/^[\w-]{8,64}$/.test(session)) return []
+  const projects = join(homedir(), '.claude', 'projects')
+  try {
+    return readdirSync(projects).map((d) => join(projects, d, session, 'tool-results')).filter((d) => existsSync(d)).map((d) => realpathSync(d))
+  } catch {
+    return []
+  }
 }
 
 class Outside extends Error {
@@ -340,7 +357,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   }
   const realRoot = realpathSync(resolve(w.root))
   // The project, or an allowed folder, that holds this real path. Every refusal inside it applies (ADR-117).
-  const baseOf = (real: string, reading = false) => [realRoot, ...(w.folders ?? []), ...(reading ? w.readRoots ?? [] : [])].find((d) => isInside(d, real))
+  const baseOf = (real: string, reading = false) => [realRoot, ...(w.folders ?? []), ...(reading ? [...(w.readRoots ?? []), ...savedOutput(w.session)] : [])].find((d) => isInside(d, real))
   const inProject = (p: string, reading = false) => {
     const real = realpathOfExisting(resolve(realRoot, p), p)
     const base = baseOf(real, reading)

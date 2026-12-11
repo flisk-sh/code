@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { attribution, COMMIT_LINE, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
@@ -215,6 +215,29 @@ describe('another folder (ADR-135)', () => {
     expect(read(join(real, '.local/share/other.md'), reading).kind).not.toBe('allow')
     expect(['deny', 'folder']).toContain(decide('Write', { file_path: join(skill, 'x.md'), content: '' }, reading).kind)
     expect(decide('Edit', { file_path: join(skill, 'references/prerequisites.md'), old_string: 'steps', new_string: 'x' }, reading).kind).not.toMatch(/allow|card/)
+  })
+  test('the saved output of this run can be read, and nothing else under the Claude folder', () => {
+    const session = 'c0ffee00-1111-2222-3333-444455556666'
+    const dir = join(homedir(), '.claude/projects/-cc-test-project', session, 'tool-results')
+    mkdirSync(dir, { recursive: true })
+    try {
+      writeFileSync(join(dir, 'big.txt'), 'output')
+      writeFileSync(join(dir, '.env'), 'K=1')
+      const saved: Where = { ...w, session }
+      expect(read(join(dir, 'big.txt'), saved).kind).toBe('allow')
+      expect(decide('Grep', { pattern: 'out', path: dir }, saved).kind).toBe('allow')
+      expect(read(join(dir, '.env'), saved).kind).toBe('deny')
+      expect(read(join(dir, 'big.txt'), w).kind).toBe('deny')
+      expect(read(join(dir, 'big.txt'), { ...w, session: 'another-session-id-0000' }).kind).toBe('deny')
+      expect(read(join(homedir(), '.claude/projects/-cc-test-project/other.jsonl'), saved).kind).toBe('deny')
+      expect(decide('Write', { file_path: join(dir, 'x.txt'), content: '' }, saved).kind).toBe('deny')
+    } finally {
+      rmSync(join(homedir(), '.claude/projects/-cc-test-project'), { recursive: true, force: true })
+    }
+  })
+  test('claude is told to act on a short reply instead of asking again', () => {
+    const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'id', resume: false })
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('do not ask the same question again')
   })
   test('allowed folders go on the command line, before the list of deny rules; claude is told how to ask', () => {
     const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'id', resume: true, version: '2.1.332', addDirs: [other, root] })

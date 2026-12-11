@@ -331,7 +331,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (body.session_id !== sessionId || body.permission_mode !== INIT_MODE) return no('this request is not from the run that was started')
       if (!/^[\w-]{1,128}$/.test(id) || seen.has(id)) return no('missing or repeated tool call id')
       seen.add(id)
-      let v = decide(tool, body.tool_input, { ...where, cwd: typeof body.cwd === 'string' ? body.cwd : undefined })
+      let v = decide(tool, body.tool_input, { ...where, cwd: typeof body.cwd === 'string' ? body.cwd : undefined, session: sessionId })
       if (v.kind === 'deny') return no(v.reason)
       if (v.kind === 'folder') {
         const { dir, target } = v

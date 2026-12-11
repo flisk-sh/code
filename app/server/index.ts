@@ -316,7 +316,7 @@ export function start(port = 0, deps: Deps = {}) {
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)
           const checked = validateSettings(body, settings)
-          if (!checked.ok) return json({ error: checked.error }, 400)
+          if (!checked.ok) { console.error('[settings] rejected:', checked.error, 'body=', body); return json({ error: checked.error }, 400) }
           saveSettings(settingsPath, checked.value)
           settings = checked.value
           return json({ ok: true })
@@ -337,6 +337,7 @@ export function start(port = 0, deps: Deps = {}) {
           try {
             return json({ models: await listModels(settings.providers[preset.id].baseUrl, key, deps.fetch) })
           } catch (e) {
+            console.error('[models] failed for', preset.id, e)
             return json({ error: redact((e as Error).message, key) }, 502)
           }
         }

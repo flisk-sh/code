@@ -124,6 +124,15 @@ describe('the verdict on a call', () => {
     expect(kind('Read', null)).toBe('deny')
     expect(kind('constructor', {})).toBe('deny')
   })
+  test('a workflow script runs inline; a script file or a saved workflow is refused', () => {
+    const script = "export const meta = { name: 'scan', description: 'x' }\nreturn await agent('look')"
+    expect(decide('Workflow', { script, description: 'Scan repos' }, w)).toMatchObject({ kind: 'allow', target: 'workflow scan' })
+    expect(kind('Workflow', { scriptPath: join(root, 'w.js') })).toBe('deny')
+    expect(kind('Workflow', { name: 'review' })).toBe('deny')
+    expect(kind('Workflow', { script: '' })).toBe('deny')
+    expect(kind('Workflow', { script, isolation: 'worktree' })).toBe('deny')
+    expect(toolLine('Workflow', { script }, root)).toBe('Workflow scan')
+  })
   test('a path Claude Code would read differently ("~", surrounding space) is refused', () => {
     for (const path of ['~', '~/outside', ' ~/outside', ' /etc', '\t/etc', 'a.txt ']) {
       expect([path, kind('Grep', { pattern: 'x', path }), kind('Glob', { pattern: '*', path }), kind('Read', { file_path: path })]).toEqual([path, 'deny', 'deny', 'deny'])

@@ -50,7 +50,7 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true
 }
 
-export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite']
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow']
 
 /** What `system/init` calls the permission mode: Manual arrives as "default". */
 export const INIT_MODE = 'default'
@@ -251,6 +251,8 @@ const KEYS: Record<string, readonly string[]> = {
   TodoWrite: ['todos'],
   // No isolation or background: a subagent works in this folder, and the turn waits for it.
   Agent: ['description', 'prompt', 'subagent_type', 'model', 'run_in_background'],
+  // A workflow script (the workflow-authoring skill). Inline only: scriptPath and saved names would run a file from outside.
+  Workflow: ['script', 'args', 'description', 'title', 'resumeFromRunId', 'scriptPath', 'name'],
 }
 
 // Folders and files an agent must not write: git metadata, CI workflows, and Claude's own configuration.
@@ -327,6 +329,12 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   if (tool === 'Agent') {
     if (input.run_in_background === true) return deny('background subagents are not supported')
     return { kind: 'allow', target: String(input.description ?? 'subagent').slice(0, 200) }
+  }
+  // A workflow only starts subagents, and -p waits for it. Every tool its agents call is judged here like any other.
+  if (tool === 'Workflow') {
+    if (input.scriptPath !== undefined || input.name !== undefined) return deny('pass the workflow script inline as script; scriptPath and saved workflows are not supported')
+    if (typeof input.script !== 'string' || input.script.trim() === '') return deny('script is required')
+    return { kind: 'allow', target: `workflow ${/name:\s*['"]([^'"]{1,80})/.exec(input.script)?.[1] ?? String(input.description ?? '')}`.trim().slice(0, 200) }
   }
   const realRoot = realpathSync(resolve(w.root))
   // The project, or an allowed folder, that holds this real path. Every refusal inside it applies (ADR-117).
@@ -411,7 +419,7 @@ const VERB: Record<string, string> = { Read: 'Read', Glob: 'Explored', Grep: 'Ex
 /** One transcript line for a tool call, in the words the UI groups by. `refused` says why a call never ran. */
 export function toolLine(tool: string, input: unknown, root: string, refused?: string): string {
   const a = (input ?? {}) as Record<string, unknown>
-  const raw = String((tool === 'Agent' ? a.description : (a.command ?? a.file_path ?? a.pattern)) ?? '')
+  const raw = String((tool === 'Agent' || tool === 'Workflow' ? a.description ?? /name:\s*['"]([^'"]{1,80})/.exec(String(a.script ?? ''))?.[1] : (a.command ?? a.file_path ?? a.pattern)) ?? '')
   const prefix = `${resolve(root)}${sep}`
   const target = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
   const what = target.replace(/\s+/g, ' ').slice(0, 200)

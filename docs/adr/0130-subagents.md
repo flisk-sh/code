@@ -17,5 +17,5 @@
 ## Consequences
 
 - Subagents use more of the person's own Claude plan.
-- Dynamic workflows (the `Workflow` tool) are still not offered.
+- Dynamic workflows (the `Workflow` tool) are offered since 2026-12-11, inline scripts only (no `scriptPath` or saved workflow). `claude -p` waits for the workflow, and every tool its agents call is judged like any other.
 - An approval card does not yet say which subagent asked.

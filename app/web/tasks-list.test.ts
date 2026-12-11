@@ -285,6 +285,10 @@ describe('routine labels and form', () => {
   const NOW = Date.parse('2026-12-09T12:00:00Z')
   test('describes each kind of schedule in plain English', () => {
     expect(describeSchedule({ every: 'hour', minute: 5 })).toBe('Every hour at 05 minutes past')
+    expect(describeSchedule({ every: 'minutes', interval: 10 })).toBe('Every 10 minutes')
+    expect(buildSchedule({ every: 'minutes', time: '10' })).toEqual({ every: 'minutes', interval: 10 })
+    expect(buildSchedule({ every: 'minutes', time: '3' })).toBeNull()
+    expect(scheduleFields({ every: 'minutes', interval: 10 }).time).toBe('10')
     expect(describeSchedule({ every: 'day', hour: 9, minute: 0 })).toBe('Every day at 09:00')
     expect(describeSchedule({ every: 'week', weekday: 1, hour: 17, minute: 30 })).toBe('Every Monday at 17:30')
   })

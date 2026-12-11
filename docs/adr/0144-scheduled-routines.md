@@ -10,7 +10,7 @@ could run a prompt later or repeatedly, and no scheduling code existed to reuse.
 
 ## Decision
 
-1. A routine is a name, a prompt and a schedule (hourly, daily or weekly, with a time), kept in
+1. A routine is a name, a prompt and a schedule (every 5 to 59 minutes, hourly, daily or weekly, with a time), kept in
    `<dataDir>/routines.json` (0600, written atomically) next to the saved threads. At most 50.
 2. The timer lives in the app process (`app/server/routines.ts`), checks every 30 seconds, and only runs when the
    launcher keeps threads. Nothing runs while the app is closed. A slot missed meanwhile runs once when the app is

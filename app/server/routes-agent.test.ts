@@ -479,6 +479,10 @@ describe('enhancePrompt', () => {
 describe('routine schedules', () => {
   const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime()
   test('hourly, daily and weekly slots come after the given time, never at it', () => {
+    expect(parseSchedule({ every: 'minutes', interval: 4 })).toBeNull()
+    expect(parseSchedule({ every: 'minutes', interval: 60 })).toBeNull()
+    expect(parseSchedule({ every: 'minutes', interval: 5 })).toEqual({ every: 'minutes', interval: 5 })
+    expect(nextRun({ every: 'minutes', interval: 5 }, at(2026, 12, 9, 10, 10))).toBe(at(2026, 12, 9, 10, 15))
     expect(nextRun({ every: 'hour', minute: 30 }, at(2026, 12, 9, 10, 10))).toBe(at(2026, 12, 9, 10, 30))
     expect(nextRun({ every: 'hour', minute: 30 }, at(2026, 12, 9, 10, 30))).toBe(at(2026, 12, 9, 11, 30))
     expect(nextRun({ every: 'day', hour: 9, minute: 0 }, at(2026, 12, 9, 8, 0))).toBe(at(2026, 12, 9, 9, 0))

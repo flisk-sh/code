@@ -58,6 +58,7 @@ function launch(argv: string[]): void {
     keyPath: opts.keyFile === null ? undefined : resolve(expandHome(opts.keyFile, homedir())),
     aiLogins: opts.aiLogin === null ? [] : [opts.aiLogin],
     terminal: opts.terminal,
+    agentApi: opts.agentApi,
     keepThreads: true,
     mcp: opts.mcp ?? undefined,
   })
@@ -67,6 +68,7 @@ function launch(argv: string[]): void {
   console.log(`project: ${projectRoot}`)
   console.log(`one-time launch link (works once; printed to this terminal only): ${link}`)
   console.log(`approvals: ${s.approval.link}  (terminal only; open to approve or deny agent actions)`)
+  if (s.agentApi) console.log(`agent api: key in ${s.agentApi}  (any program of yours that reads it can drive tasks; you still approve every change)`)
   if (s.terminal) console.log(`terminal: ${s.terminal.link}  (open once; anyone with this link can run commands as you)`)
   // Opened first, so the chat tab ends up in front and the Terminal panel is already connected (ADR-127).
   if (opts.open && s.terminal) openBrowser(s.terminal.link)

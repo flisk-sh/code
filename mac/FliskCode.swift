@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if defaults.string(forKey: "aiLogin") == "claude" { args += ["--ai-login", "claude"] }
     // Also off by default: your own shell in the panel (ADR-127), and one of your MCP servers (ADR-128).
     if defaults.bool(forKey: "terminal") { args.append("--terminal") }
+    // Off by default: a key file so the flisk-code MCP can drive tasks, Co-pilot only (ADR-153).
+    if defaults.bool(forKey: "agentApi") { args.append("--agent-api") }
     // --mcp is refused without --ai-login claude (bin/args.ts), so it goes only with the login.
     if defaults.string(forKey: "aiLogin") == "claude", let m = defaults.string(forKey: "mcp"), !m.isEmpty { args += ["--mcp", m] }
     let home = NSHomeDirectory()

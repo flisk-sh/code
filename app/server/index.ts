@@ -20,6 +20,7 @@ import { createRoutines } from './routines'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
 import { startTerminal } from './terminal'
+import { agentApi } from './agent-api'
 import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
@@ -50,6 +51,8 @@ export interface Deps {
   terminal?: boolean
   /** Keep threads across restarts (ADR-131). The launcher turns it on. */
   keepThreads?: boolean
+  /** A key file for one outside program to drive tasks, in Co-pilot only (ADR-153). Off by default. */
+  agentApi?: boolean
 }
 
 const HEADERS = {
@@ -232,8 +235,11 @@ export function start(port = 0, deps: Deps = {}) {
       if (pub) return pub
       // One-time launch token -> HttpOnly SameSite=Strict cookie. Host and Origin are checked inside exchange().
       if (pathname === '/session' && req.method === 'POST') return cookies.exchange(req)
-      const denied = guard(req, opts)
+      const driven = api?.check(req, pathname) ?? null
+      if (driven instanceof Response) return driven
+      const denied = driven ? null : guard(req, opts)
       if (denied) return denied
+      if (driven && pathname === '/api/tasks' && req.method === 'POST') req = await api!.copilot(req)
       // A turn waits for approval cards and a long run: Bun would close the quiet request after seconds.
       if (req.method === 'POST' && pathname.endsWith('/messages')) {
         srv.timeout(req, 0)
@@ -361,6 +367,7 @@ export function start(port = 0, deps: Deps = {}) {
   })
   opts.port = server.port as number
   const cookies = cookieExchange(opts.port)
+  const api = deps.agentApi ? agentApi(dataDir, opts.port) : null
   return {
     server,
     token,
@@ -370,8 +377,10 @@ export function start(port = 0, deps: Deps = {}) {
     approval: { server: approval.server, url: approval.url, secret: approvalSecret, link: approvalsLink },
     /** The link goes to the launcher's terminal only, like the approvals link. */
     terminal,
+    /** Where the agent key is, when --agent-api is on. */
+    agentApi: api?.file ?? null,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

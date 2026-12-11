@@ -1,0 +1,74 @@
+#!/usr/bin/env bun
+// An MCP server (stdio) that drives a running Flisk Code the way a person types into it (ADR-153): create a task,
+// send it a message, read what happened, stop it. It cannot approve anything: approvals live on another server.
+// Start Flisk Code with --agent-api (Mac: defaults write sh.flisk.code agentApi -bool true), then add this
+// with: claude mcp add flisk-code -- bun /path/to/flisk-code/bin/flisk-code-mcp.ts
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+const FILE = process.env.FLISK_AGENT_API ?? join(homedir(), '.flisk-code', 'agent-api.json')
+type Args = Record<string, unknown>
+
+async function call(method: string, path: string, body?: unknown): Promise<any> {
+  let key: { url: string; token: string }
+  try {
+    key = JSON.parse(readFileSync(FILE, 'utf8'))
+  } catch {
+    throw new Error(`no key at ${FILE}: start Flisk Code with --agent-api (Mac: defaults write sh.flisk.code agentApi -bool true, then relaunch)`)
+  }
+  const res = await fetch(`${key.url}${path}`, { method, headers: { authorization: `Bearer ${key.token}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 300)}`)
+  return text ? JSON.parse(text) : {}
+}
+
+const str = (a: Args, k: string) => (typeof a[k] === 'string' && (a[k] as string).trim() ? (a[k] as string) : null)
+const need = (a: Args, k: string) => str(a, k) ?? (() => { throw new Error(`${k} is required`) })()
+// The message POST lasts the whole turn: it is sent and left to run; read_task shows what happens.
+const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
+const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : 'idle')
+const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}`
+
+const TOOLS = [
+  { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
+    const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
+    send(t.id, need(a, 'prompt'))
+    return `Created task ${t.id} and sent the prompt. Follow it with read_task.`
+  } },
+  { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: async (a: Args) => (send(need(a, 'id'), need(a, 'text')), 'Sent. Follow it with read_task.') },
+  { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0).', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
+    const id = need(a, 'id')
+    const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : 0
+    const [{ tasks }, m] = await Promise.all([call('GET', '/api/tasks'), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
+    const t = (tasks as any[]).find((x) => x.id === id)
+    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${String(x.content ?? '').slice(0, 2000)}`)
+    return `${t ? line(t) : id}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
+  } },
+  { name: 'list_tasks', description: 'List the Flisk Code tasks, newest last, with their state, and the active model.', inputSchema: { type: 'object', properties: {} }, run: async () => {
+    const [{ tasks }, s] = await Promise.all([call('GET', '/api/tasks'), call('GET', '/api/status')])
+    return `project ${s.project}, model ${s.model}\n${(tasks as any[]).map(line).join('\n') || 'no tasks'}`
+  } },
+  { name: 'stop_task', description: 'Stop the running turn of a Flisk Code task.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await call('POST', `/api/tasks/${need(a, 'id')}/stop`, {})) },
+]
+
+const out = (v: unknown) => process.stdout.write(`${JSON.stringify(v)}\n`)
+createInterface({ input: process.stdin }).on('line', async (raw) => {
+  let msg: any
+  try { msg = JSON.parse(raw) } catch { return }
+  const reply = (result: unknown) => msg.id !== undefined && out({ jsonrpc: '2.0', id: msg.id, result })
+  if (msg.method === 'initialize') return reply({ protocolVersion: msg.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'flisk-code', version: '1.0.0' } })
+  if (msg.method === 'ping') return reply({})
+  if (msg.method === 'tools/list') return reply({ tools: TOOLS.map(({ run, ...t }) => t) })
+  if (msg.method === 'tools/call') {
+    const tool = TOOLS.find((t) => t.name === msg.params?.name)
+    try {
+      if (!tool) throw new Error(`unknown tool ${msg.params?.name}`)
+      return reply({ content: [{ type: 'text', text: await tool.run(msg.params?.arguments ?? {}) }] })
+    } catch (e) {
+      return reply({ content: [{ type: 'text', text: (e as Error).message }], isError: true })
+    }
+  }
+  if (msg.id !== undefined) out({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } })
+})

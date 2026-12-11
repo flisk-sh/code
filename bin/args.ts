@@ -32,6 +32,8 @@ Options:
   --ai-login claude turn on "Claude (this computer)": your own Claude Code codes in this project, behind approval
                     cards. Off by default (or turn it on in the model picker). For the owner of this computer only.
   --terminal        add your own shell to the Terminal panel. Off by default; open the printed link once.
+  --agent-api       write a key file (~/.flisk-code/agent-api.json) so one program of yours, such as the flisk-code
+                    MCP, can create, read, message and stop tasks. Co-pilot only: you still approve every change.
   --mcp <name>      with --ai-login claude: one https MCP server you added with "claude mcp add"; every
                     call asks you first, in Co-pilot mode only
   --help            print this message
@@ -90,6 +92,8 @@ export interface LaunchOptions {
   aiLogin: 'claude' | null
   /** --terminal: the person's own shell in the right panel (ADR-127). */
   terminal: boolean
+  /** --agent-api: a key file for one outside program to drive tasks (ADR-153). */
+  agentApi: boolean
   /** --mcp: one of the person's own MCP servers for Claude, or null. */
   mcp: string | null
 }
@@ -131,7 +135,7 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
  * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.
  */
 export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): LaunchParseResult {
-  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null, terminal: false, mcp: null }
+  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null, terminal: false, agentApi: false, mcp: null }
   let baseUrlFlag: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -145,10 +149,11 @@ export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): Lau
       out.dir = arg
       continue
     }
-    if (name === '--open' || name === '--no-open' || name === '--help' || name === '-h' || name === '--terminal') {
+    if (name === '--open' || name === '--no-open' || name === '--help' || name === '-h' || name === '--terminal' || name === '--agent-api') {
       if (inline !== undefined) return { ok: false, error: `${name} takes no value` }
       if (name === '--open' || name === '--no-open') out.open = name === '--open'
       else if (name === '--terminal') out.terminal = true
+      else if (name === '--agent-api') out.agentApi = true
       else out.help = true
       continue
     }

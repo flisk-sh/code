@@ -1,0 +1,20 @@
+# ADR-153: An agent key and an MCP that drive tasks, in Co-pilot only
+
+**Status:** Accepted for the owner's local app
+**Date:** 2026-12-11
+
+## Context
+
+The owner wants another agent (Claude Code in another app) to try Flisk Code the way a person does: create a task, send it messages, read what happens. The API took only the in-memory bearer token and the page's cookie, so no outside program could reach it.
+
+## Decision
+
+1. `--agent-api` (Mac: `defaults write sh.flisk.code agentApi -bool true`) writes `~/.flisk-code/agent-api.json` (mode 0600) with the loopback URL and a fresh key. It is removed at shutdown. Off by default.
+2. The key reaches only: `GET /api/status`, `/api/models`, `/api/tasks`; `POST /api/tasks`; `GET` and `POST /api/tasks/<id>/messages`; `POST /api/tasks/<id>/stop`. Anything else is refused, and so is any request with an `Origin`, `Sec-Fetch-Site` or cookie header, which a web page would send.
+3. A task it creates is always Co-pilot, and it cannot change a task's mode or confirm Autopilot. Approvals stay on the approval origin, which it has no key for, so every write and command still waits for the person's card.
+4. `bin/flisk-code-mcp.ts` is a stdio MCP server over that key, with `create_task`, `send_message`, `read_task`, `list_tasks` and `stop_task`.
+
+## Consequences
+
+- Any program running as the owner can read the key file and drive tasks. It cannot change anything in the project without the owner approving it, but it can read the transcript, start turns and spend the model's usage.
+- Tasks it makes appear in the app like the person's own.

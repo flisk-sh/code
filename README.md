@@ -364,6 +364,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500 (accepted)
 - [ADR-151](docs/adr/0151-ui-bundles-stay-committed.md) The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses (proposed)
 - [ADR-152](docs/adr/0152-editable-pre-prompt.md) Every task gets an editable pre-prompt, by default the session-naming rules (proposed)
+- [ADR-153](docs/adr/0153-agent-api-and-mcp.md) An agent key and an MCP that drive tasks, in Co-pilot only (accepted)
 
 </details>
 

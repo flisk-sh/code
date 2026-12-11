@@ -582,3 +582,39 @@ test('the file log redacts secrets, is private, and rotates at the limit', async
   expect(statSync(`${log.path}.1`).size).toBeGreaterThan(0)
   rmSync(dir, { recursive: true, force: true })
 })
+
+describe('the agent key (ADR-153)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'fcr-api-'))
+  const a = start(0, { keyPath, fetch: fakeFetch, dataDir, agentApi: true })
+  afterAll(() => a.server.stop(true))
+  const key = () => JSON.parse(readFileSync(join(dataDir, 'agent-api.json'), 'utf8')) as { url: string; token: string }
+  const drive = (path: string, method = 'GET', body?: unknown, extra: Record<string, string> = {}) =>
+    fetch(a.url + path, { method, headers: { authorization: `Bearer ${key().token}`, 'content-type': 'application/json', ...extra }, body: body ? JSON.stringify(body) : undefined })
+
+  test('creates, lists and reads tasks in Co-pilot only, and reaches nothing else', async () => {
+    expect(statSync(a.agentApi!).mode & 0o777).toBe(0o600)
+    expect(key().url).toBe(a.url)
+    const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'hi', budget: { unit: 'steps', ceiling: 5 } }, mode: 'autopilot' })).json() as any
+    expect(made.mode).toBe('ask')
+    expect(((await (await drive('/api/tasks')).json()) as any).tasks.map((t: any) => t.id)).toContain(made.id)
+    expect((await drive(`/api/tasks/${made.id}/messages`)).status).toBe(200)
+    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST']]) {
+      expect([path, (await drive(path, method, method === 'GET' ? undefined : {})).status]).toEqual([path, 403])
+    }
+    // A page cannot use it: it would send an Origin.
+    expect((await drive('/api/tasks', 'GET', undefined, { origin: a.url })).status).toBe(403)
+    expect((await fetch(a.url + '/api/tasks', { headers: { authorization: 'Bearer nope' } })).status).toBe(403)
+  })
+
+  test('the MCP lists its tools and the tasks through the key, and the key file goes at shutdown', async () => {
+    const mcp = Bun.spawn(['bun', join(import.meta.dir, '../../bin/flisk-code-mcp.ts')], { stdin: 'pipe', stdout: 'pipe', env: { ...process.env, FLISK_AGENT_API: a.agentApi! } })
+    const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
+    const ask = async (id: number, method: string, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return (await lines.next()).value }
+    expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
+    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'list_tasks', 'stop_task'])
+    expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
+    mcp.kill()
+    await a.shutdown()
+    expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)
+  })
+})

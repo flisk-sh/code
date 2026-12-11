@@ -86,7 +86,7 @@ const launchFail = (argv: string[], env: Record<string, string | undefined> = {}
 
 describe('parseLaunchArgs defaults', () => {
   test('no args: current directory, platform default for open, no overrides', () => {
-    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null, terminal: false, mcp: null })
+    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null, terminal: false, agentApi: false, mcp: null })
     expect(launchOk([], false).open).toBe(false)
   })
   test('--no-open disables the default, --open re-enables it, last one wins', () => {

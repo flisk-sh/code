@@ -655,6 +655,27 @@ describe('routine routes and timer', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  test('a project lists only its own routines, never another project\'s', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    const at = new Date(2026, 11, 9, 8, 0).getTime()
+    const open = (projectRoot?: string) => createRoutines({ dataDir: dir, ...(projectRoot ? { projectRoot } : {}), now: () => at, fire: async () => ({ task: 't' }) })
+    const list = async (projectRoot?: string) => {
+      const res = await open(projectRoot).handle(new Request('http://127.0.0.1:7777/api/routines'))
+      return ((await res!.json()) as { routines: Routine[] }).routines.map((r) => r.prompt)
+    }
+    const post = async (projectRoot: string | undefined, prompt: string) => {
+      const res = await open(projectRoot).handle(new Request('http://127.0.0.1:7777/api/routines', { method: 'POST', body: JSON.stringify({ prompt, schedule: daily }) }))
+      expect(res?.status).toBe(201)
+    }
+    // A routine with no project is older than the field and can run anywhere, so everyone sees it.
+    await post(undefined, 'shared')
+    await post('/work/alpha', 'alpha work')
+    expect(await list('/work/alpha')).toEqual(['shared', 'alpha work'])
+    expect(await list('/work/beta')).toEqual(['shared'])
+    expect(await list(undefined)).toEqual(['shared', 'alpha work'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test('routines and dismissed prompts survive a restart, and the file is private', async () => {
     const t = routines()
     await t.call('/api/routines', 'POST', { prompt: 'keep me', schedule: daily })

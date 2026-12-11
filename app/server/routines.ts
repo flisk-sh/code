@@ -224,7 +224,8 @@ export function createRoutines(deps: RoutineDeps) {
     if (pathname !== '/api/routines' && !one) return null
     try {
       if (pathname === '/api/routines') {
-        if (req.method === 'GET') return json({ routines: state.routines.map(view), dismissed: state.dismissed })
+        // The page and its sidebar count show only this project's routines (ADR-144); one made before the field can run anywhere, so it stays.
+        if (req.method === 'GET') return json({ routines: state.routines.filter((r) => !elsewhere(r)).map(view), dismissed: state.dismissed })
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         if (state.routines.length >= MAX_ROUTINES) return json({ error: `At most ${MAX_ROUTINES} routines. Delete one first.` }, 409)
         const made = read((await body(req)) ?? {})

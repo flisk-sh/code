@@ -66,6 +66,8 @@ export interface ClaudeTurn {
   root?: string
   /** Real paths of other folders the person allowed for this task (ADR-135). In memory only. */
   folders: string[]
+  /** Folders of the skills the person named in this task: read-only (ADR-140). */
+  skillFolders?: readonly string[]
   say(message: Message): void
   /** A message already said was updated in place. */
   changed(): void
@@ -275,7 +277,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
     const root = t.root ?? o.root
-    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders] }
+    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: (t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d)) }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
     const reopening = new Set<string>()
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
@@ -495,7 +497,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       // Images ride on one stream-json line; Claude Code keeps them in its own session for later turns. Older programs get the words and are told.
       const n = t.images?.length ?? 0
       const json = n > 0 && imagesSupported(info.version)
-      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: [...where.folders, ...(where.readRoots ?? [])], attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
       const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
       end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root)
     } finally {

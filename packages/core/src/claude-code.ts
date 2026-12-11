@@ -227,6 +227,8 @@ export interface Where {
   mcp?: string
   /** Real paths of the other folders this run was started with (ADR-135). */
   folders?: readonly string[]
+  /** Real paths of the folders of skills the person named: Read, Glob and Grep may look in them, nothing may change them (ADR-140). */
+  readRoots?: readonly string[]
   /** Where the command runs, as Claude Code reports it. Without it no Bash line counts as read-only (docs/known-limits.md). */
   cwd?: string
 }
@@ -338,10 +340,10 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   }
   const realRoot = realpathSync(resolve(w.root))
   // The project, or an allowed folder, that holds this real path. Every refusal inside it applies (ADR-117).
-  const baseOf = (real: string) => [realRoot, ...(w.folders ?? [])].find((d) => isInside(d, real))
-  const inProject = (p: string) => {
+  const baseOf = (real: string, reading = false) => [realRoot, ...(w.folders ?? []), ...(reading ? w.readRoots ?? [] : [])].find((d) => isInside(d, real))
+  const inProject = (p: string, reading = false) => {
     const real = realpathOfExisting(resolve(realRoot, p), p)
-    const base = baseOf(real)
+    const base = baseOf(real, reading)
     if (!base) throw new Outside(real)
     return resolveInProject(base, real, w.dataDir)
   }
@@ -350,7 +352,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
 
   if (tool === 'Read') {
     const file = text('file_path')
-    return file === null ? deny('file_path is required') : { kind: 'allow', target: shown(inProject(file)) }
+    return file === null ? deny('file_path is required') : { kind: 'allow', target: shown(inProject(file, true)) }
   }
   if (tool === 'Glob' || tool === 'Grep') {
     const pattern = text('pattern')
@@ -361,7 +363,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
       if (glob === null || leavesFolder(glob) || isSecretPath(glob)) return deny(`${key} must be relative and away from secret files; to search another folder, put it in "path"`)
     }
     if (input.path !== undefined && text('path') === null) return deny('path must be text')
-    return { kind: 'allow', target: `${pattern.slice(0, 200)} in ${shown(inProject(text('path') ?? '.'))}` }
+    return { kind: 'allow', target: `${pattern.slice(0, 200)} in ${shown(inProject(text('path') ?? '.', true))}` }
   }
   if (Object.values(input).some((v) => typeof v === 'string' && v.length > w.maxChars)) {
     return deny(`too long to show on the approval page (over ${w.maxChars} characters); split it into smaller steps`)

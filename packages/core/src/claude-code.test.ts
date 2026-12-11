@@ -196,6 +196,26 @@ describe('another folder (ADR-135)', () => {
     const data = mkdtempSync(join(tmpdir(), 'cc-data-'))
     expect(read(join(data, 'threads/x.json'), { ...w, dataDir: data }).kind).toBe('deny')
   })
+  test('a named skill that is a link into a hidden folder can be read and searched, and never changed (ADR-140)', () => {
+    const real = realpathSync(mkdtempSync(join(tmpdir(), 'cc-skill-')))
+    const skill = join(real, '.local/share/skills/pr-fast-lane')
+    mkdirSync(join(skill, 'references'), { recursive: true })
+    writeFileSync(join(skill, 'references/prerequisites.md'), 'steps')
+    writeFileSync(join(skill, '.env'), 'K=1')
+    const link = join(root, 'linked-skill')
+    symlinkSync(skill, link)
+    const reading: Where = { ...w, readRoots: [skill] }
+    const file = join(link, 'references/prerequisites.md')
+    expect(read(file).kind).not.toBe('allow')
+    expect(read(file, reading)).toEqual({ kind: 'allow', target: join(skill, 'references/prerequisites.md') })
+    expect(decide('Glob', { pattern: '**/*.md', path: link }, reading).kind).toBe('allow')
+    expect(decide('Grep', { pattern: 'steps', path: skill }, reading).kind).toBe('allow')
+    expect(read(join(skill, '.env'), reading).kind).toBe('deny')
+    // Beside the skill's folder, and any change inside it, is not the skill's to open.
+    expect(read(join(real, '.local/share/other.md'), reading).kind).not.toBe('allow')
+    expect(['deny', 'folder']).toContain(decide('Write', { file_path: join(skill, 'x.md'), content: '' }, reading).kind)
+    expect(decide('Edit', { file_path: join(skill, 'references/prerequisites.md'), old_string: 'steps', new_string: 'x' }, reading).kind).not.toMatch(/allow|card/)
+  })
   test('allowed folders go on the command line, before the list of deny rules; claude is told how to ask', () => {
     const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'id', resume: true, version: '2.1.332', addDirs: [other, root] })
     expect(args.slice(args.indexOf('--add-dir'), args.indexOf('--add-dir') + 4)).toEqual(['--add-dir', other, root, '--disallowedTools'])

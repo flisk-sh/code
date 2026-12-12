@@ -314,6 +314,10 @@ describe('invariants', () => {
     ['raw text as a task name over MCP', 'bin/flisk-code-mcp.ts', 'readableTitle(t', 'String(t', 'readableTitle'],
     ['a failed turn called idle', 'bin/flisk-code-mcp.ts', "t.ended === 'halted'", 'false', 'not reported'],
     ['a silent retry wait', 'packages/core/src/provider.ts', 'o.onWait?.(', 'o.log?.(', 'onWait'],
+    ['no composer command list', 'app/astryx/SkillPicker.tsx', 'const COMMANDS = [', 'const CMDS = [', 'no composer command'],
+    ['no union of endings', 'app/server/routes-agent.ts', /ended\?:/g, 'outcome?:', "no 'ended?:' union"],
+    ['no turn started by the server', 'app/server/index.ts', /ask\('POST', `\/api\/tasks|\.then\(turnEnd\)/g, 'x', 'turnEnd'],
+    ['no retry sleep', 'packages/core/src/provider.ts', /await sleep\(|onWait\?\.\(/g, 'x', 'onWait'],
   ])('finds %s', (_name, path, from, to, said) => {
     expect(broken(path, from, to).join('\n')).toContain(said)
   })

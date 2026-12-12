@@ -42,12 +42,14 @@ export function violations(files) {
   // A turn started by Babysit or a routine is judged by how it ended, not by the HTTP status alone.
   const index = read('app/server/index.ts')
   const starts = found(index, /ask\('POST', `\/api\/tasks\/[^`]*\/messages`/g).length
-  if (starts !== found(index, /\.then\(turnEnd\)/g).length) out.push('app/server/index.ts: every turn started by the server must be read with turnEnd')
+  if (!starts || starts !== found(index, /\.then\(turnEnd\)/g).length) out.push('app/server/index.ts: every turn started by the server must be read with turnEnd (and one must be found)')
 
   // Every composer command is known to the skill loader, so it is never reported as a missing skill.
   const table = /APP_COMMANDS[^=]*= \{([\s\S]*?)\n\}/.exec(read('app/server/skills.ts'))?.[1] ?? ''
   const commands = /const COMMANDS = \[([\s\S]*?)\]\n/.exec(read('app/astryx/SkillPicker.tsx'))?.[1] ?? ''
-  for (const [, name] of found(commands, /name: '([\w-]+)'/g)) if (!new RegExp(`(^|[\\s,])${name}:`).test(table)) out.push(`app/server/skills.ts: composer command /${name} is not in APP_COMMANDS`)
+  const names = found(commands, /name: '([\w-]+)'/g)
+  if (!names.length) out.push('app/astryx/SkillPicker.tsx: no composer command found in COMMANDS, so none is checked')
+  for (const [, name] of names) if (!new RegExp(`(^|[\\s,])${name}:`).test(table)) out.push(`app/server/skills.ts: composer command /${name} is not in APP_COMMANDS`)
 
   // Both producers of command rows cut them the same way, so a branch or a pull request made past the cut is still seen.
   for (const path of ['app/server/agent-runtime.ts', 'packages/core/src/claude-code.ts']) if (!/commandLine\(/.test(read(path).replace(/^import .*$/gm, ''))) out.push(`${path}: command rows must be cut with commandLine()`)
@@ -56,11 +58,14 @@ export function violations(files) {
   const mcp = read('bin/flisk-code-mcp.ts')
   if (!/readableTitle\(/.test(mcp)) out.push('bin/flisk-code-mcp.ts: name tasks with readableTitle from app/web/model.js')
   const ends = /ended\?: ([^\n]+)/.exec(routes)?.[1] ?? ''
-  for (const [, end] of found(ends, /'(\w+)'/g)) if (end !== 'ok' && !mcp.includes(`ended === '${end}'`)) out.push(`bin/flisk-code-mcp.ts: a turn that ended '${end}' is not reported`)
+  const endings = found(ends, /'(\w+)'/g)
+  if (!endings.length) out.push("app/server/routes-agent.ts: no 'ended?:' union found, so no ending is checked")
+  for (const [, end] of endings) if (end !== 'ok' && !mcp.includes(`ended === '${end}'`)) out.push(`bin/flisk-code-mcp.ts: a turn that ended '${end}' is not reported`)
 
   // A rate-limit wait is said before it is waited.
   const provider = read('packages/core/src/provider.ts')
-  if (found(provider, /await sleep\(/g).length !== found(provider, /onWait\?\.\(/g).length) out.push('packages/core/src/provider.ts: call onWait before every retry sleep')
+  const sleeps = found(provider, /await sleep\(/g).length
+  if (!sleeps || sleeps !== found(provider, /onWait\?\.\(/g).length) out.push('packages/core/src/provider.ts: call onWait before every retry sleep (and one must be found)')
   return out
 }
 

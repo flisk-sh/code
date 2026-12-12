@@ -21,7 +21,7 @@ import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../.
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
-import { AgentError, planOf, type ClaudeTurn } from './claude-agent'
+import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
 import { removeWorktree, trusted, view, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
@@ -205,6 +205,8 @@ export class TaskAgent implements AgentSession {
   // User messages accepted but not yet in history. Drained at the start of the next queued run, so a run in
   // flight never overwrites history with a snapshot that predates them.
   private pendingUser: Turn[] = []
+  // Why the last turn ended early (shown in the task summary). Cleared when a turn starts, so a refused one never shows an older reason.
+  private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
   private readonly cards = new Map<string, Card>()
@@ -401,6 +403,7 @@ export class TaskAgent implements AgentSession {
   run(): Promise<boolean> {
     const next = this.queue.then(async () => {
       this.running = true
+      this.lastStop = undefined
       // The step in progress belonged to the last turn: none is marked until this turn's own list says so.
       if (this.goal) this.goal = { ...this.goal, checklist: this.goal.checklist.map(({ active: _, ...item }) => item) }
       this.keep()
@@ -476,7 +479,7 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
+  meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
     return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
   }
 
@@ -537,8 +540,6 @@ export class TaskAgent implements AgentSession {
   }
 
   // What was said before Claude took over, or while another model had the task. Words only, newest kept.
-  private lastStop?: string
-
   private earlier(): string[] {
     const said = this.history.slice(this.claudeSession.started ? this.claudeSeen : 0)
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && textOf(m.content))
@@ -550,7 +551,6 @@ export class TaskAgent implements AgentSession {
 
   private async runExternal(external: ExternalTurn): Promise<boolean> {
     let finished = true
-    this.lastStop = undefined
     const turn = this.pendingUser.splice(0)
     const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()

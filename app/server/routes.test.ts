@@ -8,7 +8,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -612,7 +612,7 @@ describe('the agent key (ADR-153)', () => {
     const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
     const ask = async (id: number, method: string, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return (await lines.next()).value }
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
-    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'list_tasks', 'stop_task'])
+    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'list_tasks', 'stop_task', 'babysit_add', 'babysit_list', 'babysit_status'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
     mcp.kill()
     await a.shutdown()
@@ -630,4 +630,14 @@ test('list_tasks and read_task show the pull requests Flisk Code linked to a tas
 test('a task without pull requests, or with junk in the list, adds nothing', () => {
   expect(mcpLine({ id: 't2', title: 'x' })).toBe('t2  idle  x')
   expect(mcpPrs({ pullRequests: [null, { number: 3 }, 'https://github.com/o/r/pull/1'] })).toBe('')
+})
+
+test('babysit_list and babysit_status describe a watch in one line, times in local HH:MM', () => {
+  const hm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+  const at = new Date(2026, 0, 5, 14, 3).getTime()
+  const w = { id: 'w1', task: 't9', url: 'https://github.com/o/r/pull/12', number: 12, days: 1, openedAt: 0, addedAt: 0, state: 'needs-you', why: 'CI is red twice', next: at, step: 2, fixes: 1, until: at + 1000, plan: [at, at + 3600_000] }
+  expect(mcpWatchLine(w)).toBe(`#12 needs you  https://github.com/o/r/pull/12  task t9  next ${hm(at)}  — CI is red twice`)
+  expect(mcpWatchLine({ ...w, state: 'done', next: null, why: undefined })).toBe('#12 done  https://github.com/o/r/pull/12  task t9  ended')
+  expect(mcpWatchDetail(w)).toBe(`${mcpWatchLine(w)}\nplanned ${hm(at)}, ${hm(at + 3600_000)}`)
+  expect(mcpWatchDetail({ ...w, plan: [], why: undefined })).toBe(`#12 needs you  https://github.com/o/r/pull/12  task t9  next ${hm(at)}\nplanned none`)
 })

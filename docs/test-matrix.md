@@ -30,6 +30,19 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Light theme: secondary text in the container is at least 4.5:1 on its background | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
 | With the server gone, another thread shows none of the last one's rows | `[ ]` | `[ ]` | `[ ]` | `[~]` |
 
+## Babysit PRs (ADR-156), Claude (this computer)
+
+| Check | Claude (this computer) |
+| --- | --- |
+| Babysit in the mode picker after Autopilot; the watch-length select shows on hover and when chosen | `[ ]` |
+| Choosing Babysit asks the Autopilot confirmation, then lists the task's open PRs as planned checks; nothing runs before Start | `[ ]` |
+| First check at opened + 3 min; a failed check starts a fix turn in the PR's own task, which pushes to the PR branch | `[ ]` |
+| An open review comment is fixed or answered, replied to and resolved; a merge conflict is merged, not rebased | `[ ]` |
+| The same problem on the same commit shows "needs you" instead of a second fix turn | `[ ]` |
+| Green, merged or closed ends the watch; nothing is ever merged by Babysit | `[ ]` |
+| The Schedules page lists the Babysit watches | `[ ]` |
+| The MCP's babysit_add plans but cannot start a watch | `[ ]` |
+
 ## Terminal, any model
 
 | Check | Chrome | Safari | Mac app |

@@ -310,6 +310,7 @@ describe('invariants', () => {
     ['a rewritten message request', 'app/server/index.ts', 'const routed', 'req = new Request(req.url, {})\n      const routed', 'rewritten'],
     ['a turn judged by its status', 'app/server/index.ts', '.then(turnEnd)', '.then((sent) => sent)', 'turnEnd'],
     ['a composer command the loader does not know', 'app/astryx/SkillPicker.tsx', "name: 'model'", "name: 'theme'", '/theme'],
+    ['a command row cut without its git steps', 'packages/core/src/claude-code.ts', 'commandLine(target)', 'target.slice(0, 200)', 'commandLine'],
     ['raw text as a task name over MCP', 'bin/flisk-code-mcp.ts', 'readableTitle(t', 'String(t', 'readableTitle'],
     ['a failed turn called idle', 'bin/flisk-code-mcp.ts', "t.ended === 'halted'", 'false', 'not reported'],
     ['a silent retry wait', 'packages/core/src/provider.ts', 'o.onWait?.(', 'o.log?.(', 'onWait'],

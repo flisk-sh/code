@@ -49,6 +49,9 @@ export function violations(files) {
   const commands = /const COMMANDS = \[([\s\S]*?)\]\n/.exec(read('app/astryx/SkillPicker.tsx'))?.[1] ?? ''
   for (const [, name] of found(commands, /name: '([\w-]+)'/g)) if (!new RegExp(`(^|[\\s,])${name}:`).test(table)) out.push(`app/server/skills.ts: composer command /${name} is not in APP_COMMANDS`)
 
+  // Both producers of command rows cut them the same way, so a branch or a pull request made past the cut is still seen.
+  for (const path of ['app/server/agent-runtime.ts', 'packages/core/src/claude-code.ts']) if (!/commandLine\(/.test(read(path).replace(/^import .*$/gm, ''))) out.push(`${path}: command rows must be cut with commandLine()`)
+
   // The MCP server names a task as the sidebar does, and knows every way a turn can end.
   const mcp = read('bin/flisk-code-mcp.ts')
   if (!/readableTitle\(/.test(mcp)) out.push('bin/flisk-code-mcp.ts: name tasks with readableTitle from app/web/model.js')

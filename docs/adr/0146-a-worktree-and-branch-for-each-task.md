@@ -60,3 +60,13 @@ which is on disk, and the thread says so. The checkout, its branch and its chang
 - **Always `<project>/.claude/worktrees`.** Puts untracked folders in the person's checkout.
 - **A branch in the shared checkout.** Still one set of files for every task.
 - **Remove the worktree when a task is archived.** Unarchiving would then find no folder.
+
+## Amendment: only what the task itself did is its own (2026-12-12)
+
+A task without a worktree was shown the pull requests of whatever branch the shared checkout was on, and every pull
+request link in any command output, so reading a document full of links gave the task those pull requests (and Babysit
+could propose to fix them). Now a branch or pull request is a task's own only when it is its worktree's branch, a branch
+the task created or pushed, or a link `gh pr create` printed (`packages/core/src/task-git.ts`). The shared checkout's
+branch is never looked up. It still shows as `checkout: <branch>` until the task makes a branch.
+
+Given up: a pull request opened another way (a connector tool, or `git push` with no branch name) is not linked.

@@ -26,6 +26,7 @@ describe('state and shape adapters', () => {
     expect(toTask({ id: 't', goal: { text: 'Fix it\n\nAttached image: a.png', state: 'idle' } }).title).toBe('Fix it')
     expect(toTask({ id: 't', goal, pullRequests: [{ url: 'https://github.com/o/r/pull/1', state: 'open' }] }).pullRequests).toHaveLength(1)
     expect(toTask({ id: 't', goal, pullRequests: [] })).not.toHaveProperty('pullRequests')
+    expect(toTask({ id: 't', goal, madeBranch: 'claude/mine' }).madeBranch).toBe('claude/mine')
     expect(toTask({ id: 't', goal })).not.toHaveProperty('mode')
   })
 

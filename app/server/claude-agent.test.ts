@@ -467,9 +467,9 @@ describe.skipIf(!posix)('a coding turn', () => {
     const id = await a.task()
     const started = Date.now()
     expect((await a.send(id, [{ text: 'ok' }, { linger: true }])).status).toBe(201)
-    expect(Date.now() - started).toBeLessThan(20_000)
+    expect(Date.now() - started).toBeLessThan(10_000)
     expect((await a.transcript(id)).at(-1)!.content).toBe('ok')
-  })
+  }, 20_000)
 
   test('with a background command the follow-up after the answer still arrives, and the silence after it is not a failure', async () => {
     const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 6_000 } })

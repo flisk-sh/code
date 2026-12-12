@@ -1,6 +1,7 @@
 // The adapter for the unmodified Claude Code program as an outside coding agent (ADR-125). The connector file defines
 // the login (models, protocol, minimum version). Everything that decides what runs is here, not in that file: the
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
+import { commandLine } from './task-git'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
@@ -482,7 +483,7 @@ export function toolLine(tool: string, input: unknown, root: string, refused?: s
   const raw = String((tool === 'Agent' || tool === 'Workflow' ? a.description ?? /name:\s*['"]([^'"]{1,80})/.exec(String(a.script ?? ''))?.[1] : (a.command ?? a.file_path ?? a.pattern ?? a.url ?? a.query ?? a.task_id)) ?? '')
   const prefix = `${resolve(root)}${sep}`
   const target = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  const what = target.replace(/\s+/g, ' ').slice(0, 200)
+  const what = commandLine(target)
   if (refused !== undefined) return `Not done: ${`${tool} ${what}`.trim()} (${refused.replace(/\s+/g, ' ').slice(0, 200)})`
   // Line counts of an edit, as "+3 -1". A rewrite does not say what it removed.
   const lines = (v: unknown) => (typeof v === 'string' && v !== '' ? v.replace(/\n$/, '').split('\n').length : 0)

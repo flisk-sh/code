@@ -75,10 +75,10 @@ const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
 // Claude Code takes its folders from the command line only: the run is ended and its session resumed with the new one.
 const REOPEN = 'reopening with the folder you allowed'
-// onLine returns it when the answer is complete and nothing runs in the background: the process gets a moment to exit, then is
-// ended without a failure. Claude Code can stay alive after its result, and the task would show as working until the timeout.
-const ANSWERED = 'answered'
-const EXIT_GRACE_MS = 3_000
+// Returned by onLine when the answer is complete and nothing runs in the background: the process gets a moment to exit by itself, then is ended without a failure.
+// Claude Code can stay alive after its result (a background command, a monitor), and the task would show as working for the whole timeout.
+const DONE = 'done'
+const RESULT_GRACE_MS = 3_000
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
@@ -238,7 +238,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (failure !== null || line.trim() === '') return
         try {
           const reason = onLine(line)
-          if (reason === ANSWERED) setTimeout(() => kill(child), EXIT_GRACE_MS).unref()
+          if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
           else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
@@ -481,7 +481,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
         const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
         if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
-        if (!background && running.size === 0) return ANSWERED
+        if (!background && running.size === 0) return DONE
       }
       if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
       else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined

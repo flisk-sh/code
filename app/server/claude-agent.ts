@@ -216,10 +216,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
   function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
-    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy }>((done) => {
+    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy; lingered: boolean }>((done) => {
       let failure: string | null = null
       let why: StopWhy | undefined
-      let quiet: ReturnType<typeof setTimeout> | undefined
+      let quiet: ReturnType<typeof setTimeout> | undefined, lingered = false
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
@@ -241,7 +241,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         signal.removeEventListener('abort', onAbort)
         signalGroup(child, 'SIGTERM') // whatever a command left behind in the same group
         child.stdout?.destroy()
-        done({ code, failure, why })
+        done({ code, failure, why, lingered })
       }
       const feed = (line: string) => {
         if (failure !== null || line.trim() === '') return
@@ -250,7 +250,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
           else if (reason === LINGER || reason === WORKING) {
             clearTimeout(quiet)
-            quiet = reason === LINGER ? setTimeout(() => kill(child), o.followUpMs ?? FOLLOW_UP_MS) : undefined
+            quiet = reason === LINGER ? setTimeout(() => ((lingered = true), kill(child)), o.followUpMs ?? FOLLOW_UP_MS) : undefined
           } else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
@@ -620,6 +620,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     else if (problem === null && r && (r.num_turns === 0 || r.is_error === true || r.subtype !== 'success')) problem = `Claude Code failed: ${said || String(r.subtype)}`
     if (problem === null) {
       if (said !== '' && said !== lastText.slice(0, 2000)) t.say({ role: 'assistant', content: said })
+      // Ending the process ends what it left in the background: said, so a promise to report back is not waited for.
+      if (end.lingered) t.say({ role: 'assistant', content: 'Flisk Code stopped waiting for a follow-up and ended Claude, with anything still running in the background. Send a message to check on it.' })
       return lastText || said
     }
     if (why) t.stopped?.(why)

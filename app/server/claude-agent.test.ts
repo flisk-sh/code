@@ -482,7 +482,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.transcript(id)).at(-1)!.content).toBe('It finished.')
   })
 
-  test('a background command that never reports back ends the turn after the follow-up window, without a failure', async () => {
+  test('a background command that never reports back ends the turn after the follow-up window, without a failure, and says so', async () => {
     const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
     await a.autopilot()
     const id = await a.task('autopilot')
@@ -490,7 +490,9 @@ describe.skipIf(!posix)('a coding turn', () => {
     const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'It runs.' }, { linger: true }])
     expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
     expect(Date.now() - started).toBeLessThan(15_000)
-    expect((await a.transcript(id)).at(-1)!.content).toBe('It runs.')
+    const said = await a.transcript(id)
+    expect(said.at(-2)!.content).toBe('It runs.')
+    expect(said.at(-1)!.content).toContain('stopped waiting for a follow-up')
   }, 90_000)
 
   test('a message stopped before Claude got it goes with the next one', async () => {

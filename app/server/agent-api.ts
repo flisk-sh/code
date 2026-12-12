@@ -6,8 +6,9 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROUTES: readonly [string, RegExp][] = [
-  ['GET', /^\/api\/(status|models|tasks)$/],
-  ['POST', /^\/api\/tasks$/],
+  // Babysit (ADR-156): the key can read and propose watches; starting or removing one is the person's.
+  ['GET', /^\/api\/(status|models|tasks|babysit)$/],
+  ['POST', /^\/api\/(tasks|babysit)$/],
   ['GET', /^\/api\/tasks\/[\w-]{1,64}\/messages$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]

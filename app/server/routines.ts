@@ -117,6 +117,8 @@ export interface RoutineDeps {
   now?: () => number
   /** Run the timer. Off for a server started without saved threads, so a test never fires what is in a home folder. */
   timer?: boolean
+  /** Called on each tick once this process holds the lock: Babysit (ADR-156) shares the timer and the lock. */
+  onTick?: () => void
 }
 
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
@@ -176,6 +178,7 @@ export function createRoutines(deps: RoutineDeps) {
   /** Starts what is due. Not awaited per routine: a long turn must not hold up the others. */
   function tick(): void {
     if (!acquire()) return
+    deps.onTick?.()
     const at = now()
     for (const r of state.routines) if (r.enabled && !running.has(r.id) && !active.has(r.id) && !elsewhere(r) && nextRun(r.schedule, r.anchor) <= at) void start(r)
   }

@@ -47,9 +47,8 @@ export const payloadHash = (payload: unknown) =>
   createHash('sha256').update(canonicalJson(payload)).digest('hex')
 
 /** Exact Host check. Applies to every route, including unknown paths. */
-export function checkHost(req: Request, port: number): Response | null {
-  return req.headers.get('host') === `127.0.0.1:${port}` ? null : new Response('bad host', { status: 403 })
-}
+export const checkHost = (req: Request, port: number): Response | null =>
+  req.headers.get('host') === `127.0.0.1:${port}` ? null : new Response('bad host', { status: 403 })
 
 /** Exact Origin check plus Fetch-Metadata. Applies to every mutating request. */
 export function checkOrigin(req: Request, port: number): Response | null {
@@ -112,15 +111,12 @@ export function startApprovalServer(opts: ApprovalOpts) {
 
   function status(id: string): Status {
     const r = records.get(id)
-    if (!r) return 'unknown'
-    if (r.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
-    return r.state
+    if (r?.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
+    return r?.state ?? 'unknown'
   }
 
   // The asker gave up (stopped run, hook timeout): the card can no longer be decided.
-  function cancel(id: string): void {
-    if (status(id) === 'pending') records.get(id)!.state = 'expired'
-  }
+  const cancel = (id: string): void => { if (status(id) === 'pending') records.get(id)!.state = 'expired' }
 
   // Settings the main origin may only ask for: Autopilot (ADR-126, until this process ends) and Claude (this
   // computer) (ADR-125, which the caller remembers). Only an approval of that card, made here, turns one on.
@@ -169,7 +165,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (st === 'unknown') return json({ error: 'not found' }, 404)
     if (st === 'expired') return json({ error: 'expired' }, 410)
     const r = records.get(body.approvalId)!
-    if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
+    if (st !== 'pending') return json({ error: 'already decided' }, 409)
     if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
     if (want === 'approved' && body.always === true) {
       if (!r.exact) return json({ error: 'this card cannot be allowed for the whole task' }, 400)
@@ -215,16 +211,11 @@ export function startApprovalServer(opts: ApprovalOpts) {
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
 export function startApprovals(opts: ApprovalOpts) {
   const s = startApprovalServer(opts)
+  const { server, url, status, cancel, aiLogin, extra } = s
   return {
-    server: s.server,
-    url: s.url,
-    secret: opts.secret,
-    status: s.status,
-    cancel: s.cancel,
+    server, url, secret: opts.secret, status, cancel, aiLogin, extra,
     autopilot: s.autopilot.state,
     requestAutopilot: s.autopilot.request,
-    aiLogin: s.aiLogin,
-    extra: s.extra,
     open: (payload: unknown, exact?: boolean): string => s.mint(payload, exact).approvalId,
   }
 }

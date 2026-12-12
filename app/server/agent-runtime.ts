@@ -872,6 +872,7 @@ export class TaskAgent implements AgentSession {
           if (extra?.always && key !== null) this.grants.add(key)
           return true
         }
+        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', system: true }
         if (st !== 'pending') return extra?.note ? { note: extra.note } : false
         await sleep(this.o.pollMs ?? 250)
       }

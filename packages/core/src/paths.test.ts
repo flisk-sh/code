@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PathError, isSecretPath, redact, resolveInProject, resolveInRoots } from './paths'
+import { PathError, isSecretPath, linkedRoots, redact, resolveInProject, resolveInRoots } from './paths'
 import { redact as unifiedRedact } from './redact'
 
 let base: string
@@ -48,7 +48,13 @@ test('resolves a path that does not exist yet, if its parent is inside', () => {
 
 test('rejects .. escapes', () => {
   expect(codeOf(() => resolveInProject(root, '../elsewhere/secret.txt'))).toBe('escape')
+  expect(codeOf(() => resolveInProject(root, 'src/../../elsewhere/secret.txt'))).toBe('escape')
+})
+
+test('a missing path outside the root is not found, not an escape', () => {
   expect(codeOf(() => resolveInProject(root, 'src/../../elsewhere/x'))).toBe('escape')
+  expect(() => resolveInRoots(root, join(outside, 'nope.md'), [])).toThrow(`not found: ${join(outside, 'nope.md')}`)
+  expect(codeOf(() => resolveInRoots(root, join(outside, 'secret.txt'), []))).toBe('escape')
 })
 
 test('rejects absolute paths outside the root', () => {
@@ -267,4 +273,22 @@ test('.git rule is relative to the root, and near-miss names stay readable', () 
   writeFileSync(join(root, '.github', 'workflows', 'check.yml'), 'x')
   expect(codeOf(() => resolveInProject(root, '.github/workflows/check.yml'))).toBeUndefined()
   expect(codeOf(() => resolveInProject(root, 'docs/git-notes.md'))).toBeUndefined()
+})
+
+test('a symlink inside a skill folder opens its own target only, never the parent or secrets', () => {
+  const skill = join(base, 'claude-skills', 'fast')
+  const shared = join(base, 'gh-skills', 'fast')
+  mkdirSync(join(shared, 'references'), { recursive: true })
+  mkdirSync(skill, { recursive: true })
+  writeFileSync(join(shared, 'references', 'pre.md'), 'x')
+  writeFileSync(join(shared, '.env'), 'TOKEN=1\n')
+  writeFileSync(join(shared, 'sibling.md'), 'x')
+  writeFileSync(join(shared, 'references', '.env'), 'TOKEN=1\n')
+  symlinkSync(join(shared, 'references'), join(skill, 'references'))
+  expect(linkedRoots([skill])).toEqual([skill, join(shared, 'references')])
+  const via = join(skill, 'references', 'pre.md')
+  expect(resolveInRoots(root, via, [skill]).real).toBe(join(shared, 'references', 'pre.md'))
+  expect(codeOf(() => resolveInRoots(root, join(shared, '.env'), [skill]))).toBe('escape')
+  expect(codeOf(() => resolveInRoots(root, join(shared, 'references', '.env'), [skill]))).toBe('secret')
+  expect(codeOf(() => resolveInRoots(root, join(shared, 'sibling.md'), [skill]))).toBe('escape')
 })

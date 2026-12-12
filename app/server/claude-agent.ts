@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, imagesSupported, INIT_MODE, mcpEntry, readDefinition, toolLine, userLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
 import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packages/core/src/journal'
-import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
+import { isInside, linkedRoots, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
 import { redact } from '../../packages/core/src/redact'
 import type { Message } from '../../packages/core/src/session'
@@ -74,7 +74,7 @@ export interface ClaudeTurn {
   /** Claude's to-do list, as it is now. */
   plan(items: ChecklistItem[]): void
   /** 'auto' means Autopilot answered the approval step itself (ADR-126). `{ note }` is a refusal with what to do instead. */
-  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string }>
+  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
@@ -277,7 +277,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
     const root = t.root ?? o.root
-    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: (t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d)) }
+    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: linkedRoots((t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d))) }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
     const reopening = new Set<string>()
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
@@ -359,8 +359,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? root) } : v.args
         const yes = await t.approve({ id, name: tool, args }, left)
         if (left.aborted) return no('nobody is waiting for this call any more')
-        if (typeof yes === 'object') return no(`the person did not approve it. They said what to do instead: ${yes.note}`)
-        if (!yes) return no('the person did not approve it, or the approval expired')
+        if (typeof yes === 'object') return no(yes.system ? yes.note : `the person did not approve it. They said what to do instead: ${yes.note}`)
+        if (!yes) return no('the person declined it')
         const path = v.write?.path
         for (let i = 0; path && openPaths.has(path) && i < 60; i++) await Bun.sleep(50)
         if (path && openPaths.has(path)) return no('another change to this file is still running; try again')

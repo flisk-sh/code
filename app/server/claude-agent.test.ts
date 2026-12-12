@@ -256,7 +256,8 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(read('a.txt')).toBe('blue')
     expect(existsSync(at('no.txt'))).toBe(false)
     const lines = (await a.transcript(id)).filter((m) => m.role === 'tool').map((m) => m.content)
-    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
+    expect(lines.join()).not.toContain('expired')
+    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*declined/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
     // The refused command keeps what it was for, so the thread can say it in words.
     expect((await a.transcript(id)).find((m) => m.content.startsWith('Not done: Bash'))?.about).toBe('Make the marker file')
   })
@@ -301,12 +302,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'auto' })).status).toBe(400)
   })
 
+  test('a path that does not exist says not found, not that it escapes the project', async () => {
+    const a = app()
+    const id = await a.task()
+    const missing = join(realpathSync(tmpdir()), 'fca-nowhere-xyz', 'missing.md')
+    expect((await a.send(id, [{ tool: 'Read', input: { file_path: missing } }])).status).toBe(201)
+    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ allowed: false, content: expect.stringContaining(`not found: ${missing}`) })
+    expect(jsonl('results.jsonl').at(-1).content).not.toContain('escapes')
+  })
+
   test('an expired card changes nothing', async () => {
     const a = app({ approvalTtlMs: 150 })
     const id = await a.task()
     expect((await a.send(id, [{ tool: 'Write', input: { file_path: at('late.txt'), content: 'x' } }])).status).toBe(201)
     expect(existsSync(at('late.txt'))).toBe(false)
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
+    expect(jsonl('results.jsonl')[0].content).not.toContain('did not approve')
   })
 
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {

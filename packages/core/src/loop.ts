@@ -163,7 +163,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
           // A system note is Flisk Code's own reason: no card was shown, so it must not read as the person's answer.
           if (answer !== false && answer.system) add(toolMsg(call, `declined: "${call.name}" was not run, and the person was not asked. ${answer.note}`))
           else {
-            const said = answer === false ? ' (or the approval expired)' : `. They said what to do instead: ${answer.note}`
+            const said = answer === false ? '' : `. They said what to do instead: ${answer.note}`
             add(toolMsg(call, `declined: the user did not approve "${call.name}"${said}`))
           }
           continue

@@ -320,8 +320,8 @@ function otherFolder(real: string, w: Where): Verdict {
   while (!existsSync(join(repo, '.git')) && repo !== dirname(repo)) repo = dirname(repo)
   const dir = existsSync(join(repo, '.git')) && !isInside(repo, home) ? repo : own
   const top = isInside(home, dir) ? parts(relative(home, dir))[0]! : ''
-  const why = !existsSync(dir) ? 'it does not exist'
-    : isInside(dir, home) ? 'it is your home folder or above it'
+  if (!existsSync(dir)) return deny(`not found: ${real}`)
+  const why = isInside(dir, home) ? 'it is your home folder or above it'
     // macOS mounts the home folder a second time under /System/Volumes/Data, so a search there would reach it.
     : isInside('/System', dir) || isInside(dir, '/System') ? 'it is a system folder'
     : top.startsWith('.') || top === 'library' ? 'it holds app settings and sign-ins'

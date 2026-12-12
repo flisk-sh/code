@@ -6,10 +6,12 @@ import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createPullRequests } from './pull-requests'
+import { createPullRequests, type PullRequest } from './pull-requests'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseSchedule, type Routine } from './routines'
+import { assess, createBabysit, parseView, type BabysitDeps, type BabysitPr } from './babysit'
+import { agentApi } from './agent-api'
 
 // In-process fakes only: no network, no filesystem, no executor.
 function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
@@ -691,6 +693,456 @@ describe('routine routes and timer', () => {
     expect(back.dismissed).toEqual(['fix the build'])
     expect(JSON.parse(readFileSync(join(t.dir, 'routines.json'), 'utf8')).routines).toHaveLength(1)
     t.done()
+  })
+})
+
+describe('babysit (ADR-156)', () => {
+  const T0 = new Date(2026, 11, 12, 8, 0).getTime()
+  const MIN = 60_000
+  const URL1 = 'https://github.com/o/r/pull/7'
+  const URL2 = 'https://github.com/o/r/pull/8'
+  const pr = (o: Partial<BabysitPr> = {}): BabysitPr => ({ state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: T0, title: 'T', checks: [run('ci', 'SUCCESS')], threads: [], ...o })
+  const run = (name: string, conclusion: string) => ({ name, status: 'COMPLETED', conclusion })
+  const thread = (o: Record<string, unknown> = {}) => ({ isResolved: false, isOutdated: false, author: 'rev', body: 'please rename', path: 'a.ts', line: 3, ...o })
+
+  describe('assess', () => {
+    test('merged and closed end the watch whatever else is wrong', () => {
+      expect(assess(pr({ state: 'MERGED', mergeable: 'CONFLICTING' }), []).verdict).toBe('merged')
+      expect(assess(pr({ state: 'CLOSED', checks: [run('x', 'FAILURE')] }), []).verdict).toBe('closed')
+    })
+    test('no checks: pending until the pull request is 10 minutes old, then green', () => {
+      expect(assess(pr({ checks: [] }), [], T0 + 9 * MIN).verdict).toBe('pending')
+      expect(assess(pr({ checks: [] }), [], T0 + 10 * MIN).verdict).toBe('green')
+    })
+    test('passed checks and skipped ones are green', () => {
+      expect(assess(pr(), []).verdict).toBe('green')
+      expect(assess(pr({ checks: [run('a', 'SUCCESS'), run('b', 'SKIPPED'), run('c', 'NEUTRAL'), { name: 's', state: 'SUCCESS' }] }), [])).toMatchObject({ verdict: 'green', problems: [] })
+    })
+    test('FAILURE, TIMED_OUT, STARTUP_FAILURE and ERROR fail; CANCELLED does not', () => {
+      for (const c of ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']) {
+        const a = assess(pr({ checks: [run('build', c)] }), [])
+        expect(a.verdict).toBe('fix')
+        expect(a.problems.join()).toContain('build')
+      }
+      expect(assess(pr({ checks: [run('build', 'CANCELLED')] }), []).verdict).toBe('green')
+      expect(assess(pr({ checks: [{ name: 'ci/x', state: 'FAILURE' }] }), []).verdict).toBe('fix')
+      expect(assess(pr({ checks: [{ name: 'ci/x', state: 'ERROR' }] }), []).verdict).toBe('fix')
+    })
+    test('a merge conflict is a problem; an unknown mergeable state is not', () => {
+      const a = assess(pr({ mergeable: 'CONFLICTING' }), [])
+      expect(a.verdict).toBe('fix')
+      expect(a.problems.join()).toContain('main')
+      expect(assess(pr({ mergeable: 'UNKNOWN' }), []).verdict).toBe('pending')
+      expect(assess(pr({ mergeable: 'UNKNOWN', threads: [thread()] }), []).verdict).toBe('fix')
+    })
+    test('an unresolved thread that is not outdated is a problem, with file, line, author and the start of its text', () => {
+      const a = assess(pr({ threads: [thread({ body: 'x'.repeat(500) })] }), [])
+      expect(a.verdict).toBe('fix')
+      expect(a.problems[0]).toContain('a.ts:3')
+      expect(a.problems[0]).toContain('rev')
+      expect(a.problems[0].length).toBeLessThan(400)
+      expect(assess(pr({ threads: [thread({ isResolved: true }), thread({ isOutdated: true })] }), []).verdict).toBe('green')
+    })
+    test('ACTION_REQUIRED and STALE wait; a next page of checks or threads is never green', () => {
+      expect(assess(pr({ checks: [run('a', 'ACTION_REQUIRED')] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [run('a', 'STALE')] }), []).verdict).toBe('pending')
+      expect(assess(pr({ more: true }), []).verdict).toBe('pending')
+      expect(assess(pr({ more: true, checks: [run('a', 'FAILURE')] }), []).verdict).toBe('fix')
+    })
+    test('thread text and branch names are one line', () => {
+      expect(assess(pr({ threads: [thread({ body: 'a\n\n  b\tc' })] }), []).problems[0]).toContain(': a b c')
+    })
+    test('checks still running: pending, unless something fails already', () => {
+      expect(assess(pr({ checks: [{ name: 'a', status: 'IN_PROGRESS' }] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [{ name: 'a', status: 'QUEUED' }, run('b', 'SUCCESS')] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [{ name: 's', state: 'PENDING' }] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [{ name: 's', state: 'EXPECTED' }] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [{ name: 'a', status: 'IN_PROGRESS' }, run('b', 'FAILURE')] }), []).verdict).toBe('fix')
+    })
+    test('the same problems on the same commit are handed over once, a new commit again', () => {
+      const bad = pr({ checks: [run('build', 'FAILURE')] })
+      const first = assess(bad, [])
+      expect(first.key).toContain('abc')
+      expect(assess(bad, [first.key]).verdict).toBe('needs-you')
+      expect(assess({ ...bad, headRefOid: 'def' }, [first.key]).verdict).toBe('fix')
+      expect(assess({ ...bad, checks: [run('lint', 'FAILURE')] }, [first.key]).verdict).toBe('fix')
+    })
+  })
+
+  function babysit(prs: Record<string, BabysitPr | null> = { [URL1]: pr(), [URL2]: pr({ title: 'Second' }) }) {
+    const dir = mkdtempSync(join(tmpdir(), 'babysit-'))
+    const clock = { t: T0 + MIN }
+    const views: string[] = []
+    const fixes: { task: string; message: string }[] = []
+    const state: { fix: Awaited<ReturnType<BabysitDeps['fix']>>; open: Record<string, PullRequest[]>; boom?: boolean; root?: string } = { fix: {}, open: { t1: [{ url: URL1, state: 'open' as const }, { url: URL2, state: 'open' as const }] } }
+    const make = () => createBabysit({
+      dataDir: dir,
+      now: () => clock.t,
+      projectRoot: state.root,
+      prsOf: (task) => { if (state.boom) throw new Error('boom'); return state.open[task] ?? null },
+      view: async (url) => { views.push(url); return prs[url] ?? null },
+      fix: async (w, message) => { fixes.push({ task: w.task, message }); return state.fix },
+    })
+    let b = make()
+    const call = async (path: string, method = 'GET', body?: unknown) => {
+      const res = await b.handle(new Request(`http://127.0.0.1:7777${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }))
+      return { status: res?.status, body: (await res?.json()) as any }
+    }
+    const propose = async (body: unknown = { task: 't1' }) => call('/api/babysit', 'POST', body)
+    const started = async () => { const p = await propose(); for (const w of p.body.watches) await call(`/api/babysit/${w.id}`, 'POST', { start: true }); clock.t = Math.max(clock.t, T0 + 3 * MIN); return p.body.watches.map((w: any) => w.id) as string[] }
+    const get = async (id: string) => (await call('/api/babysit')).body.watches.find((w: any) => w.id === id)
+    return { dir, clock, views, fixes, state, prs, call, propose, started, get, tick: () => b.tick(), reopen: () => { b = make() }, done: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  test('paths it does not own return null', async () => {
+    const t = babysit()
+    expect(await createBabysit({ dataDir: t.dir, prsOf: () => [], view: async () => null, fix: async () => ({}) }).handle(new Request('http://127.0.0.1/api/routines'))).toBeNull()
+    t.done()
+  })
+
+  test('proposes planned watches for the open pull requests of a task, with the plan of checks', async () => {
+    const t = babysit()
+    const r = await t.propose({ task: 't1' })
+    expect(r.status).toBe(201)
+    expect(r.body.watches).toHaveLength(2)
+    expect(r.body.watches[0]).toMatchObject({ task: 't1', url: URL1, number: 7, title: 'T', days: 7, openedAt: T0, state: 'planned', next: null, step: 0, seen: [], fixes: 0, until: T0 + MIN + 7 * 86400000 })
+    // first at opened + 3 minutes, then 3, 6, 12, 24 minutes later
+    expect(r.body.watches[0].plan).toEqual([3, 6, 12, 24, 48, 96].map((m) => T0 + m * MIN))
+    expect(t.views).toEqual([URL1, URL2])
+    expect((await t.call('/api/babysit')).body.watches).toHaveLength(2)
+    t.done()
+  })
+
+  test('the plan follows the backoff to an hour and stops at the time limit', async () => {
+    const t = babysit()
+    const [id] = (await t.propose({ task: 't1', days: 1 })).body.watches.map((w: any) => w.id)
+    const w = await t.get(id)
+    expect(w.days).toBe(1)
+    expect(w.plan).toHaveLength(6)
+    t.clock.t = T0 + 86400000 - MIN
+    expect((await t.get(id)).plan.every((x: number) => x <= w.until)).toBe(true)
+    t.done()
+  })
+
+  test('refuses an unknown task, a url it does not have, a bad days value and a wrong method', async () => {
+    const t = babysit()
+    expect((await t.propose({ task: 'nope' })).status).toBe(404)
+    expect((await t.propose({})).status).toBe(400)
+    expect((await t.propose({ task: 't1', urls: ['https://github.com/o/r/pull/99'] })).status).toBe(400)
+    expect((await t.propose({ task: 't1', days: 2 })).status).toBe(400)
+    expect((await t.call('/api/babysit', 'PUT', {})).status).toBe(405)
+    expect((await t.call('/api/babysit/nope', 'DELETE')).status).toBe(404)
+    t.done()
+  })
+
+  test('urls narrows the proposal, and a pull request already watched is returned as is', async () => {
+    const t = babysit()
+    const one = await t.propose({ task: 't1', urls: [URL2] })
+    expect(one.body.watches.map((w: any) => w.url)).toEqual([URL2])
+    const again = await t.propose({ task: 't1' })
+    expect(again.body.watches).toHaveLength(2)
+    expect(again.body.watches.find((w: any) => w.url === URL2).id).toBe(one.body.watches[0].id)
+    expect((await t.call('/api/babysit')).body.watches).toHaveLength(2)
+    expect(t.views).toEqual([URL2, URL1])
+    t.done()
+  })
+
+  test('a pull request gh cannot read is a plain 502 and nothing is saved', async () => {
+    const t = babysit({ [URL1]: pr(), [URL2]: null })
+    const r = await t.propose()
+    expect(r.status).toBe(502)
+    expect(typeof r.body.error).toBe('string')
+    expect((await t.call('/api/babysit')).body.watches).toEqual([])
+    t.done()
+  })
+
+  test('at most 30 watches that are not done', async () => {
+    const t = babysit()
+    const urls = Array.from({ length: 31 }, (_, i) => `https://github.com/o/r/pull/${100 + i}`)
+    for (const u of urls) t.prs[u] = pr()
+    t.state.open.big = urls.map((url) => ({ url, state: 'open' as const }))
+    expect((await t.propose({ task: 'big' })).status).toBe(409)
+    t.state.open.big = urls.slice(0, 30).map((url) => ({ url, state: 'open' as const }))
+    expect((await t.propose({ task: 'big' })).status).toBe(201)
+    expect((await t.propose({ task: 't1' })).status).toBe(409)
+    t.done()
+  })
+
+  test('start moves planned to waiting at max(opened + 3 minutes, now); days can change; delete removes', async () => {
+    const t = babysit()
+    const [a, b] = (await t.propose()).body.watches
+    t.clock.t = T0 + 10 * MIN
+    const s = await t.call(`/api/babysit/${a.id}`, 'POST', { start: true, days: 3 })
+    expect(s.body).toMatchObject({ state: 'waiting', next: T0 + 10 * MIN, days: 3 })
+    expect((await t.call(`/api/babysit/${a.id}`, 'POST', { start: true })).status).toBe(409)
+    expect((await t.call(`/api/babysit/${b.id}`, 'POST', { days: 5 })).status).toBe(400)
+    expect((await t.call(`/api/babysit/${b.id}`, 'POST', { days: 1 })).body).toMatchObject({ days: 1, state: 'planned' })
+    expect((await t.call(`/api/babysit/${b.id}`, 'DELETE')).status).toBe(200)
+    expect((await t.call('/api/babysit')).body.watches).toHaveLength(1)
+    t.done()
+  })
+
+  test('watches survive a restart; one that was mid-check is waiting again', async () => {
+    const t = babysit()
+    const [id] = await t.started()
+    t.reopen()
+    expect(await t.get(id)).toMatchObject({ state: 'waiting' })
+    t.done()
+  })
+
+  test('a planned watch is never checked', async () => {
+    const t = babysit()
+    await t.propose()
+    t.clock.t += 60 * MIN
+    t.views.length = 0
+    await t.tick()
+    expect(t.views).toEqual([])
+    t.done()
+  })
+
+  test('pending backs off 3, 6, 12, 24, 48, then 60 minutes', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'IN_PROGRESS' }] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    const waits: number[] = []
+    for (let i = 0; i < 7; i++) {
+      await t.tick()
+      const w = await t.get(id)
+      expect(w.state).toBe('waiting')
+      waits.push((w.next - t.clock.t) / MIN)
+      t.clock.t = w.next
+    }
+    expect(waits).toEqual([3, 6, 12, 24, 48, 60, 60])
+    t.done()
+  })
+
+  test('a failed check starts one fix turn with the problem named, and the watch checks again 3 minutes after it ends', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [run('build', 'FAILURE')], threads: [thread()] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    let end!: (v: { error?: string }) => void
+    t.state.fix = { done: new Promise((r) => { end = r }) }
+    const [id] = await t.started()
+    await t.tick()
+    expect(t.fixes).toHaveLength(1)
+    expect(t.fixes[0].task).toBe('t1')
+    expect(t.fixes[0].message).toContain(URL1)
+    expect(t.fixes[0].message).toContain('feat')
+    expect(t.fixes[0].message).toContain('build')
+    expect(t.fixes[0].message).toContain('a.ts:3')
+    expect(t.fixes[0].message).toMatch(/never merge/i)
+    expect(await t.get(id)).toMatchObject({ state: 'fixing', fixes: 1, next: null })
+    expect((await t.get(id)).seen).toHaveLength(1)
+    await t.tick()
+    expect(t.fixes).toHaveLength(1)
+    t.clock.t += MIN
+    end({})
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await t.get(id)).toMatchObject({ state: 'waiting', step: 0, next: t.clock.t + 3 * MIN })
+    // Nothing changed: same problem, same commit: it needs the person.
+    t.clock.t += 3 * MIN
+    await t.tick()
+    expect(t.fixes).toHaveLength(1)
+    const w = await t.get(id)
+    expect(w).toMatchObject({ state: 'needs-you', fixes: 1 })
+    expect(typeof w.why).toBe('string')
+    expect(w.next).toBeGreaterThan(t.clock.t)
+    t.done()
+  })
+
+  test('a fix turn the task did not accept (busy, no key) is retried, not counted or marked as handed over', async () => {
+    const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    t.state.fix = { done: Promise.resolve({ retry: true }) }
+    const [id] = await t.started()
+    await t.tick()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await t.get(id)).toMatchObject({ state: 'waiting', fixes: 0, seen: [], next: t.clock.t + 3 * MIN })
+    t.done()
+  })
+
+  test('a task that is working is asked again in 3 minutes', async () => {
+    const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    t.state.fix = { retry: true }
+    const [id] = await t.started()
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'waiting', fixes: 0, seen: [], next: t.clock.t + 3 * MIN })
+    t.done()
+  })
+
+  test('at most 5 fix turns per watch, then it needs you and keeps checking', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [run('build', 'FAILURE')] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    for (let i = 0; i < 6; i++) {
+      t.prs[URL1] = pr({ headRefOid: `c${i}`, checks: [run('build', 'FAILURE')] })
+      await t.tick()
+      t.clock.t += 5 * MIN
+    }
+    expect(t.fixes).toHaveLength(5)
+    expect(await t.get(id)).toMatchObject({ state: 'needs-you', fixes: 5, why: 'Stopped after 5 fix turns. Look at it yourself.' })
+    t.prs[URL1] = pr({ state: 'MERGED' })
+    t.clock.t += 120 * MIN
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'done', why: 'merged' })
+    t.done()
+  })
+
+  test('a task that is gone ends its watch; an unexpected error waits and tries again', async () => {
+    const t = babysit()
+    const [a, b] = await t.started()
+    t.state.boom = true
+    await t.tick()
+    expect(await t.get(a)).toMatchObject({ state: 'waiting' })
+    expect((await t.get(a)).next).toBeGreaterThan(t.clock.t)
+    t.state.boom = false
+    delete t.state.open.t1
+    t.clock.t += 10 * MIN
+    await t.tick()
+    expect(await t.get(b)).toMatchObject({ state: 'done', why: 'task gone' })
+    t.done()
+  })
+
+  test('green and done watches do not count or block; proposing again replaces them', async () => {
+    const t = babysit()
+    const [a] = await t.started()
+    await t.tick()
+    expect(await t.get(a)).toMatchObject({ state: 'green' })
+    const again = await t.propose({ task: 't1', urls: [URL1] })
+    expect(again.body.watches[0]).toMatchObject({ state: 'planned' })
+    expect(again.body.watches[0].id).not.toBe(a)
+    expect((await t.call('/api/babysit')).body.watches.filter((w: any) => w.url === URL1)).toHaveLength(1)
+    t.done()
+  })
+
+  test('a time limit counts from the start when the pull request is older', async () => {
+    const t = babysit({ [URL1]: pr({ createdAt: T0 - 10 * 86400000, checks: [{ name: 'a', status: 'QUEUED' }] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'waiting' })
+    t.done()
+  })
+
+  test('a finding with nothing to act on clears the old reason', async () => {
+    const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    t.state.fix = { done: new Promise(() => {}) }
+    const [id] = await t.started()
+    await t.tick()
+    expect((await t.get(id)).why).toContain('conflict')
+    t.state.fix = {}
+    t.prs[URL1] = pr({ checks: [{ name: 'a', status: 'QUEUED' }] })
+    t.clock.t += 5 * MIN
+    // the fix turn above never ends: put the watch back to waiting by hand through a restart
+    t.reopen()
+    await t.tick()
+    expect((await t.get(id)).why).toBeUndefined()
+    t.done()
+  })
+
+  test('by-id routes only reach this project, and a bad file loads as empty', async () => {
+    const t = babysit()
+    t.state.root = '/p1'
+    const [a] = (await t.propose()).body.watches
+    t.state.root = '/p2'
+    t.reopen()
+    expect((await t.call(`/api/babysit/${a.id}`, 'DELETE')).status).toBe(404)
+    expect((await t.call('/api/babysit')).body.watches).toEqual([])
+    writeFileSync(join(t.dir, 'babysit.json'), JSON.stringify({ watches: 'x' }))
+    t.reopen()
+    expect((await t.call('/api/babysit')).body.watches).toEqual([])
+    t.done()
+  })
+
+  test('the agent key may read and propose watches, never start or remove one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentapi-'))
+    const api = agentApi(dir, 7777, { token: 'tok' })
+    const req = (method: string, path: string) => new Request(`http://127.0.0.1:7777${path}`, { method, headers: { authorization: 'Bearer tok', host: '127.0.0.1:7777' } })
+    for (const [m, p] of [['GET', '/api/babysit'], ['POST', '/api/babysit']]) expect(api.check(req(m, p), p)).toBeInstanceOf(Request)
+    for (const [m, p] of [['POST', '/api/babysit/abc'], ['DELETE', '/api/babysit/abc'], ['GET', '/api/babysit/abc']]) expect((api.check(req(m, p), p) as Response).status).toBe(403)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('parseView reads check runs and status contexts, a missing author or line, and a next page', () => {
+    const data = { data: { repository: { pullRequest: { state: 'OPEN', headRefOid: 'h', headRefName: 'b', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: '2026-12-12T08:00:00Z', title: 'T',
+      commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { __typename: 'StatusContext', context: 'ci/x', state: 'PENDING' }] } } } }] },
+      reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [{ isResolved: false, isOutdated: false, comments: { nodes: [{ author: null, body: 'hm', path: 'a.ts', line: null }] } }] } } } } }
+    expect(parseView(data)).toEqual({ state: 'OPEN', headRefOid: 'h', headRefName: 'b', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: Date.parse('2026-12-12T08:00:00Z'), title: 'T', more: true,
+      checks: [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { name: 'ci/x', state: 'PENDING' }],
+      threads: [{ isResolved: false, isOutdated: false, author: 'someone', body: 'hm', path: 'a.ts', line: null }] })
+    expect(parseView({ data: { repository: { pullRequest: null } } })).toBeNull()
+    expect(parseView(null)).toBeNull()
+  })
+
+  test('merged and closed end the watch, green stops it, a time limit ends it', async () => {
+    const t = babysit()
+    const [a, b] = await t.started()
+    t.prs[URL1] = pr({ state: 'MERGED' })
+    await t.tick()
+    expect(await t.get(a)).toMatchObject({ state: 'done', why: 'merged', next: null })
+    expect(await t.get(b)).toMatchObject({ state: 'green', next: null })
+    t.views.length = 0
+    t.clock.t += 600 * MIN
+    await t.tick()
+    expect(t.views).toEqual([])
+    const c = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'QUEUED' }] }) })
+    c.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await c.started()
+    c.clock.t = T0 + 8 * 86400000
+    c.views.length = 0
+    await c.tick()
+    expect(await c.get(id)).toMatchObject({ state: 'done', why: 'time limit' })
+    expect(c.views).toEqual([])
+    t.done()
+    c.done()
+  })
+
+  test('closed pull request ends as closed', async () => {
+    const t = babysit({ [URL1]: pr() })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    t.prs[URL1] = pr({ state: 'CLOSED' })
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'done', why: 'closed' })
+    t.done()
+  })
+
+  test('at most 3 checks per tick', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'QUEUED' }] }) })
+    const urls = Array.from({ length: 5 }, (_, i) => `https://github.com/o/r/pull/${200 + i}`)
+    for (const u of urls) t.prs[u] = pr({ checks: [{ name: 'a', status: 'QUEUED' }] })
+    t.state.open.t1 = urls.map((url) => ({ url, state: 'open' as const }))
+    await t.started()
+    t.views.length = 0
+    await t.tick()
+    expect(t.views).toHaveLength(3)
+    await t.tick()
+    expect(t.views).toHaveLength(5)
+    t.done()
+  })
+
+  test('a gh failure while checking keeps the watch and tries again later', async () => {
+    const t = babysit({ [URL1]: pr() })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    t.prs[URL1] = null
+    await t.tick()
+    const w = await t.get(id)
+    expect(w.state).toBe('waiting')
+    expect(w.next).toBeGreaterThan(t.clock.t)
+    expect(typeof w.why).toBe('string')
+    t.done()
+  })
+
+  test('the routines timer drives it under its process lock', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    let ticks = 0
+    const r = createRoutines({ dataDir: dir, fire: async () => ({}), onTick: () => { ticks++ } })
+    r.tick()
+    r.tick()
+    expect(ticks).toBe(2)
+    rmSync(dir, { recursive: true, force: true })
   })
 })
 

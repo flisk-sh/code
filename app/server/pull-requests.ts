@@ -24,7 +24,7 @@ const PR_ONE = new RegExp(`^${PR_URL.source}$`)
 const FIELDS = 'url,number,state,title'
 const TRUNK = new Set(['main', 'master', 'HEAD', ''])
 
-function run(bin: string, args: string[], cwd: string): Promise<string | null> {
+export function run(bin: string, args: string[], cwd: string): Promise<string | null> {
   return new Promise((resolve) => {
     try {
       const child = spawn(bin, args, { cwd, env: { ...childEnv(process.env), ...GUARD_ENV }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 8000 })

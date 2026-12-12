@@ -65,6 +65,8 @@ export function useAgent() {
   // The task the three above belong to. Another task never shows them, also when its own cannot be loaded.
   const [shown, setShown] = useState(null)
   const [git, setGit] = useState(null)
+  // The task the composer made last, so a choice made before it existed (Babysit PRs) can follow it.
+  const [made, setMade] = useState(null)
   const [undo, setUndo] = useState(null)
   const [status, setStatus] = useState({ project: '', model: '', provider: '', hasKey: true })
   // An error belongs to the thread it happened in, and does not follow the person to another one.
@@ -304,6 +306,7 @@ export function useAgent() {
         // Autopilot is picked per task, never carried to the next one.
         create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
           made = String(t.id)
+          setMade(made)
           setNewMode('ask')
           setNotice('', null)
           return t
@@ -595,6 +598,7 @@ export function useAgent() {
       openFolder: () => activeRef.current && openTaskFolder(fetchImpl, activeRef.current).catch((err) => setNotice(describeError(err), activeRef.current)),
       modelLabel,
       select,
+      made,
       startTask,
       send,
       undoAll,
@@ -608,6 +612,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

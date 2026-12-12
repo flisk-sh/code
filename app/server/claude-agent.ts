@@ -33,7 +33,7 @@ export function planOf(input: unknown, clean: (s: string) => string): ChecklistI
 }
 
 // The account's own usage-limit wording ("You've hit your weekly limit", "5-hour limit reached", "usage limit"): a context or token limit is not it.
-export const isAccountLimit = (text: string) => /\b(?:hit|reached|reach) your .{0,24}\blimit\b|\busage limit\b|\b(?:5-hour|five-hour|weekly|session|opus) limit\b/i.test(text)
+export const isAccountLimit = (text: string) => /\b(?:hit|reached|reach) your (?!(?:context|token|output)\b).{0,24}\blimit\b|\busage limit\b|\b(?:5-hour|five-hour|weekly|session|opus) limit\b/i.test(text)
 
 /** The reset time of "You've hit your weekly limit · resets 1pm (Europe/Kyiv)", or "resets Dec 14 at 1pm": the next such moment, in the zone the text names (else this computer's). */
 export function resetIn(text: string, now = Date.now()): number | null {

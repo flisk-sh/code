@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { readDecisions } from '../../packages/core/src/journal'
 import { startHookServer } from './agent-hook'
-import { resetIn } from './claude-agent'
+import { isAccountLimit, resetIn } from './claude-agent'
 import { start, type Deps } from './index'
 
 const FAKE = resolve(import.meta.dir, '../../scripts/fake-claude.mjs')
@@ -803,6 +803,11 @@ describe.skipIf(!posix)('long turns and the account limit', () => {
     configure({})
     clock.ms = Date.parse('2026-12-13T09:01:00Z')
     expect((await a.send(id, [{ text: 'x' }])).status).toBe(201)
+  })
+
+  test('the limit wording is the account\'s own, not the context or token one', () => {
+    for (const t of ["You've hit your weekly limit", "You've reached your usage limit", '5-hour limit reached']) expect(isAccountLimit(t)).toBe(true)
+    for (const t of ["You've reached your context limit", "You've hit your token limit for this request"]) expect(isAccountLimit(t)).toBe(false)
   })
 
   test('only the account limit locks: a context limit does not, and neither does a rejection the run went on from', async () => {

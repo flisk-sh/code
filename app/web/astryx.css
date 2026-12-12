@@ -4225,3 +4225,5 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-days { opacity: 0; transition: opacity 0.12s; }
 .fl-mode-wrap:hover .fl-days, .fl-mode-wrap:focus-within .fl-days, .fl-days.is-shown { opacity: 1; }
 .fl-babysit { padding: 8px 12px; }
+/* A long PR title wraps; the state beside it is never cut short. */
+.fl-state { flex: none; }

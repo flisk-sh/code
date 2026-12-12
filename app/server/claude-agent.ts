@@ -32,7 +32,11 @@ export function planOf(input: unknown, clean: (s: string) => string): ChecklistI
   })
 }
 
+// A turn ends after this much silence on the stream, or at the cap however busy it is.
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000
+export const RUN_CAP_MS = 4 * 3600_000
+/** Why a run ended before it was done: shown in the task summary as `lastStop`. */
+export type StopWhy = 'timeout-idle' | 'timeout-cap' | 'stopped' | 'closed' | 'limit'
 const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
@@ -79,6 +83,8 @@ export interface ClaudeTurn {
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
   halt?(): void
+  /** Why this run ended early (Stop, a timeout, closing, the account limit). */
+  stopped?(why: StopWhy): void
   /** Tokens one finished Claude run spent (a stopped or failed run too). */
   onUsage?(tokens: Tokens): void
 }
@@ -92,7 +98,10 @@ export interface ClaudeOpts {
   env: Record<string, string | undefined>
   /** The program to run. Defaults to `claude` found on PATH, never inside the project. */
   bin?: string
+  /** Silence on the stream that ends a turn. Default 30 minutes. */
   timeoutMs?: number
+  /** Longest a turn may run, however busy. Default 4 hours. */
+  capMs?: number
   knownKeys?: () => readonly string[]
   /** Name of one of the person's own MCP servers to hand to claude in Co-pilot mode (--mcp, ADR-128). */
   mcp?: string
@@ -151,28 +160,46 @@ export function createClaudeAgent(o: ClaudeOpts) {
   }
   process.on('exit', killAllNow)
 
-  /** Starts one claude process. `onLine` may return a reason to stop it. */
-  function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root) {
-    return new Promise<{ code: number | null; failure: string | null }>((done) => {
+  // Per account: until when (ms) its Claude limit is used up. No turn starts before then.
+  const limitedUntil = new Map<string, number>()
+  const at = (ms: number) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  /** The reset time of "You've hit your weekly limit · resets 1pm", or "resets Dec 14 at 1pm": the next such moment here. */
+  function resetIn(text: string): number | null {
+    const m = text.match(/\blimit\b.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s?([ap]m)/i)
+    if (!m) return null
+    const d = new Date()
+    d.setHours((+m[3]! % 12) + (m[5]!.toLowerCase() === 'pm' ? 12 : 0), +(m[4] ?? 0), 0, 0)
+    if (m[1]) d.setMonth(new Date(`${m[1]} 1 2000`).getMonth(), +m[2]!)
+    if (d.getTime() < Date.now()) m[1] ? d.setFullYear(d.getFullYear() + 1) : d.setDate(d.getDate() + 1)
+    return d.getTime()
+  }
+
+  /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
+  function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
+    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy }>((done) => {
       let failure: string | null = null
+      let why: StopWhy | undefined
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
-      const stop = (reason: string) => {
+      const stop = (reason: string, because?: StopWhy) => {
         if (failure !== null) return
         failure = reason
+        why = because
         kill(child)
       }
-      const timer = setTimeout(() => stop('it ran out of time'), ms)
+      const idle = setTimeout(() => (busy() ? idle.refresh() : stop('it went silent for too long', 'timeout-idle')), ms)
+      const hard = setTimeout(() => stop('it ran past the longest time a turn may take', 'timeout-cap'), cap)
       const onAbort = () => stop('stopped')
       signal.addEventListener('abort', onAbort)
       const finish = (code: number | null) => {
         if (!children.delete(child)) return
-        clearTimeout(timer)
+        clearTimeout(idle)
+        clearTimeout(hard)
         signal.removeEventListener('abort', onAbort)
         signalGroup(child, 'SIGTERM') // whatever a command left behind in the same group
         child.stdout?.destroy()
-        done({ code, failure })
+        done({ code, failure, why })
       }
       const feed = (line: string) => {
         if (failure !== null || line.trim() === '') return
@@ -185,6 +212,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       }
       child.stdout!.setEncoding('utf8')
       child.stdout!.on('data', (chunk: string) => {
+        idle.refresh()
         buffer += chunk
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
@@ -294,6 +322,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let result: Event | null = null
     let lastText = ''
     let unapproved = false
+    let limited = false
+    let rejectedAt: number | undefined
     const running = new Set<string>() // subagents that have not answered yet
     const commands = new Map<string, Message>() // rows of shell commands that have not answered yet
     // Updated in place: the transcript holds this same object.
@@ -407,7 +437,13 @@ export function createClaudeAgent(o: ClaudeOpts) {
         return null
       }
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
-      if (ev.type === 'result') result = ev
+      if (ev.type === 'result') {
+        result = ev
+        const until = ev.is_error === true && /\blimit\b/i.test(String(ev.result)) ? (rejectedAt ?? resetIn(String(ev.result))) : null
+        if (until && until > Date.now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
+      }
+      const rl = ev.type === 'rate_limit_event' ? ev.rate_limit_info : null
+      if (rl?.status === 'rejected' && typeof rl.resetsAt === 'number') rejectedAt = rl.resetsAt * 1000
       if (ev.type === 'rate_limit_event' && info.account) {
         const l = claudeLimits(ev)
         if (l) o.usage?.limit(info.account.id, l)
@@ -459,7 +495,6 @@ export function createClaudeAgent(o: ClaudeOpts) {
           settle(id)
           // Without an allow the call never ran. With one it ran and failed.
           const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
-          const failed = !ran && refused === undefined ? ' Failed' : ''
           if (use?.name === 'Agent') {
             running.delete(id)
             // Claude Code appends its own bookkeeping (an agent id and usage) to the answer.
@@ -474,6 +509,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
           // Command output and error text only: file contents are not copied into the transcript.
           const printed = use?.name === 'Bash' || !ran ? clean(resultText(block.content)).slice(0, 8000) : ''
           if (!use || use.name === 'EndConversation') continue
+          const exit = use.name === 'Bash' && !ran && refused === undefined ? /^Exit code (\d+)/.exec(printed)?.[1] : undefined
+          const failed = !ran && refused === undefined ? ` Failed${exit ? ` (exit ${exit})` : ''}` : ''
           // A command that was refused keeps what it was for, so the row says it in plain words.
           const about = refused !== undefined && use.name === 'Bash' ? clean(String((use.input as { description?: unknown })?.description ?? '')).slice(0, 200) : ''
           const row = { content: clean(toolLine(use.name, use.input, root, refused)) + failed, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
@@ -492,14 +529,14 @@ export function createClaudeAgent(o: ClaudeOpts) {
       },
       pre,
     })
-    let end: { code: number | null; failure: string | null }
+    let end: Awaited<ReturnType<typeof launch>>
     try {
       // Images ride on one stream-json line; Claude Code keeps them in its own session for later turns. Older programs get the words and are told.
       const n = t.images?.length ?? 0
       const json = n > 0 && imagesSupported(info.version)
       const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: [...where.folders, ...(where.readRoots ?? [])], attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
       const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
-      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root)
+      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root, o.capMs ?? RUN_CAP_MS, () => commands.size + running.size > 0)
     } finally {
       over.abort()
       off()
@@ -518,6 +555,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       t.onUsage?.(u.tokens)
     }
     if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
+    const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
     let problem: string | null = end.failure
     if (problem === null && !r) problem = `Claude Code ended without an answer (exit ${end.code})`
@@ -527,6 +565,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (said !== '' && said !== lastText.slice(0, 2000)) t.say({ role: 'assistant', content: said })
       return lastText || said
     }
+    if (why) t.stopped?.(why)
     const stopped = t.signal.aborted
     // Nothing ran: fail the turn. The message goes to Claude again with the next one.
     if (!closing && !stopped && !unapproved && !done.ran) {
@@ -557,6 +596,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
     })
     if (!info) return stopped()
     if (info.account) o.usage?.setActive(info.account)
+    const until = limitedUntil.get(info.account?.id ?? '') ?? 0
+    if (until > Date.now()) {
+      t.stopped?.('limit')
+      throw new AgentError(`Your Claude limit is used up. It resets at ${at(until)}. Nothing was started; send this again then.`)
+    }
     hooks ??= startHookServer()
     const settingsPath = join(settingsDir, `${randomUUID()}.json`)
     writeFileSync(settingsPath, JSON.stringify(hookSettings(hooks.port, attributed())), { mode: 0o600 })

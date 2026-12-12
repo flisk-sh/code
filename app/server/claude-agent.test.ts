@@ -31,7 +31,7 @@ beforeEach(() => {
   chmodSync(join(fakeDir, 'claude'), 0o755)
 })
 
-type Step = { text: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true }
+type Step = { text: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
 
 function app(deps: Partial<Deps> = {}) {
   const s = start(0, {
@@ -723,5 +723,66 @@ describe.skipIf(!posix)('the thread contract', () => {
     expect(rows.filter((m) => m.role === 'tool').every((m) => typeof m.at === 'number')).toBe(true)
     const { tasks } = (await (await a.api('/api/tasks')).json()) as { tasks: any[] }
     expect(tasks.find((t) => t.id === id).goal.checklist).toEqual([{ id: '1', label: 'Read the code', done: false, active: true }, { id: '2', label: 'Write tests', done: false }])
+  })
+})
+
+describe.skipIf(!posix)('long turns and the account limit', () => {
+  const quick = (timeoutMs: number, capMs?: number) => ({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs, capMs } })
+  const lastStop = async (a: ReturnType<typeof app>) => ((await (await a.api('/api/tasks')).json()) as any).tasks[0].lastStop
+  const chatter = (n: number): Step[] => Array.from({ length: n }, (_, i) => [{ text: `line ${i}` }, { sleep: 250 }] as Step[]).flat()
+
+  test('silence past the idle time stops the turn and records timeout-idle', async () => {
+    const a = app(quick(600))
+    const id = await a.task()
+    const res = await a.send(id, [{ text: 'hi' }, { hang: true }])
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toContain('silent')
+    expect(await lastStop(a)).toBe('timeout-idle')
+  })
+
+  test('steady output past the idle time keeps the turn going; the absolute cap still ends it', { timeout: 20_000 }, async () => {
+    const a = app(quick(600, 20_000))
+    const id = await a.task()
+    expect((await a.send(id, chatter(6))).status).toBe(201)
+    expect(await lastStop(a)).toBeUndefined()
+    const b = app(quick(600, 900))
+    const res = await b.send(await b.task(), chatter(8))
+    expect(((await res.json()) as { error: string }).error).toContain('longest time')
+    expect(await lastStop(b)).toBe('timeout-cap')
+  })
+
+  test('a limit that has a reset time refuses the next turn before it starts claude, until that time passes', { timeout: 20_000 }, async () => {
+    const a = app()
+    const id = await a.task()
+    configure({ limit: { text: "You've hit your weekly limit · resets 1pm", resetsAt: Math.floor(Date.now() / 1000) + 4 } })
+    expect((await a.send(id, [{ text: 'reopen' }])).status).toBe(502)
+    expect(await lastStop(a)).toBe('limit')
+    const spawned = jsonl('calls.jsonl').length
+    for (let i = 0; i < 2; i++) {
+      const again = await a.send(id, [{ text: 'reopen' }])
+      expect(again.status).toBe(502)
+      expect(((await again.json()) as { error: string }).error).toMatch(/limit.*resets at/)
+    }
+    expect(jsonl('calls.jsonl').length).toBe(spawned)
+    await Bun.sleep(4100)
+    configure({})
+    expect((await a.send(await a.task(), [{ text: 'reopen' }])).status).toBe(201)
+  })
+
+  test('the reset time is read from the words alone when no event names it', async () => {
+    const a = app()
+    const id = await a.task()
+    const h = new Date(Date.now() + 2 * 3600_000).getHours()
+    configure({ limit: { text: `You've hit your session limit · resets ${h % 12 || 12}${h < 12 ? 'am' : 'pm'}` } })
+    await a.send(id, [{ text: 'x' }])
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).toContain('resets at')
+  })
+
+  test('a failed Bash row names its exit code', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.send(id, [{ tool: 'Bash', input: { command: 'exit 3' } }])
+    expect((await a.transcript(id)).some((m) => /Failed \(exit 3\)/.test(m.content))).toBe(true)
   })
 })

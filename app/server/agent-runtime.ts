@@ -476,8 +476,8 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
-    return { usage: { ...this.spent }, ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
+    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
   }
 
   // An empty title takes the name away.
@@ -537,6 +537,8 @@ export class TaskAgent implements AgentSession {
   }
 
   // What was said before Claude took over, or while another model had the task. Words only, newest kept.
+  private lastStop?: string
+
   private earlier(): string[] {
     const said = this.history.slice(this.claudeSession.started ? this.claudeSeen : 0)
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && textOf(m.content))
@@ -548,6 +550,7 @@ export class TaskAgent implements AgentSession {
 
   private async runExternal(external: ExternalTurn): Promise<boolean> {
     let finished = true
+    this.lastStop = undefined
     const turn = this.pendingUser.splice(0)
     const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()
@@ -575,6 +578,7 @@ export class TaskAgent implements AgentSession {
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
         halt: () => { finished = false },
+        stopped: (why) => { this.lastStop = why },
         onUsage: (u) => this.spend(u),
       })
       // Words only: Claude Code keeps the pixels in its own session, so the bytes must not linger on a history entry.

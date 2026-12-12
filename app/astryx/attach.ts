@@ -24,6 +24,24 @@ function block(file: Attached): string {
 
 export const withFiles = (message: string, files: readonly Attached[]): string => [message.trim(), ...files.map(block)].join('\n\n')
 
+// The composer box never holds more than this. Pastes and typing stop at MESSAGE_LIMIT (more cannot be sent); text the
+// app puts back itself (a failed send, terminal output) may go over it to be trimmed, but not past this ceiling.
+// Without a cap 30 pastes of 1000 words made every keystroke re-read and re-render a megabyte (WebKit: 265 ms a key).
+export const DRAFT_CEILING = MESSAGE_LIMIT * 2
+
+/** Cuts text the app puts in the box itself at DRAFT_CEILING. */
+export const clampDraft = (text: string): string => (text.length > DRAFT_CEILING ? text.slice(0, DRAFT_CEILING) : text)
+
+/**
+ * The paste and typing gate. `size` is the message as it is now (text and files), `replaced` the selected characters the
+ * new text replaces, `added` the new characters. Returns null when it fits, else the note to show.
+ */
+export function overLimit(size: number, replaced: number, added: number): string | null {
+  const next = size - replaced + added
+  if (added === 0 || next <= MESSAGE_LIMIT) return null
+  return `That would make the message ${next.toLocaleString('en')} characters. One message holds ${MESSAGE_LIMIT.toLocaleString('en')}: paste a shorter part, or send it in pieces.`
+}
+
 /** The images among the attachments, in the shape the message route takes. */
 export const imagesOf = (files: readonly Attached[]): PastedImage[] => files.filter(isImage).map((f) => f.image)
 

@@ -8,7 +8,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -640,4 +640,24 @@ test('babysit_list and babysit_status describe a watch in one line, times in loc
   expect(mcpWatchLine({ ...w, state: 'done', next: null, why: undefined })).toBe('#12 done  https://github.com/o/r/pull/12  task t9  ended')
   expect(mcpWatchDetail(w)).toBe(`${mcpWatchLine(w)}\nplanned ${hm(at)}, ${hm(at + 3600_000)}`)
   expect(mcpWatchDetail({ ...w, plan: [], why: undefined })).toBe(`#12 needs you  https://github.com/o/r/pull/12  task t9  next ${hm(at)}\nplanned none`)
+})
+
+test('a planned or fixing watch is not called ended; status prefers the live, newest watch; bad input is refused', () => {
+  const hm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+  const at = new Date(2026, 0, 5, 14, 3).getTime()
+  const w = { id: 'w1', task: 't9', url: 'https://github.com/o/r/pull/12', number: 12, state: 'planned', next: null, plan: [at], addedAt: 1 }
+  expect(mcpWatchLine(w)).toBe(`#12 planned  https://github.com/o/r/pull/12  task t9  not started, first check ${hm(at)}`)
+  expect(mcpWatchLine({ ...w, state: 'fixing' })).toBe('#12 fixing  https://github.com/o/r/pull/12  task t9  fixing now')
+  expect(mcpWatchLine({ ...w, state: 'green' })).toBe('#12 green  https://github.com/o/r/pull/12  task t9  ended')
+  const old = { ...w, id: 'old', state: 'done', addedAt: 5 }
+  const live = { ...w, id: 'live', state: 'waiting', addedAt: 2 }
+  expect(mcpPickWatch([old, live], { url: w.url })).toEqual([live])
+  expect(mcpPickWatch([old], { url: w.url })).toEqual([old])
+  expect(mcpPickWatch([old, live, { ...live, id: 'other', task: 't2' }], { url: w.url }).map((x: any) => x.id)).toEqual(['live', 'other'])
+  expect(mcpPickWatch([old, live], { id: 'old' })).toEqual([old])
+  expect(mcpBabysitBody({ task: 't9' })).toEqual({ task: 't9' })
+  expect(mcpBabysitBody({ task: 't9', days: 3, urls: [w.url] })).toEqual({ task: 't9', days: 3, urls: [w.url] })
+  expect(() => mcpBabysitBody({ task: 't9', days: '3' })).toThrow('days must be 1, 3 or 7')
+  expect(() => mcpBabysitBody({ task: 't9', urls: w.url })).toThrow('urls must be a non-empty list of pull request links')
+  expect(() => mcpBabysitBody({ task: 't9', urls: [] })).toThrow('urls must be a non-empty list')
 })

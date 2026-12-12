@@ -1,10 +1,10 @@
 // Path containment, secret-path deny list and best-effort redaction (ADR-117). Pure + fs only.
-import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
+import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { redact as unifiedRedact } from './redact'
 
-export type PathErrorCode = 'escape' | 'not-found' | 'app-data' | 'secret'
+export type PathErrorCode = 'escape' | 'app-data' | 'secret'
 
 export class PathError extends Error {
   constructor(
@@ -19,7 +19,8 @@ export class PathError extends Error {
 // True when p is dir itself or lies under it. Both arguments must already be real paths.
 export function isInside(dir: string, p: string): boolean {
   const rel = relative(dir, p)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  if (rel === '') return true
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
 // Real path of the nearest existing ancestor, with the missing tail appended.
@@ -41,7 +42,11 @@ export function realpathOfExisting(p: string, target: string = p): string {
 }
 
 function isDanglingLink(p: string): boolean {
-  try { return lstatSync(p).isSymbolicLink() } catch { return false }
+  try {
+    return lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 // Plaintext credential files that the auto-run read tools must never return.
@@ -74,37 +79,50 @@ export function resolveInProject(root: string, target: string, appDataDir?: stri
   const real = realpathOfExisting(resolve(realRoot, target), target)
   if (!isInside(realRoot, real)) throw new PathError('escape', `path escapes project root: ${target}`)
   // A task's worktree lives in <appDataDir>/worktrees (ADR-146): a root there reads and writes its own files.
-  const data = appDataDir && realpathOfExisting(appDataDir)
-  if (data && isInside(data, real) && !isInside(join(data, 'worktrees'), realRoot)) throw new PathError('app-data', `path is inside the app data dir: ${target}`)
+  if (appDataDir && isInside(realpathOfExisting(appDataDir), real) && !isInside(join(realpathOfExisting(appDataDir), 'worktrees'), realRoot)) {
+    throw new PathError('app-data', `path is inside the app data dir: ${target}`)
+  }
   if (isSecretPath(real)) throw new PathError('secret', `path is on the secret deny list: ${target}`)
   // Git metadata (.git/config can hold URL userinfo or auth headers). Checked relative to the root,
   // so a project that happens to live under a directory named .git still works.
-  if (relative(realRoot, real).split(sep).some((s) => s.toLowerCase() === '.git')) throw new PathError('secret', `protected: path is inside the .git directory: ${target}`)
+  if (relative(realRoot, real).split(sep).some((s) => s.toLowerCase() === '.git')) {
+    throw new PathError('secret', `protected: path is inside the .git directory: ${target}`)
+  }
   return real
 }
 
-// A skill folder often holds symlinks to a shared folder (~/.claude/skills/x/references -> ~/.local/share/gh-skills/x/references).
+// A skill folder often holds a symlink to a shared folder (~/.claude/skills/x/references -> ~/.local/share/gh-skills/x/references).
 // The roots with the real target of each such link added, so the skill can read its own files and nothing next to them.
-// A target that is the home folder or above it, a secret path, or app settings and sign-ins in ~/.claude (other than skills) is not added.
-export function linkedRoots(roots: readonly string[]): string[] {
-  const home = realpathOfExisting(homedir()), claude = join(home, '.claude')
+// Only a link whose target is a skill folder (holds a SKILL.md) or lies inside one is followed. The home folder, its direct
+// children, app settings (~/.config, ~/Library, ~/.docker, ~/.claude outside skills) and secret paths are never added.
+// Call it once per turn and pass the result on: it reads the folders.
+export function linkedRoots(roots: readonly string[], home = realpathOfExisting(homedir())): string[] {
+  const claude = join(home, '.claude')
+  const apps = [join(home, '.config'), join(home, 'Library'), join(home, '.docker')]
+  const inSkill = (dir: string): boolean => {
+    for (let d = dir; !isInside(d, home); d = dirname(d)) if (existsSync(join(d, 'SKILL.md'))) return true
+    return false
+  }
   const out = new Set(roots)
   for (const dir of roots) {
-    try {
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        const real = e.isSymbolicLink() ? realpathSync(join(dir, e.name)) : ''
-        const settings = isInside(claude, real) && !isInside(join(claude, 'skills'), real)
-        if (real && !isInside(real, home) && !isSecretPath(real) && !settings) out.add(real)
-      }
-    } catch {} // a folder that is gone, or a link that dangles, adds nothing
+    let names: Dirent[] = []
+    try { names = readdirSync(dir, { withFileTypes: true }) } catch { continue } // a folder that is gone adds nothing
+    for (const e of names) {
+      if (!e.isSymbolicLink()) continue
+      try {
+        const real = realpathSync(join(dir, e.name))
+        if (!statSync(real).isDirectory() || isInside(real, home) || dirname(real) === home || isSecretPath(real)) continue
+        if (apps.some((a) => isInside(a, real)) || (isInside(claude, real) && !isInside(join(claude, 'skills'), real))) continue
+        if (inSkill(real)) out.add(real)
+      } catch {} // a link that dangles adds nothing
+    }
   }
   return [...out]
 }
 
 // Resolve a read target that may also live in one of the folders opened for this task besides the project:
-// the folder of a local skill the person loaded (ADR-140), and the real targets of links inside it.
-// Every root keeps the secret, app-data and .git refusals. A refusal other than an escape or a missing path
-// (a secret path) is final; it never falls through to the next root. A target that is nowhere is not found, not an escape.
+// the folder of a local skill the person loaded (ADR-140), and the real targets of links inside it (see linkedRoots). Every root keeps the secret, app-data and .git
+// refusals. A refusal other than an escape (a secret path) is final; it never falls through to the next root.
 export function resolveInRoots(
   root: string,
   target: string,
@@ -113,18 +131,20 @@ export function resolveInRoots(
 ): { real: string; root: string } {
   const asUnder = resolve(root, target)
   let escaped: PathError | null = null
-  for (const candidate of [root, ...linkedRoots(extraRoots)]) {
+  for (const candidate of [root, ...extraRoots]) {
     if (candidate !== root && !existsSync(candidate)) continue
     try {
       return { real: resolveInProject(candidate, asUnder, appDataDir), root: candidate }
     } catch (e) {
-      if (!(e instanceof PathError) || e.code !== 'escape') throw e
+      if (!(e instanceof PathError)) throw e
+      if (e.code !== 'escape') throw e
       escaped ??= e
     }
   }
-  if (!existsSync(asUnder)) throw new PathError('not-found', `not found: ${target}`)
   throw escaped ?? new PathError('escape', `path escapes project root: ${target}`)
 }
 
 // Best-effort redaction (ADR-117). Delegates to the unified redact in redact.ts; the single key argument is kept for callers.
-export const redact = (text: string, key: string | null = null): string => unifiedRedact(text, key ? [key] : [])
+export function redact(text: string, key: string | null = null): string {
+  return unifiedRedact(text, key ? [key] : [])
+}

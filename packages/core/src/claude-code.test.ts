@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
-import { isSecretPath } from './paths'
+import { isSecretPath, linkedRoots } from './paths'
 
 const COPY = resolve(import.meta.dir, '../../../app/connectors/claude-local.json')
 const connector = () => JSON.parse(readFileSync(COPY, 'utf8'))
@@ -288,6 +288,27 @@ describe('another folder (ADR-135)', () => {
     expect(read(join(real, '.local/share/other.md'), reading).kind).not.toBe('allow')
     expect(['deny', 'folder']).toContain(decide('Write', { file_path: join(skill, 'x.md'), content: '' }, reading).kind)
     expect(decide('Edit', { file_path: join(skill, 'references/prerequisites.md'), old_string: 'steps', new_string: 'x' }, reading).kind).not.toMatch(/allow|card/)
+  })
+  test('a file under a skill folder that links to a shared skill folder can be read, and nothing beside it (ADR-140)', () => {
+    const real = realpathSync(mkdtempSync(join(tmpdir(), 'cc-linked-')))
+    const shared = join(real, 'gh-skills/fast')
+    const skill = join(real, 'claude-skills/fast')
+    mkdirSync(join(shared, 'references'), { recursive: true })
+    mkdirSync(skill, { recursive: true })
+    writeFileSync(join(shared, 'SKILL.md'), 'skill')
+    writeFileSync(join(shared, 'references/pre.md'), 'steps')
+    writeFileSync(join(shared, 'references/.env'), 'K=1')
+    writeFileSync(join(real, 'gh-skills/other.md'), 'x')
+    symlinkSync(join(shared, 'references'), join(skill, 'references'))
+    const reading: Where = { ...w, readRoots: linkedRoots([skill]) }
+    const via = join(skill, 'references/pre.md')
+    expect(read(via).kind).not.toBe('allow')
+    expect(read(via, reading)).toEqual({ kind: 'allow', target: join(shared, 'references/pre.md') })
+    expect(decide('Grep', { pattern: 'steps', path: join(skill, 'references') }, reading).kind).toBe('allow')
+    expect(read(join(shared, 'references/.env'), reading).kind).toBe('deny')
+    expect(read(join(shared, 'SKILL.md'), reading).kind).not.toBe('allow')
+    expect(read(join(real, 'gh-skills/other.md'), reading).kind).not.toBe('allow')
+    expect(decide('Write', { file_path: via, content: '' }, reading).kind).not.toMatch(/allow|card/)
   })
   test('the saved output of this run can be read, and nothing else under the Claude folder', () => {
     const session = 'c0ffee00-1111-2222-3333-444455556666'

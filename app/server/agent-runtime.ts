@@ -15,6 +15,7 @@ import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
+import { linkedRoots } from '../../packages/core/src/paths'
 import { redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
@@ -248,6 +249,7 @@ export class TaskAgent implements AgentSession {
   private readonly folders: string[] = []
   // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
   private readonly skillFolders = new Set<string>()
+  private linked: string[] | null = null
   // The task's own worktree (ADR-146): the root of every tool, when it has one. `lost` says why a saved one cannot be used.
   private wt: Worktree | undefined
   private lost: string | undefined
@@ -274,7 +276,8 @@ export class TaskAgent implements AgentSession {
       return keys.filter((k): k is string => !!k)
     }
     const stopSignal = () => this.stopper?.signal
-    const skillRoots = () => [...this.skillFolders]
+    // The skill folders with the targets of their links, read once and again only when a message loads another skill.
+    const skillRoots = () => (this.linked ??= linkedRoots([...this.skillFolders]))
     const cwd = () => this.cwd
     this.exec = createExecutor({
       // Read when a command starts, so Stop ends it.
@@ -383,6 +386,7 @@ export class TaskAgent implements AgentSession {
     if (skill?.outside) this.outside = true
     // The skill's own references and scripts stay reachable for the rest of the task (ADR-140).
     for (const folder of skill?.folders ?? []) this.skillFolders.add(folder)
+    this.linked = null
     this.pendingUser.push({ role: msg.role, content: skill?.prompt ?? msg.content, ...(images?.length ? { images } : {}) })
     this.keep()
   }
@@ -854,7 +858,7 @@ export class TaskAgent implements AgentSession {
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
   // Autopilot allows every call, including web_fetch, connectors, the person's MCP server, another folder and a
   // loaded skill's text (ADR-148); each one is still written to the decision log by the caller.
-  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }> {
+  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true; expired?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
     // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
@@ -885,7 +889,7 @@ export class TaskAgent implements AgentSession {
           if (extra?.always && key !== null) this.grants.add(key)
           return true
         }
-        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', system: true }
+        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', expired: true }
         if (st !== 'pending') return extra?.note ? { note: extra.note } : false
         await sleep(this.o.pollMs ?? 250)
       }

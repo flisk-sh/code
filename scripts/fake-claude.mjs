@@ -1,7 +1,7 @@
 // A stand-in for the `claude` program, for tests only: no network beyond the loopback hooks, no login, no model.
 // It speaks the parts Flisk Code relies on, shaped like recorded 2.1.332 output: --version, auth status, the hook
 // requests named in --settings, and stream-json events. FAKE_CLAUDE_DIR holds fake.json (behaviour) and calls.jsonl.
-// The prompt on stdin is the script: JSON {"steps":[{"text"} | {"tool","input","skipHook"?,"parent"?,"batch"?,"open"?} | {"hang":true}]}.
+// The prompt on stdin is the script: JSON {"steps":[{"text"} | {"tool","input","skipHook"?,"parent"?,"batch"?,"open"?} | {"hang":true} | {"sleep":ms}]}. config.limit {text,resetsAt?,then?} makes the run end as the account limit does.
 // "batch" is the id of the reply that made the call. "open": true leaves the call without a result, still running.
 // Like 2.1.332 under --restricted, file tools work only in the working folder and --add-dir folders, whatever a hook
 // says. When Flisk Code says it is reopening the session, the rest of the script waits for the resumed run.
@@ -90,9 +90,13 @@ const run = (tool, input) => {
 
 let n = 0
 let last = 'done'
-const script = prompt.includes('{') ? JSON.parse(prompt.slice(prompt.indexOf('{'))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
+const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
+  if (step.sleep) {
+    await Bun.sleep(step.sleep)
+    continue
+  }
   if (step.text) {
     last = step.text
     emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.text }] } })
@@ -111,16 +115,31 @@ for (const [at, step] of script.entries()) {
   if (step.open) continue
   const reopening = reason.includes('is reopening this session')
   if (reopening) writeFileSync(resumeFile, JSON.stringify(script.slice(at)))
+  let failed = false
   let content = `PreToolUse:${step.tool} hook error: ${reason}`
   if (allowed && outside(step.tool, step.input)) {
     allowed = false
     content = `outside ${process.cwd()}; --restricted confines the file tools to the working directory.`
-  } else if (allowed) content = run(step.tool, step.input)
+  } else if (allowed) {
+    try {
+      content = run(step.tool, step.input)
+    } catch (e) {
+      failed = true
+      content = `Exit code ${e.status}\n${e.stderr ?? e.message}`
+    }
+  }
   appendFileSync(join(dir, 'results.jsonl'), `${JSON.stringify({ tool: step.tool, allowed, content })}\n`)
-  emit({ type: 'user', ...from, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(allowed ? {} : { is_error: true }) }] } })
+  emit({ type: 'user', ...from, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(allowed && !failed ? {} : { is_error: true }) }] } })
   // Waiting for the model's next reply, where Flisk Code ends this run.
   if (reopening) await new Promise(() => setInterval(() => undefined, 1000))
 }
 const modelUsage = { 'claude-sonnet-5-5': { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 }, 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } }
+if (config.limit) {
+  if (config.limit.resetsAt) emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: config.limit.resetsAt } })
+  if (config.limit.then) emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'working on it' }] } })
+  emit({ type: 'result', subtype: 'success', is_error: true, num_turns: 1, result: config.limit.text })
+  await Bun.sleep(50)
+  process.exit(1)
+}
 emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
 emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })

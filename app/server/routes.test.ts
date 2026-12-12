@@ -8,6 +8,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
+import { line as mcpLine, prs as mcpPrs } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -617,4 +618,16 @@ describe('the agent key (ADR-153)', () => {
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)
   })
+})
+
+// bin/flisk-code-mcp.ts: what list_tasks and read_task say about a task.
+test('list_tasks and read_task show the pull requests Flisk Code linked to a task, with their state', () => {
+  const t = { id: 't1', title: 'fix the badge', pullRequests: [{ url: 'https://github.com/o/r/pull/860', number: 860, state: 'open' }, { url: 'https://github.com/o/r/pull/9' }] }
+  expect(mcpPrs(t)).toBe('https://github.com/o/r/pull/860 (open) https://github.com/o/r/pull/9')
+  expect(mcpLine(t)).toBe('t1  idle  fix the badge  PR https://github.com/o/r/pull/860 (open) https://github.com/o/r/pull/9')
+})
+
+test('a task without pull requests, or with junk in the list, adds nothing', () => {
+  expect(mcpLine({ id: 't2', title: 'x' })).toBe('t2  idle  x')
+  expect(mcpPrs({ pullRequests: [null, { number: 3 }, 'https://github.com/o/r/pull/1'] })).toBe('')
 })

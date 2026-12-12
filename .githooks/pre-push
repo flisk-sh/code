@@ -4,3 +4,5 @@
 set -e
 bun run typecheck
 node scripts/check-budget.mjs --base origin/main
+# Then the checks for what this push changes: bundles, Swift, and the tests of the changed files.
+exec bun scripts/pre-push.mjs --base origin/main

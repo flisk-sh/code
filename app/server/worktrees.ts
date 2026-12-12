@@ -48,7 +48,7 @@ async function baseOf(repo: string): Promise<string> {
 
 /** True when git could not fetch the files of the base because it has no credentials: a blobless or other partial clone
  *  reads them from origin on demand, and the hardened environment below has no credential helper. */
-export const needsCredentials = (reason: string): boolean => /promisor|could not read (Username|Password)|terminal prompts are disabled|Authentication failed/i.test(reason)
+export const needsCredentials = (reason: string): boolean => /promisor|could not read (Username|Password)|terminal prompts (are )?disabled|Authentication failed|Access to this repository|error: 40[134]|unable to access/i.test(reason)
 
 // The person's own credential helpers (`credential.helper` and the per-host `credential.<url>.helper`), from their global
 // git config only: never a repository's config, which a clone can set. An empty value resets the list, so order is kept.
@@ -71,24 +71,25 @@ async function addWorktree(repo: string, branch: string, path: string, base: str
 
 /** Makes the worktree and its branch. Throws an Error with git's own reason when it cannot. */
 export async function createWorktree(repo: string, dataDir: string, title: string): Promise<Worktree> {
-  const id = randomBytes(3).toString('hex')
-  const name = `${slug(title)}-${id}`
+  const name = `${slug(title)}-${randomBytes(3).toString('hex')}`
   const branch = `claude/${name}`
   if (!BRANCH.test(branch)) throw new Error('could not make a safe branch name')
   const h = homes(repo, dataDir)
   const parent = existsSync(h.own) ? h.own : h.data
   mkdirSync(parent, { recursive: true, mode: 0o700 })
-  const base = await baseOf(repo)
-  const path = join(parent, name)
+  const [base, path] = [await baseOf(repo), join(parent, name)]
   const r = await addWorktree(repo, branch, path, base)
   if (r.ok) return { path: realpathSync(path), branch, base }
-  // A partial clone whose origin cannot be reached lacks the base branch's files. Its committed HEAD is on disk: a worktree
-  // cut from that still leaves the person's checkout, branch and unsaved changes alone, which the project folder does not.
-  if (base !== 'HEAD' && needsCredentials(r.reason + (/Access to this repository|error: 40[134]|unable to access/i.test(r.reason) ? ' promisor' : ''))) {
-    const again = await git(repo, 'worktree', 'add', '--no-track', '-B', branch, path, 'HEAD')
-    if (again.ok) return { path: realpathSync(path), branch, base: 'HEAD', note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the checkout's HEAD. Your checkout and its changes are not touched.` }
+  // A partial clone whose origin cannot be reached lacks the base branch's files. The local default branch, then HEAD, are on
+  // disk: a worktree cut from one still leaves the person's checkout, branch and unsaved changes alone, which the project
+  // folder does not. Lazy fetch is off so a missing file fails at once instead of asking origin again.
+  if (needsCredentials(r.reason)) {
+    for (const from of new Set([base.replace(/^origin\//, ''), 'HEAD'])) {
+      const again = await runGit(repo, [...GUARD, 'worktree', 'add', '--no-track', '-B', branch, path, from], 20_000, { GIT_NO_LAZY_FETCH: '1' })
+      if (again.ok) return { path: realpathSync(path), branch, base: from, note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from}, which may be out of date. Your checkout and its changes are not touched.` }
+    }
   }
-  throw new Error(r.reason)
+  throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
 }
 
 /** The worktree as a saved thread names it, or null when it is not one this app could have made for THIS project (its

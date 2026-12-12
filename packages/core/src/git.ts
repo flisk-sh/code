@@ -211,9 +211,9 @@ export function scanRepo(repo: string): Scan {
   return { refuse, sensitive }
 }
 
-export function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
+export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
-    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []
     let size = 0
     let err = ''

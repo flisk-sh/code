@@ -708,7 +708,11 @@ describe('task worktrees in the routes', () => {
     expect((await call('/api/tasks', 'POST', { goal: goalBody, workIn: 'elsewhere' })).status).toBe(400)
     const failing = setup({ newWorktree: async () => { throw new Error('fatal: not a git repository') }, openSession: (id, _m, _g, wt, note) => { opened.push([wt, note]); return fakeSession(id) } })
     expect((await failing.call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })).status).toBe(201)
-    expect(String(opened.at(-1)![1])).toContain('works in the project folder')
+    expect(String(opened.at(-1)![1])).toContain('SHARED project folder')
+    const named = setup({ newWorktree: async () => { throw Object.assign(new Error('fatal: could not fetch'), { branch: 'feat/x' }) }, openSession: (id) => fakeSession(id) })
+    const res = await (await named.call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })).json()
+    expect(res.worktreeError).toContain('fatal: could not fetch')
+    expect(res.worktreeError).toContain('feat/x')
   })
 
   test('deleting a task asks before it removes a worktree with uncommitted files, and then removes it', async () => {

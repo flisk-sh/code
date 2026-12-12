@@ -443,7 +443,7 @@ export class TaskAgent implements AgentSession {
   // A new task's worktree, or the note that there is none. The first row of the transcript says where it works.
   useWorktree(wt?: Worktree, note?: string): void {
     this.wt = wt
-    const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}` : note
+    const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
     if (text) this.say({ role: 'tool', content: text })
   }
 

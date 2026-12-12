@@ -20,6 +20,15 @@ jobs:
       - run: node scripts/check-budget.mjs --base origin/${{ github.event.repository.default_branch }}
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
+      # Ratchet: the committed bundles must be what the sources build to. A source edit without a rebuild fails here.
+      - run: bun scripts/build-astryx.mjs
+      - run: git diff --exit-code -- app/web
+  mac:
+    # Ratchet: the native shell must still compile (render-icon.swift is a script, so it is not checked here).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcrun swiftc -typecheck mac/FliskCode.swift
   test:
     strategy:
       matrix:

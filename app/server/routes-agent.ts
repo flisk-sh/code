@@ -108,6 +108,8 @@ export interface AgentRouteDeps {
   enhance?: (text: string) => Promise<string>
   /** Pull requests of a task (shown as the PR icon). Absent: none. */
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
+  /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
+  schedule?: (text: string) => string | void
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -341,7 +343,26 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     } finally {
       task.turns--
     }
+    nameFromReply(task)
+    scheduleFromReply(task)
     return json(sum(task), 201)
+  }
+
+  // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.
+  function scheduleFromReply(task: TaskRecord): void {
+    if (!deps.schedule) return
+    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+    const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_]+(.+)$/gim)].slice(0, 3)
+    for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, ''))
+  }
+
+  // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
+  function nameFromReply(task: TaskRecord): void {
+    if (!task.session.setMeta || task.session.meta?.().title) return
+    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+    const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
+    const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
+    if (title) task.session.setMeta({ title })
   }
 
   // Fork and Pin name a message by its place in the transcript. Only what a person or the model said, never a step.

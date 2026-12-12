@@ -251,6 +251,8 @@ export class TaskAgent implements AgentSession {
   // The task's own worktree (ADR-146): the root of every tool, when it has one. `lost` says why a saved one cannot be used.
   private wt: Worktree | undefined
   private lost: string | undefined
+  /** How the last turn stopped, when it was not done. */
+  private stopped: string | undefined
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
@@ -445,6 +447,14 @@ export class TaskAgent implements AgentSession {
     this.wt = wt
     const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
     if (text) this.say({ role: 'tool', content: text })
+  }
+
+  lastStop(): string | undefined {
+    return this.stopped
+  }
+
+  worktreeError(): string | undefined {
+    return this.problem()
   }
 
   // Why this task cannot run in its folder, if it cannot.
@@ -686,6 +696,7 @@ export class TaskAgent implements AgentSession {
       this.stopper = null
     }
     this.history = result.messages.slice(pre.length)
+    this.stopped = result.stopReason === 'done' ? undefined : result.stopReason
     if (result.stopReason === 'done') return true
     const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
     this.history.push(note)
@@ -846,7 +857,9 @@ export class TaskAgent implements AgentSession {
   private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
-    if (this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
+    // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
+    const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'
+    if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
     // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.

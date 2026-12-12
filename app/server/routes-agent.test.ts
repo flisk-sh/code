@@ -1188,6 +1188,14 @@ describe('task worktrees in the routes', () => {
     expect((await call('/api/tasks/task-2/open-folder', 'POST', {})).status).toBe(200)
     expect(opened).toEqual([tmpdir()])
   })
+
+  test('the summary shows the folder, the last stop and the worktree error, and one task can be read alone', async () => {
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { workRoot: () => (id === 'task-2' ? tmpdir() : undefined), lastStop: () => 'stopped', worktreeError: () => 'gone' }) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(await (await call('/api/tasks/task-2')).json()).toMatchObject({ id: 'task-2', dir: tmpdir(), lastStop: 'stopped', worktreeError: 'gone' })
+    expect((await call('/api/tasks/nope')).status).toBe(404)
+  })
 })
 
 describe('pull requests in the task summary', () => {

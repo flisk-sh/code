@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRows, loadCaps, loc, lockfilePackages, parseArgs, report } from './check-budget.mjs'
+import { changedFiles, cleanEnv, MAX_TARGETED, plan } from './pre-push.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./check-budget.mjs', import.meta.url))
 const CAPS = {
@@ -224,4 +225,62 @@ describe('script end to end', () => {
     expect(res.stdout).toContain('ok   workflows: 0 / 1')
     expect(res.stdout).not.toContain('999')
   })
+})
+
+// The pre-push hook (scripts/pre-push.mjs): which checks a push runs, from the files it changes.
+const tree = (...paths) => (p) => paths.includes(p)
+const names = (steps) => steps.map((s) => s.name)
+const cmdOf = (steps, prefix) => steps.find((s) => s.name.startsWith(prefix))?.cmd
+
+describe('pre-push plan', () => {
+  test('every push gets typecheck and the budget, nothing else for a docs change', () => {
+    expect(names(plan(['docs/adr/0001.md'], { exists: tree() }))).toEqual(['typecheck', 'budget'])
+  })
+
+  test('a source change runs its own test file, and a changed test runs itself', () => {
+    const steps = plan(['app/server/pull-requests.ts', 'bin/flisk-code-mcp.test.ts'], { exists: tree('app/server/pull-requests.test.ts', 'bin/flisk-code-mcp.test.ts') })
+    expect(cmdOf(steps, 'tests')).toEqual(['bun', 'test', './app/server/pull-requests.test.ts', './bin/flisk-code-mcp.test.ts'])
+  })
+
+  test('a deleted test file is not passed to bun test', () => {
+    expect(cmdOf(plan(['app/web/gone.test.ts'], { exists: tree() }), 'tests')).toBeUndefined()
+  })
+
+  test('a lockfile, package.json or a shared core module runs the whole suite', () => {
+    for (const f of ['bun.lock', 'package.json', 'packages/core/src/session.ts']) expect(cmdOf(plan([f], { exists: tree() }), 'tests')).toEqual(['bun', 'test'])
+  })
+
+  test('more test files than the targeted cap runs the whole suite', () => {
+    const files = Array.from({ length: MAX_TARGETED + 1 }, (_, i) => `app/x${i}.test.ts`)
+    expect(cmdOf(plan(files, { exists: () => true }), 'tests')).toEqual(['bun', 'test'])
+  })
+
+  test('an astryx source change rebuilds the bundles and fails on a diff in app/web', () => {
+    const steps = plan(['app/astryx/App.tsx'], { exists: tree() })
+    expect(cmdOf(steps, 'bundles are fresh')).toEqual(['bun', 'scripts/build-astryx.mjs'])
+    expect(cmdOf(steps, 'bundles are committed')).toEqual(['git', 'diff', '--exit-code', '--stat', '--', 'app/web'])
+  })
+
+  test('a Swift change is typechecked on a Mac and named as skipped elsewhere', () => {
+    expect(cmdOf(plan(['mac/FliskCode.swift'], { exists: tree(), platform: 'darwin' }), 'swift')).toEqual(['xcrun', 'swiftc', '-typecheck', 'mac/FliskCode.swift'])
+    expect(plan(['mac/FliskCode.swift'], { exists: tree(), platform: 'linux' }).find((s) => s.name === 'swift typecheck').skip).toContain('macOS')
+  })
+})
+
+describe('pre-push changedFiles', () => {
+  test('diffs against the merge base with the base ref', () => {
+    const calls = []
+    const git = (args) => { calls.push(args); return args[0] === 'merge-base' ? 'abc\n' : 'a.ts\nb.ts\n' }
+    expect(changedFiles('origin/main', git)).toEqual(['a.ts', 'b.ts'])
+    expect(calls).toEqual([['merge-base', 'origin/main', 'HEAD'], ['diff', '--name-only', 'abc']])
+  })
+
+  test('an unknown base falls back to every tracked file, so nothing is skipped', () => {
+    const git = (args) => { if (args[0] === 'merge-base') throw new Error('bad ref'); return 'x.ts\n' }
+    expect(changedFiles('nope', git)).toEqual(['x.ts'])
+  })
+})
+
+test('pre-push: the checks run without the GIT_* variables a hook gets, so fixture repos cannot touch the real one', () => {
+  expect(cleanEnv({ GIT_DIR: '/r/.git', GIT_INDEX_FILE: 'i', GIT_CONFIG_PARAMETERS: 'x', PATH: '/bin', HOME: '/h' })).toEqual({ PATH: '/bin', HOME: '/h' })
 })

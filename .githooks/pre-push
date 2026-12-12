@@ -1,6 +1,5 @@
 #!/bin/sh
-# Runs before every push (turned on by `bun install`, see the prepare script). Fast checks only; the full
-# test suite runs in CI. Skip once with `git push --no-verify`, but CI runs the same checks.
-set -e
-bun run typecheck
-node scripts/check-budget.mjs --base origin/main
+# Runs before every push (turned on by `bun install`, see the prepare script). It runs the static checks CI runs,
+# plus the tests of the files this push changes, on your computer, so CI minutes go only to what passed here.
+# See scripts/pre-push.mjs. Skip once with `git push --no-verify`; CI runs the same checks.
+exec bun scripts/pre-push.mjs --base origin/main

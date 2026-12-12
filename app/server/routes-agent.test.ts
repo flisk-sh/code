@@ -786,6 +786,19 @@ describe('pull requests in the task summary', () => {
     expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/3', number: 3 }])
   })
 
+  test('a link only in a command\'s printed output (detail) shows, even when the row got its output after the count last changed', async () => {
+    const { dir } = repo('feat', 'true')
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: join(dir, 'no-such-gh') }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    const row = { role: 'tool', content: 'Ran gh pr create', detail: '' } as { role: 'tool'; content: string; detail: string }
+    sessions.get(made.id)!.append(row)
+    await call('/api/tasks')
+    row.detail = 'https://github.com/o/r/pull/860\n' // the output lands on the same row: the message count is unchanged
+    await call('/api/tasks')
+    await settle()
+    expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/860', number: 860 }])
+  })
+
   test('a core.fsmonitor planted in the shared git config is not run by the branch read or by gh\'s own git calls', async () => {
     // gh here runs `git status` as the real one does when it resolves a repository; the config key would run the marker script.
     const { dir, bin } = repo('feat', `git status >/dev/null 2>&1; case "$2" in list) echo '[]' ;; esac`)

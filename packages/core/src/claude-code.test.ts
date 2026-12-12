@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { attribution, COMMIT_LINE, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
+import { attribution, COMMIT_LINE, PR_LINK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath } from './paths'
@@ -83,6 +83,15 @@ describe('what runs', () => {
     const said = (a: boolean) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, attribution: a }); return args[args.indexOf('--append-system-prompt') + 1]! }
     expect(said(false)).not.toContain('Co-Authored-By: Flisk')
     expect(said(true)).toContain(COMMIT_LINE)
+  })
+  test('the agent and its subagents are told to print the full pull request URL, with attribution on or off', () => {
+    const args = (a: boolean) => claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, attribution: a, version: '2.1.332' })
+    for (const on of [true, false]) {
+      const a = args(on)
+      expect(a[a.indexOf('--append-system-prompt') + 1]).toContain(PR_LINK)
+      expect(a[a.indexOf('--append-subagent-system-prompt') + 1]).toContain(PR_LINK)
+    }
+    expect(PR_LINK).toContain('https://github.com/<owner>/<repo>/pull/<number>')
   })
   test('the pre-prompt is appended to the instructions; empty adds nothing (ADR-152)', () => {
     const said = (prePrompt?: string) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, prePrompt }); return args[args.indexOf('--append-system-prompt') + 1]! }

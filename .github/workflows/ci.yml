@@ -1,4 +1,6 @@
 name: ci
+# Minutes: Linux runs on every PR. macOS minutes cost 10x, and the author's Mac already ran the affected tests and
+# the Swift typecheck in the pre-push hook (scripts/pre-push.mjs), so macOS runs on main and on PRs that touch mac/.
 on:
   pull_request:
   push:
@@ -11,10 +13,20 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    outputs:
+      mac: ${{ steps.changes.outputs.mac }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - id: changes
+        name: does this PR touch the Mac app
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|\.github/workflows/)'; then
+            echo mac=true >> "$GITHUB_OUTPUT"
+          else
+            echo mac=false >> "$GITHUB_OUTPUT"
+          fi
       - uses: oven-sh/setup-bun@v2
       # ADR-102: caps come from the default branch, so a PR cannot loosen its own budget.
       - run: node scripts/check-budget.mjs --base origin/${{ github.event.repository.default_branch }}
@@ -23,20 +35,22 @@ jobs:
       # Ratchet: the committed bundles must be what the sources build to. A source edit without a rebuild fails here.
       - run: bun scripts/build-astryx.mjs
       - run: git diff --exit-code -- app/web
-  mac:
-    # Ratchet: the native shell must still compile (render-icon.swift is a script, so it is not checked here).
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: xcrun swiftc -typecheck mac/FliskCode.swift
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       # app/web/approvals.test.ts renders React: without the install, bun test cannot find 'react'.
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun test
+  mac:
+    needs: lint
+    if: needs.lint.outputs.mac == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Ratchet: the native shell must still compile (render-icon.swift is a script, so it is not checked here).
+      - run: xcrun swiftc -typecheck mac/FliskCode.swift
+      - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test

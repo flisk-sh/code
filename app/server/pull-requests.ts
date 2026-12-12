@@ -79,12 +79,14 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
 
   return {
     /** The pull requests of a task: those of the project's branch and the links the task printed. */
-    for(taskId: string, messages: readonly { role: string; content: string }[], dir = o.repo): PullRequest[] {
+    for(taskId: string, messages: readonly { role: string; content: string; detail?: string }[], dir = o.repo): PullRequest[] {
       let s = seen.get(taskId)
-      if (!s || s.n !== messages.length) {
+      // A command's output (`gh pr create` prints the link) is kept in `detail`, added to its row when it ends, so the key counts it too.
+      const n = messages.reduce((a, m) => a + 1 + (m.detail?.length ?? 0), 0)
+      if (!s || s.n !== n) {
         const urls = new Set<string>()
-        for (const m of messages) if (m.role !== 'user') for (const u of String(m.content).match(PR_URL) ?? []) urls.add(u)
-        s = { n: messages.length, urls: [...urls].slice(-10) }
+        for (const m of messages) if (m.role !== 'user') for (const u of `${m.content}\n${m.detail ?? ''}`.match(PR_URL) ?? []) urls.add(u)
+        s = { n, urls: [...urls].slice(-10) }
         seen.set(taskId, s)
       }
       const b = branch(dir)

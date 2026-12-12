@@ -165,6 +165,10 @@ const FOLDERS = [
 // The person watches the plan to know what to expect; left to itself the model rarely writes one.
 const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
 
+// Flisk Code links a task to a pull request by the URL the task printed. "PR #860" alone, or a PR opened from
+// another clone, left the task without its PR link and icon.
+export const PR_LINK = 'When you open, update or mention a pull request, write its full link (https://github.com/<owner>/<repo>/pull/<number>) in your reply, never only "#<number>". Flisk Code links the task to the pull request by that URL, so the person can click it.'
+
 // Short replies answer the last question. Asking it again made the person type the same request many times.
 const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. There is no scheduler here, so for "every N minutes" or /loop say so once and do one round now.'
 
@@ -176,10 +180,10 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${PR_LINK}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
-    ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}`, '--system-prompt-snapshot', 'off'] : []),
+    ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PR_LINK}`, '--system-prompt-snapshot', 'off'] : []),
     ...(a.mcpConfig ? ['--mcp-config', a.mcpConfig] : []),
     ...(a.addDirs?.length ? ['--add-dir', ...a.addDirs] : []),
     '--disallowedTools', ...DENY_RULES,

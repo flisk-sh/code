@@ -29,7 +29,9 @@ const need = (a: Args, k: string) => str(a, k) ?? (() => { throw new Error(`${k}
 // The message POST lasts the whole turn: it is sent and left to run; read_task shows what happens.
 const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
 const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : 'idle')
-const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}`
+// The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
+export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
+export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}${prs(t) ? `  PR ${prs(t)}` : ''}`
 
 const TOOLS = [
   { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
@@ -43,7 +45,8 @@ const TOOLS = [
     const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : 0
     const [{ tasks }, m] = await Promise.all([call('GET', '/api/tasks'), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
     const t = (tasks as any[]).find((x) => x.id === id)
-    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${String(x.content ?? '').slice(0, 2000)}`)
+    // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened.
+    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${x.detail.trim().slice(-400).replace(/\n/g, '\n    ')}` : ''}`)
     return `${t ? line(t) : id}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
   } },
   { name: 'list_tasks', description: 'List the Flisk Code tasks, newest last, with their state, and the active model.', inputSchema: { type: 'object', properties: {} }, run: async () => {
@@ -54,7 +57,7 @@ const TOOLS = [
 ]
 
 const out = (v: unknown) => process.stdout.write(`${JSON.stringify(v)}\n`)
-createInterface({ input: process.stdin }).on('line', async (raw) => {
+if (import.meta.main) createInterface({ input: process.stdin }).on('line', async (raw) => {
   let msg: any
   try { msg = JSON.parse(raw) } catch { return }
   const reply = (result: unknown) => msg.id !== undefined && out({ jsonrpc: '2.0', id: msg.id, result })

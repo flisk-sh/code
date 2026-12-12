@@ -120,7 +120,7 @@ export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: an
           <VStack gap={0}>
             <HStack gap={2} vAlign="center">
               <Text type="label" weight="semibold">#{w.number} {w.title ?? ''}</Text>
-              <Badge label={stateLabel(w.state)} />
+              <span className="fl-state"><Badge label={stateLabel(w.state)} /></span>
             </HStack>
             <Text type="supporting" color="secondary">{[w.why, w.state === 'planned' && planText(w.plan, w.until)].filter(Boolean).join(' · ')}</Text>
           </VStack>

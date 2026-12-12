@@ -10,7 +10,8 @@ import { createPullRequests, type PullRequest } from './pull-requests'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseSchedule, type Routine } from './routines'
-import { assess, createBabysit, type BabysitDeps, type BabysitPr } from './babysit'
+import { assess, createBabysit, parseView, type BabysitDeps, type BabysitPr } from './babysit'
+import { agentApi } from './agent-api'
 
 // In-process fakes only: no network, no filesystem, no executor.
 function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
@@ -700,7 +701,7 @@ describe('babysit (ADR-156)', () => {
   const MIN = 60_000
   const URL1 = 'https://github.com/o/r/pull/7'
   const URL2 = 'https://github.com/o/r/pull/8'
-  const pr = (o: Partial<BabysitPr> = {}): BabysitPr => ({ state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: T0, title: 'T', checks: [], threads: [], ...o })
+  const pr = (o: Partial<BabysitPr> = {}): BabysitPr => ({ state: 'OPEN', headRefOid: 'abc', headRefName: 'feat', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: T0, title: 'T', checks: [run('ci', 'SUCCESS')], threads: [], ...o })
   const run = (name: string, conclusion: string) => ({ name, status: 'COMPLETED', conclusion })
   const thread = (o: Record<string, unknown> = {}) => ({ isResolved: false, isOutdated: false, author: 'rev', body: 'please rename', path: 'a.ts', line: 3, ...o })
 
@@ -709,7 +710,11 @@ describe('babysit (ADR-156)', () => {
       expect(assess(pr({ state: 'MERGED', mergeable: 'CONFLICTING' }), []).verdict).toBe('merged')
       expect(assess(pr({ state: 'CLOSED', checks: [run('x', 'FAILURE')] }), []).verdict).toBe('closed')
     })
-    test('no checks, passed checks and skipped ones are green', () => {
+    test('no checks: pending until the pull request is 10 minutes old, then green', () => {
+      expect(assess(pr({ checks: [] }), [], T0 + 9 * MIN).verdict).toBe('pending')
+      expect(assess(pr({ checks: [] }), [], T0 + 10 * MIN).verdict).toBe('green')
+    })
+    test('passed checks and skipped ones are green', () => {
       expect(assess(pr(), []).verdict).toBe('green')
       expect(assess(pr({ checks: [run('a', 'SUCCESS'), run('b', 'SKIPPED'), run('c', 'NEUTRAL'), { name: 's', state: 'SUCCESS' }] }), [])).toMatchObject({ verdict: 'green', problems: [] })
     })
@@ -727,7 +732,8 @@ describe('babysit (ADR-156)', () => {
       const a = assess(pr({ mergeable: 'CONFLICTING' }), [])
       expect(a.verdict).toBe('fix')
       expect(a.problems.join()).toContain('main')
-      expect(assess(pr({ mergeable: 'UNKNOWN' }), []).verdict).toBe('green')
+      expect(assess(pr({ mergeable: 'UNKNOWN' }), []).verdict).toBe('pending')
+      expect(assess(pr({ mergeable: 'UNKNOWN', threads: [thread()] }), []).verdict).toBe('fix')
     })
     test('an unresolved thread that is not outdated is a problem, with file, line, author and the start of its text', () => {
       const a = assess(pr({ threads: [thread({ body: 'x'.repeat(500) })] }), [])
@@ -736,6 +742,15 @@ describe('babysit (ADR-156)', () => {
       expect(a.problems[0]).toContain('rev')
       expect(a.problems[0].length).toBeLessThan(400)
       expect(assess(pr({ threads: [thread({ isResolved: true }), thread({ isOutdated: true })] }), []).verdict).toBe('green')
+    })
+    test('ACTION_REQUIRED and STALE wait; a next page of checks or threads is never green', () => {
+      expect(assess(pr({ checks: [run('a', 'ACTION_REQUIRED')] }), []).verdict).toBe('pending')
+      expect(assess(pr({ checks: [run('a', 'STALE')] }), []).verdict).toBe('pending')
+      expect(assess(pr({ more: true }), []).verdict).toBe('pending')
+      expect(assess(pr({ more: true, checks: [run('a', 'FAILURE')] }), []).verdict).toBe('fix')
+    })
+    test('thread text and branch names are one line', () => {
+      expect(assess(pr({ threads: [thread({ body: 'a\n\n  b\tc' })] }), []).problems[0]).toContain(': a b c')
     })
     test('checks still running: pending, unless something fails already', () => {
       expect(assess(pr({ checks: [{ name: 'a', status: 'IN_PROGRESS' }] }), []).verdict).toBe('pending')
@@ -759,11 +774,12 @@ describe('babysit (ADR-156)', () => {
     const clock = { t: T0 + MIN }
     const views: string[] = []
     const fixes: { task: string; message: string }[] = []
-    const state: { fix: Awaited<ReturnType<BabysitDeps['fix']>>; open: Record<string, PullRequest[]> } = { fix: {}, open: { t1: [{ url: URL1, state: 'open' as const }, { url: URL2, state: 'open' as const }] } }
+    const state: { fix: Awaited<ReturnType<BabysitDeps['fix']>>; open: Record<string, PullRequest[]>; boom?: boolean; root?: string } = { fix: {}, open: { t1: [{ url: URL1, state: 'open' as const }, { url: URL2, state: 'open' as const }] } }
     const make = () => createBabysit({
       dataDir: dir,
       now: () => clock.t,
-      prsOf: (task) => state.open[task] ?? null,
+      projectRoot: state.root,
+      prsOf: (task) => { if (state.boom) throw new Error('boom'); return state.open[task] ?? null },
       view: async (url) => { views.push(url); return prs[url] ?? null },
       fix: async (w, message) => { fixes.push({ task: w.task, message }); return state.fix },
     })
@@ -789,7 +805,7 @@ describe('babysit (ADR-156)', () => {
     const r = await t.propose({ task: 't1' })
     expect(r.status).toBe(201)
     expect(r.body.watches).toHaveLength(2)
-    expect(r.body.watches[0]).toMatchObject({ task: 't1', url: URL1, number: 7, title: 'T', days: 7, openedAt: T0, state: 'planned', next: null, step: 0, seen: [], fixes: 0, until: T0 + 7 * 86400000 })
+    expect(r.body.watches[0]).toMatchObject({ task: 't1', url: URL1, number: 7, title: 'T', days: 7, openedAt: T0, state: 'planned', next: null, step: 0, seen: [], fixes: 0, until: T0 + MIN + 7 * 86400000 })
     // first at opened + 3 minutes, then 3, 6, 12, 24 minutes later
     expect(r.body.watches[0].plan).toEqual([3, 6, 12, 24, 48, 96].map((m) => T0 + m * MIN))
     expect(t.views).toEqual([URL1, URL2])
@@ -804,7 +820,7 @@ describe('babysit (ADR-156)', () => {
     expect(w.days).toBe(1)
     expect(w.plan).toHaveLength(6)
     t.clock.t = T0 + 86400000 - MIN
-    expect((await t.get(id)).plan.every((x: number) => x <= T0 + 86400000)).toBe(true)
+    expect((await t.get(id)).plan.every((x: number) => x <= w.until)).toBe(true)
     t.done()
   })
 
@@ -933,43 +949,130 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
-  test('keeps only the last 20 problem keys', async () => {
-    const t = babysit({ [URL1]: pr({ checks: [run('build', 'FAILURE')] }) })
-    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
-    const [id] = await t.started()
-    for (let i = 0; i < 25; i++) {
-      t.prs[URL1] = pr({ headRefOid: `c${i}`, checks: [run('build', 'FAILURE')] })
-      await t.tick()
-      t.clock.t += 5 * MIN
-    }
-    expect(t.fixes.length).toBe(25)
-    expect((await t.get(id)).seen).toHaveLength(20)
-    t.done()
-  })
-
-  test('Autopilot not confirmed: needs you, no key kept, no turn', async () => {
+  test('a fix turn the task did not accept (busy, no key) is retried, not counted or marked as handed over', async () => {
     const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
     t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
-    t.state.fix = { error: 'Confirm Autopilot in Flisk Code to let Babysit fix this PR.' }
+    t.state.fix = { done: Promise.resolve({ retry: true }) }
     const [id] = await t.started()
     await t.tick()
-    expect(await t.get(id)).toMatchObject({ state: 'needs-you', why: 'Confirm Autopilot in Flisk Code to let Babysit fix this PR.', fixes: 0, seen: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(await t.get(id)).toMatchObject({ state: 'waiting', fixes: 0, seen: [], next: t.clock.t + 3 * MIN })
     t.done()
   })
 
-  test('a busy task is retried in 3 minutes and the problem is not marked as handed over', async () => {
+  test('a task that is working is asked again in 3 minutes', async () => {
     const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
     t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
     t.state.fix = { retry: true }
     const [id] = await t.started()
     await t.tick()
     expect(await t.get(id)).toMatchObject({ state: 'waiting', fixes: 0, seen: [], next: t.clock.t + 3 * MIN })
-    t.clock.t += 3 * MIN
-    t.state.fix = {}
-    await t.tick()
-    expect(t.fixes).toHaveLength(2)
-    expect((await t.get(id)).fixes).toBe(1)
     t.done()
+  })
+
+  test('at most 5 fix turns per watch, then it needs you and keeps checking', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [run('build', 'FAILURE')] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    for (let i = 0; i < 6; i++) {
+      t.prs[URL1] = pr({ headRefOid: `c${i}`, checks: [run('build', 'FAILURE')] })
+      await t.tick()
+      t.clock.t += 5 * MIN
+    }
+    expect(t.fixes).toHaveLength(5)
+    expect(await t.get(id)).toMatchObject({ state: 'needs-you', fixes: 5, why: 'Stopped after 5 fix turns. Look at it yourself.' })
+    t.prs[URL1] = pr({ state: 'MERGED' })
+    t.clock.t += 120 * MIN
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'done', why: 'merged' })
+    t.done()
+  })
+
+  test('a task that is gone ends its watch; an unexpected error waits and tries again', async () => {
+    const t = babysit()
+    const [a, b] = await t.started()
+    t.state.boom = true
+    await t.tick()
+    expect(await t.get(a)).toMatchObject({ state: 'waiting' })
+    expect((await t.get(a)).next).toBeGreaterThan(t.clock.t)
+    t.state.boom = false
+    delete t.state.open.t1
+    t.clock.t += 10 * MIN
+    await t.tick()
+    expect(await t.get(b)).toMatchObject({ state: 'done', why: 'task gone' })
+    t.done()
+  })
+
+  test('green and done watches do not count or block; proposing again replaces them', async () => {
+    const t = babysit()
+    const [a] = await t.started()
+    await t.tick()
+    expect(await t.get(a)).toMatchObject({ state: 'green' })
+    const again = await t.propose({ task: 't1', urls: [URL1] })
+    expect(again.body.watches[0]).toMatchObject({ state: 'planned' })
+    expect(again.body.watches[0].id).not.toBe(a)
+    expect((await t.call('/api/babysit')).body.watches.filter((w: any) => w.url === URL1)).toHaveLength(1)
+    t.done()
+  })
+
+  test('a time limit counts from the start when the pull request is older', async () => {
+    const t = babysit({ [URL1]: pr({ createdAt: T0 - 10 * 86400000, checks: [{ name: 'a', status: 'QUEUED' }] }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    await t.tick()
+    expect(await t.get(id)).toMatchObject({ state: 'waiting' })
+    t.done()
+  })
+
+  test('a finding with nothing to act on clears the old reason', async () => {
+    const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    t.state.fix = { done: new Promise(() => {}) }
+    const [id] = await t.started()
+    await t.tick()
+    expect((await t.get(id)).why).toContain('conflict')
+    t.state.fix = {}
+    t.prs[URL1] = pr({ checks: [{ name: 'a', status: 'QUEUED' }] })
+    t.clock.t += 5 * MIN
+    // the fix turn above never ends: put the watch back to waiting by hand through a restart
+    t.reopen()
+    await t.tick()
+    expect((await t.get(id)).why).toBeUndefined()
+    t.done()
+  })
+
+  test('by-id routes only reach this project, and a bad file loads as empty', async () => {
+    const t = babysit()
+    t.state.root = '/p1'
+    const [a] = (await t.propose()).body.watches
+    t.state.root = '/p2'
+    t.reopen()
+    expect((await t.call(`/api/babysit/${a.id}`, 'DELETE')).status).toBe(404)
+    expect((await t.call('/api/babysit')).body.watches).toEqual([])
+    writeFileSync(join(t.dir, 'babysit.json'), JSON.stringify({ watches: 'x' }))
+    t.reopen()
+    expect((await t.call('/api/babysit')).body.watches).toEqual([])
+    t.done()
+  })
+
+  test('the agent key may read and propose watches, never start or remove one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentapi-'))
+    const api = agentApi(dir, 7777, { token: 'tok' })
+    const req = (method: string, path: string) => new Request(`http://127.0.0.1:7777${path}`, { method, headers: { authorization: 'Bearer tok', host: '127.0.0.1:7777' } })
+    for (const [m, p] of [['GET', '/api/babysit'], ['POST', '/api/babysit']]) expect(api.check(req(m, p), p)).toBeInstanceOf(Request)
+    for (const [m, p] of [['POST', '/api/babysit/abc'], ['DELETE', '/api/babysit/abc'], ['GET', '/api/babysit/abc']]) expect((api.check(req(m, p), p) as Response).status).toBe(403)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('parseView reads check runs and status contexts, a missing author or line, and a next page', () => {
+    const data = { data: { repository: { pullRequest: { state: 'OPEN', headRefOid: 'h', headRefName: 'b', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: '2026-12-12T08:00:00Z', title: 'T',
+      commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { __typename: 'StatusContext', context: 'ci/x', state: 'PENDING' }] } } } }] },
+      reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [{ isResolved: false, isOutdated: false, comments: { nodes: [{ author: null, body: 'hm', path: 'a.ts', line: null }] } }] } } } } }
+    expect(parseView(data)).toEqual({ state: 'OPEN', headRefOid: 'h', headRefName: 'b', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: Date.parse('2026-12-12T08:00:00Z'), title: 'T', more: true,
+      checks: [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { name: 'ci/x', state: 'PENDING' }],
+      threads: [{ isResolved: false, isOutdated: false, author: 'someone', body: 'hm', path: 'a.ts', line: null }] })
+    expect(parseView({ data: { repository: { pullRequest: null } } })).toBeNull()
+    expect(parseView(null)).toBeNull()
   })
 
   test('merged and closed end the watch, green stops it, a time limit ends it', async () => {

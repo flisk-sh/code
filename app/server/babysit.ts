@@ -31,6 +31,8 @@ export interface BabysitPr {
   state: 'OPEN' | 'MERGED' | 'CLOSED'
   headRefOid: string; headRefName: string; baseRefName: string
   mergeable: string; createdAt: number; title: string
+  /** A next page of checks or threads was not read. */
+  more?: boolean
   /** A check run has status and conclusion; a status context has state. */
   checks: { name: string; status?: string; conclusion?: string; state?: string }[]
   threads: { isResolved: boolean; isOutdated: boolean; author: string; body: string; path: string; line: number | null }[]
@@ -43,7 +45,7 @@ export interface BabysitDeps {
   /** One gh call: the pull request now, or null when gh could not read it. */
   view: (url: string) => Promise<BabysitPr | null>
   /** Starts a fix turn on the watch's task. `done` settles when the turn ends. */
-  fix: (w: Watch, message: string) => Promise<{ error?: string; retry?: boolean; done?: Promise<{ error?: string }> }>
+  fix: (w: Watch, message: string) => Promise<{ error?: string; retry?: boolean; done?: Promise<{ error?: string; /** The task did not accept the message (busy, no key): ask again later. */ retry?: boolean }> }>
   projectRoot?: string
   now?: () => number
 }
@@ -58,52 +60,62 @@ const json = (v: unknown, status = 200) => Response.json(v, { status, headers: {
 export const delay = (step: number) => Math.min(3 * 2 ** step, 60) * MIN
 
 /** What a check found. Pure: the same pull request and `seen` always give the same answer. */
-export function assess(pr: BabysitPr, seen: readonly string[]): { verdict: 'merged' | 'closed' | 'fix' | 'needs-you' | 'pending' | 'green'; problems: string[]; key: string } {
+export function assess(pr: BabysitPr, seen: readonly string[], at = Date.now()): { verdict: 'merged' | 'closed' | 'fix' | 'needs-you' | 'pending' | 'green'; problems: string[]; key: string } {
   const problems: string[] = []
   let pending = false
   for (const c of pr.checks) {
     if (BAD.has(c.conclusion ?? c.state ?? '')) problems.push(`check "${c.name}" failed`)
-    else pending ||= c.state ? c.state === 'PENDING' || c.state === 'EXPECTED' : c.status !== 'COMPLETED'
+    else pending ||= c.state ? c.state === 'PENDING' || c.state === 'EXPECTED' : c.status !== 'COMPLETED' || c.conclusion === 'ACTION_REQUIRED' || c.conclusion === 'STALE'
   }
+  // Nothing read yet: GitHub is still working out the merge, has not started checks, or there is more than one page.
+  pending ||= pr.mergeable === 'UNKNOWN' || !!pr.more || (pr.checks.length === 0 && at - pr.createdAt < 10 * MIN)
   if (pr.mergeable === 'CONFLICTING') problems.push(`merge conflict with ${pr.baseRefName}`)
-  for (const t of pr.threads) if (!t.isResolved && !t.isOutdated) problems.push(`review thread at ${t.path}:${t.line ?? '?'} by ${t.author}: ${t.body.slice(0, 300)}`)
+  for (const t of pr.threads) if (!t.isResolved && !t.isOutdated) problems.push(`review thread at ${t.path}:${t.line ?? '?'} by ${t.author}: ${flat(t.body).slice(0, 300)}`)
   const key = [pr.headRefOid, ...problems].join('|')
   const verdict = pr.state === 'MERGED' ? 'merged' : pr.state === 'CLOSED' ? 'closed' : problems.length ? (seen.includes(key) ? 'needs-you' : 'fix') : pending ? 'pending' : 'green'
   return { verdict, problems, key }
 }
 
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+
 const QUERY = `query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){state headRefOid headRefName baseRefName mergeable createdAt title
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
-reviewThreads(first:50){nodes{isResolved isOutdated comments(first:1){nodes{author{login} body path line}}}}}}}`
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
+reviewThreads(first:50){pageInfo{hasNextPage} nodes{isResolved isOutdated comments(first:1){nodes{author{login} body path line}}}}}}}`
 
 /** The pull request from one `gh api graphql` call, or null when gh failed or the answer is not what was asked. */
 export async function ghView(url: string, gh = 'gh', cwd = process.cwd()): Promise<BabysitPr | null> {
   const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url)
   const out = m && (await run(gh, ['api', 'graphql', '-f', `query=${QUERY}`, '-f', `o=${m[1]}`, '-f', `n=${m[2]}`, '-F', `p=${m[3]}`], cwd))
   try {
-    const p = JSON.parse(out || 'null')?.data?.repository?.pullRequest
-    if (!p) return null
-    const contexts: any[] = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
-    return {
-      state: p.state, headRefOid: p.headRefOid, headRefName: p.headRefName, baseRefName: p.baseRefName, mergeable: p.mergeable, createdAt: Date.parse(p.createdAt), title: String(p.title ?? '').slice(0, 200),
-      checks: contexts.map((c) => (c.__typename === 'CheckRun' ? { name: c.name, status: c.status, conclusion: c.conclusion } : { name: c.context, state: c.state })),
-      threads: (p.reviewThreads?.nodes ?? []).map((t: any) => {
-        const c = t.comments?.nodes?.[0]
-        return { isResolved: !!t.isResolved, isOutdated: !!t.isOutdated, author: c?.author?.login ?? 'someone', body: c?.body ?? '', path: c?.path ?? '', line: c?.line ?? null }
-      }),
-    }
+    return parseView(JSON.parse(out || 'null'))
   } catch {
     return null
   }
 }
 
+/** A BabysitPr from the graphql answer, or null when it is not a pull request. */
+export function parseView(data: any): BabysitPr | null {
+  const p = data?.data?.repository?.pullRequest
+  if (!p) return null
+  const rollup = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts
+  return {
+    state: p.state, headRefOid: p.headRefOid, headRefName: p.headRefName, baseRefName: p.baseRefName, mergeable: p.mergeable, createdAt: Date.parse(p.createdAt), title: String(p.title ?? '').slice(0, 200),
+    more: !!(rollup?.pageInfo?.hasNextPage || p.reviewThreads?.pageInfo?.hasNextPage),
+    checks: (rollup?.nodes ?? []).map((c: any) => (c.__typename === 'CheckRun' ? { name: c.name, status: c.status, conclusion: c.conclusion } : { name: c.context, state: c.state })),
+    threads: (p.reviewThreads?.nodes ?? []).map((t: any) => {
+      const c = t.comments?.nodes?.[0]
+      return { isResolved: !!t.isResolved, isOutdated: !!t.isOutdated, author: c?.author?.login ?? 'someone', body: c?.body ?? '', path: c?.path ?? '', line: c?.line ?? null }
+    }),
+  }
+}
+
 function message(w: Watch, pr: BabysitPr, problems: string[]): string {
   return [
-    `Babysit: pull request ${w.url} (branch ${pr.headRefName}, base ${pr.baseRefName}) needs work:`,
+    `Babysit: pull request ${w.url} (branch ${flat(pr.headRefName)}, base ${flat(pr.baseRefName)}) needs work:`,
     ...problems.map((p) => `- ${p}`),
     'Read each failing job with `gh run view <id> --log-failed` and tell whose failure it is: this PR, the base branch, or a transient GitHub error (then `gh run rerun <id> --failed`).',
-    `Merge ${pr.baseRefName} into the branch; never rebase or force-push. Fix or answer each review comment, reply on its thread and resolve it.`,
-    `Run the checks for the files you touched, commit, and push to ${pr.headRefName} only. Never merge the PR.`,
+    `Merge ${flat(pr.baseRefName)} into the branch; never rebase or force-push. Fix or answer each review comment, reply on its thread and resolve it.`,
+    `Run the checks for the files you touched, commit, and push to ${flat(pr.headRefName)} only. Never merge the PR.`,
   ].join('\n')
 }
 
@@ -111,7 +123,7 @@ export function createBabysit(deps: BabysitDeps) {
   const path = join(deps.dataDir, 'babysit.json')
   const now = deps.now ?? Date.now
   let watches: Watch[] = []
-  try { watches = (JSON.parse(readFileSync(path, 'utf8')) as { watches?: Watch[] }).watches ?? [] } catch { /* no file yet, or one that cannot be read: replaced on the next save */ }
+  try { watches = ((JSON.parse(readFileSync(path, 'utf8')) as { watches?: Watch[] }).watches ?? []).filter((w) => typeof w?.id === 'string' && typeof w.task === 'string' && typeof w.url === 'string') } catch { /* no file yet, or one that cannot be read: replaced on the next save */ }
   // A check or a fix turn that was running when the app closed is checked again.
   for (const w of watches) if (w.state === 'checking' || w.state === 'fixing') { w.state = 'waiting'; w.next = now() }
   const save = (): boolean => {
@@ -124,14 +136,16 @@ export function createBabysit(deps: BabysitDeps) {
     }
   }
   const saved = (res: Response) => (save() ? res : json({ error: 'Could not save: the folder is not writable.' }, 500))
-  const until = (w: Watch) => w.openedAt + w.days * DAY
+  // An old pull request gets its whole time from when the watch started.
+  const until = (w: Watch) => Math.max(w.openedAt, w.addedAt) + w.days * DAY
+  const live = (w: Watch) => w.state !== 'done' && w.state !== 'green'
   const here = (w: Watch) => w.project === deps.projectRoot
   const find = (id: string) => watches.find((w) => w.id === id)
 
   function view(w: Watch) {
     const plan: number[] = []
     let t = w.next ?? Math.max(w.openedAt + 3 * MIN, now())
-    for (let s = w.step; w.state !== 'done' && w.state !== 'green' && plan.length < 6 && t <= until(w); s++, t += delay(s - 1)) plan.push(t)
+    for (let s = w.step; live(w) && plan.length < 6 && t <= until(w); s++, t += delay(s - 1)) plan.push(t)
     return { ...w, until: until(w), plan }
   }
 
@@ -145,15 +159,19 @@ export function createBabysit(deps: BabysitDeps) {
   async function check(w: Watch): Promise<void> {
     try {
       if (now() > until(w)) { w.state = 'done'; w.why = 'time limit'; w.next = null; return }
+      if (!(await deps.prsOf(w.task))) { w.state = 'done'; w.why = 'task gone'; w.next = null; return }
       w.state = 'checking'
       const pr = await deps.view(w.url).catch(() => null)
       if (!find(w.id)) return
       if (!pr) return later(w, 'waiting', 'Could not read the pull request with gh. Trying again later.')
-      const { verdict, problems, key } = assess(pr, w.seen)
+      const { verdict, problems, key } = assess(pr, w.seen, now())
       if (verdict === 'merged' || verdict === 'closed' || verdict === 'green') { w.state = verdict === 'green' ? 'green' : 'done'; w.why = verdict === 'green' ? undefined : verdict; w.next = null }
-      else if (verdict === 'pending') later(w, 'waiting', w.why)
+      else if (verdict === 'pending') later(w, 'waiting')
       else if (verdict === 'needs-you') later(w, 'needs-you', `The same problem is still there after a fix turn: ${problems[0]}`)
+      else if (w.fixes >= 5) later(w, 'needs-you', 'Stopped after 5 fix turns. Look at it yourself.')
       else await fix(w, pr, problems, key)
+    } catch {
+      later(w, 'waiting', 'The check failed unexpectedly. Trying again later.')
     } finally {
       if (find(w.id)) save()
     }
@@ -168,8 +186,9 @@ export function createBabysit(deps: BabysitDeps) {
     w.seen = [...w.seen, key].slice(-20)
     w.fixes++
     w.why = problems[0]
-    const ended = (end: { error?: string }) => {
+    const ended = (end: { error?: string; retry?: boolean }) => {
       if (!find(w.id)) return
+      if (end.retry) { w.seen = w.seen.filter((k) => k !== key); w.fixes-- }
       w.step = 0
       w.next = now() + 3 * MIN
       w.state = end.error ? 'needs-you' : 'waiting'
@@ -199,9 +218,9 @@ export function createBabysit(deps: BabysitDeps) {
     const out: Watch[] = []
     const added: Watch[] = []
     for (const p of wanted) {
-      const have = watches.find((w) => w.state !== 'done' && w.task === body.task && w.url === p.url)
+      const have = watches.find((w) => live(w) && w.task === body.task && w.url === p.url)
       if (have) { out.push(have); continue }
-      if (watches.filter((w) => w.state !== 'done').length + added.length >= MAX_WATCHES) return json({ error: `At most ${MAX_WATCHES} pull requests are watched. Remove one first.` }, 409)
+      if (watches.filter(live).length + added.length >= MAX_WATCHES) return json({ error: `At most ${MAX_WATCHES} pull requests are watched. Remove one first.` }, 409)
       const pr = await deps.view(p.url).catch(() => null)
       if (!pr) return json({ error: `Could not read ${p.url} with gh. Is gh installed and signed in?` }, 502)
       if (pr.state !== 'OPEN') continue
@@ -209,7 +228,7 @@ export function createBabysit(deps: BabysitDeps) {
       added.push(w)
       out.push(w)
     }
-    watches.push(...added)
+    watches = [...watches.filter((x) => !added.some((a) => a.task === x.task && a.url === x.url)), ...added]
     return saved(json({ watches: out.map(view) }, 201))
   }
 
@@ -225,14 +244,14 @@ export function createBabysit(deps: BabysitDeps) {
         return await propose(((await req.json()) ?? {}) as Record<string, unknown>)
       }
       const w = find(one[1]!)
-      if (!w) return json({ error: 'unknown watch' }, 404)
+      if (!w || !here(w)) return json({ error: 'unknown watch' }, 404)
       if (req.method === 'DELETE') { watches = watches.filter((x) => x !== w); return saved(json({ ok: true })) }
       if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
       const body = ((await req.json()) ?? {}) as Record<string, unknown>
       if (body.days !== undefined && body.days !== 1 && body.days !== 3 && body.days !== 7) return json({ error: 'days must be 1, 3 or 7' }, 400)
       if (body.start === true && w.state !== 'planned') return json({ error: 'This watch was already started.' }, 409)
       if (body.days !== undefined) w.days = body.days
-      if (body.start === true) { w.state = 'waiting'; w.next = Math.max(w.openedAt + 3 * MIN, now()); w.step = 0 }
+      if (body.start === true) { w.state = 'waiting'; w.next = Math.max(w.openedAt + 3 * MIN, now()); w.step = 0; w.addedAt = now() }
       return saved(json(view(w)))
     } catch {
       return json({ error: 'bad request' }, 400)

@@ -212,10 +212,10 @@ export function start(port = 0, deps: Deps = {}) {
     view: (url) => ghView(url, deps.gh, deps.projectRoot ?? process.cwd()),
     fix: async (w, message) => {
       if ((await taskOf(w.task))?.canStop) return { retry: true }
-      const mode = await ask('POST', `/api/tasks/${w.task}/mode`, { mode: 'autopilot' })
-      if (!mode.ok) return { error: mode.body.code === 'autopilot-not-confirmed' ? 'Confirm Autopilot in Flisk Code to let Babysit fix this PR.' : mode.body.error ?? 'The task could not be switched to Autopilot.' }
+      // The task's own mode decides: Autopilot if the owner chose it in this launch, else every change waits for a card.
       // The turn can run for a long time; its end is the watch's next check, not a wait here.
-      return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then((sent) => (sent.ok ? {} : { error: sent.body.error ?? 'The message was not sent.' })) }
+      const busy = (code?: string) => code === 'busy' || code === 'no-key'
+      return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then((sent) => (sent.ok ? {} : busy(sent.body.code) ? { retry: true } : { error: sent.body.error ?? 'The message was not sent.' })) }
     },
   })
   const routines = createRoutines({

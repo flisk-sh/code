@@ -9,7 +9,7 @@ const ROUTES: readonly [string, RegExp][] = [
   // Babysit (ADR-156): the key can read and propose watches; starting or removing one is the person's.
   ['GET', /^\/api\/(status|models|tasks|babysit)$/],
   ['POST', /^\/api\/(tasks|babysit)$/],
-  ['GET', /^\/api\/tasks\/[\w-]{1,64}\/messages$/],
+  ['GET', /^\/api\/tasks\/[\w-]{1,64}(\/messages)?$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]
 const deny = (why: string) => new Response(why, { status: 403, headers: { 'cache-control': 'no-store' } })

@@ -660,6 +660,8 @@ describe.skipIf(!posix)('the thread contract', () => {
     const turn = a.api(`/api/tasks/${id}/messages`, 'POST', { content: JSON.stringify({ steps }), effort: 'high' })
     const edit = await a.nextCard()
     expect(await summary()).toMatchObject({ waiting: true, working: true, archived: false })
+    // The one-task route (what wait_task polls) shows the same waiting flag and the folder the task works in.
+    expect(await (await a.api(`/api/tasks/${id}`)).json()).toMatchObject({ id, waiting: true, working: true, dir: expect.any(String) })
     expect((await post('/approve', { ...ids(edit), always: true })).status).toBe(400) // not a command
     await a.decide(edit, '/approve')
     const bash = (await a.nextCard()) as any

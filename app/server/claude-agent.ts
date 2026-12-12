@@ -74,7 +74,7 @@ export interface ClaudeTurn {
   /** Claude's to-do list, as it is now. */
   plan(items: ChecklistItem[]): void
   /** 'auto' means Autopilot answered the approval step itself (ADR-126). `{ note }` is a refusal with what to do instead. */
-  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }>
+  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true; expired?: true }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
@@ -359,8 +359,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? root) } : v.args
         const yes = await t.approve({ id, name: tool, args }, left)
         if (left.aborted) return no('nobody is waiting for this call any more')
-        if (typeof yes === 'object') return no(yes.system ? yes.note : `the person did not approve it. They said what to do instead: ${yes.note}`)
-        if (!yes) return no('the person declined it')
+        if (typeof yes === 'object') return no(yes.system || yes.expired ? yes.note : `the person did not approve it. They said what to do instead: ${yes.note}`)
+        if (!yes) return no('the person did not approve it')
         const path = v.write?.path
         for (let i = 0; path && openPaths.has(path) && i < 60; i++) await Bun.sleep(50)
         if (path && openPaths.has(path)) return no('another change to this file is still running; try again')

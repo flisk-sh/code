@@ -8,7 +8,7 @@ import { textChars, type Msg, type Reply, type ToolCall, type ToolSpec } from '.
 export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[]; signal?: AbortSignal }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
 // `{ note }` is a refusal that says what to do instead; the note goes back to the model.
-export type Approve = (call: ToolCall) => Promise<boolean | { note: string; system?: true }>
+export type Approve = (call: ToolCall) => Promise<boolean | { note: string; system?: true; expired?: true }>
 
 export interface AgentOpts {
   chat: ChatFn
@@ -162,8 +162,9 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
         if (answer !== true) {
           // A system note is Flisk Code's own reason: no card was shown, so it must not read as the person's answer.
           if (answer !== false && answer.system) add(toolMsg(call, `declined: "${call.name}" was not run, and the person was not asked. ${answer.note}`))
+          else if (answer !== false && answer.expired) add(toolMsg(call, `declined: the approval card for "${call.name}" expired before anyone answered it, so it was not run`))
           else {
-            const said = answer === false ? '' : `. They said what to do instead: ${answer.note}`
+            const said = answer === false ? ' (or the approval expired)' : `. They said what to do instead: ${answer.note}`
             add(toolMsg(call, `declined: the user did not approve "${call.name}"${said}`))
           }
           continue
@@ -198,7 +199,7 @@ function untilStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | nu
 }
 
 // A throwing or rejecting approve (e.g. ApprovalExpired) counts as a decline, not an abort.
-async function approved(approve: Approve | undefined, call: ToolCall): Promise<boolean | { note: string; system?: true }> {
+async function approved(approve: Approve | undefined, call: ToolCall): Promise<boolean | { note: string; system?: true; expired?: true }> {
   if (!approve) return false
   try {
     return await approve(call)

@@ -21,9 +21,10 @@ export function planText(plan: number[], until: number): string {
   return `${first}, then hourly until ${MONTHS[end.getMonth()]} ${end.getDate()}`
 }
 
-// The mode chip: Babysit is Autopilot plus a chosen or live watch.
+// The mode chip: Babysit is Autopilot plus a chosen task or a watch that is working on it (not planned, green or done).
+const LIVE = ['waiting', 'checking', 'fixing', 'needs-you']
 export const chipMode = (mode: string, chosen: boolean, watches: Pick<Watch, 'state'>[]): string =>
-  mode === 'autopilot' && (chosen || watches.some((w) => w.state !== 'done')) ? 'babysit' : mode
+  mode === 'autopilot' && (chosen || watches.some((w) => LIVE.includes(w.state))) ? 'babysit' : mode
 
 export const openUrls = (prs: { url?: string; state?: string }[] = []): string[] => prs.filter((p) => p?.state === 'open' && p.url).map((p) => p.url as string)
 

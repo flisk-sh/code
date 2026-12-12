@@ -360,7 +360,8 @@ test('babysit plan text lists the first checks, then hourly until the date', () 
 test('the chip says Babysit PRs only in Autopilot with a chosen or live watch', () => {
   expect(chipMode('autopilot', true, [])).toBe('babysit')
   expect(chipMode('autopilot', false, [watch('a', 'waiting')])).toBe('babysit')
-  expect(chipMode('autopilot', false, [watch('a', 'done')])).toBe('autopilot')
+  expect(chipMode('autopilot', false, [watch('a', 'needs-you')])).toBe('babysit')
+  for (const state of ['done', 'green', 'planned']) expect(chipMode('autopilot', false, [watch('a', state)])).toBe('autopilot')
   expect(chipMode('ask', true, [watch('a')])).toBe('ask')
 })
 

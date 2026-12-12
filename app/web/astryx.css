@@ -4219,3 +4219,9 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-new { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
 .fl-new::before, .fl-new::after { content: '\a0'; flex: 1; overflow: hidden; white-space: pre; letter-spacing: 4000px; font-size: 8px; line-height: 12px; height: 12px; text-decoration: underline wavy #c4673d 1.5px; text-underline-offset: 0; transform: translateY(-4px); }
 /* A wavy underline of one wide space, clipped to each side: no image, so nothing for img-src to block. */
+
+/* Babysit PRs: the watch length stays in the row so it does not jump; it shows on hover, on keyboard focus, or when chosen. */
+.fl-mode-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.fl-days { opacity: 0; transition: opacity 0.12s; }
+.fl-mode-wrap:hover .fl-days, .fl-mode-wrap:focus-within .fl-days, .fl-days.is-shown { opacity: 1; }
+.fl-babysit { padding: 8px 12px; }

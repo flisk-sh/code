@@ -370,10 +370,9 @@ function PlusMenu({ onAttach, extra = [] }) {
 // Co-pilot or Autopilot (ADR-126). Both chips are drawn neutral; the mode is named on the chip.
 function ModePicker({ value, onChange, days, onDays }) {
   const [open, setOpen] = useState(false)
-  const [hover, setHover] = useState(false)
   const mode = MODES.find((m) => m.value === value) ?? MODES[0]
   return (
-    <span className="fl-mode-wrap" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <span className="fl-mode-wrap">
     <Popover placement="top" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
       <VStack gap={0} className="fl-mode-menu">
         {MODES.map((m) => (
@@ -387,7 +386,7 @@ function ModePicker({ value, onChange, days, onDays }) {
     }>
       {(trigger) => <Button label={`Mode: ${mode.label}`} title={`Mode: ${mode.label}`} variant="ghost" size="sm" className={`fl-mode-btn fl-mode-${mode.value}`} icon={<Icon icon={mode.icon} size="sm" />} {...trigger}>{mode.label}</Button>}
     </Popover>
-    {(value === 'babysit' || hover) && onDays && <Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} />}
+    {onDays && <span className={value === 'babysit' ? 'fl-days is-shown' : 'fl-days'}><Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} /></span>}
     </span>
   )
 }
@@ -784,6 +783,11 @@ function usePrettify({ value, setValue, disabled }) {
 function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
+  // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
+  const pickMode = (v) => {
+    babysit.choose(v === 'babysit')
+    agent.setMode(v === 'babysit' ? 'autopilot' : v)
+  }
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   // The follow-up suggestion shown as the placeholder: Tab fills the empty box with it (filled), Escape or typing clears it.
   const suggestion = agent.activeId && !agent.willQueue ? followUps(agent.rows)[0] : undefined
@@ -925,7 +929,7 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
-          <ModePicker value={chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={(v) => { babysit.choose(v === 'babysit'); agent.setMode(v === 'babysit' ? 'autopilot' : v) }} days={babysit.days} onDays={babysit.setDays} />
+          <ModePicker value={chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
@@ -1482,7 +1486,6 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
 
 export function App() {
   const agent = useAgent()
-  const babysit = useBabysit(agent)
   const toast = useToast()
   const [value, setValue] = useState('')
   const [skillsOpen, setSkillsOpen] = useState(false)
@@ -1507,6 +1510,7 @@ export function App() {
   const [renaming, setRenaming] = useState(null)
   // Scheduled routines (ADR-144): the page that replaces the thread, the draft being converted, and the repeat hint.
   const [page, setPage] = useState(null)
+  const babysit = useBabysit(agent, page === 'scheduled')
   const limits = useLimits()
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')

@@ -452,6 +452,15 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(said.at(-1)!.content).toBe('Interrupted: Flisk Code was closed.')
   })
 
+  test('a program that stays alive after its answer does not keep the task working', async () => {
+    const a = app()
+    const id = await a.task()
+    const started = Date.now()
+    expect((await a.send(id, [{ text: 'ok' }, { linger: true } as Step])).status).toBe(201)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect((await a.transcript(id)).at(-1)!.content).toBe('ok')
+  }, 20_000)
+
   test('a card approved after more than 15 seconds still works', async () => {
     const a = app()
     const turn = a.send(await a.task(), [{ tool: 'Write', input: { file_path: at('slow.txt'), content: 'slow' } }])

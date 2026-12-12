@@ -39,6 +39,10 @@ const MAX_LINE_CHARS = 20_000_000
 const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
 // Claude Code takes its folders from the command line only: the run is ended and its session resumed with the new one.
 const REOPEN = 'reopening with the folder you allowed'
+// Returned by onLine when the answer is complete: the process gets a moment to exit by itself, then is ended without a failure.
+// Claude Code can stay alive after its result (a background command, a monitor), and the task would show as working for the whole timeout.
+const DONE = 'done'
+const RESULT_GRACE_MS = 3_000
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
@@ -178,7 +182,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (failure !== null || line.trim() === '') return
         try {
           const reason = onLine(line)
-          if (reason !== null) stop(reason)
+          if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
+          else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
         }
@@ -407,7 +412,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         return null
       }
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
-      if (ev.type === 'result') result = ev
+      if (ev.type === 'result') { result = ev; return DONE }
       if (ev.type === 'rate_limit_event' && info.account) {
         const l = claudeLimits(ev)
         if (l) o.usage?.limit(info.account.id, l)

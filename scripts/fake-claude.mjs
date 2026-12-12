@@ -92,6 +92,7 @@ let n = 0
 let last = 'done'
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(prompt.indexOf('{'))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
+  if (step.linger) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.text) {
     last = step.text
@@ -124,3 +125,5 @@ for (const [at, step] of script.entries()) {
 const modelUsage = { 'claude-sonnet-5-5': { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 }, 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } }
 emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
 emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })
+// "linger": a background command keeps the program alive after its answer, as Claude Code can.
+if (script.some((s) => s.linger)) await new Promise(() => setInterval(() => undefined, 1000))

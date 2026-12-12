@@ -23,9 +23,16 @@ export interface ToolOutcome {
 // Port: the caller supplies the tool implementation. This module never touches the filesystem.
 export type Executor = (call: ToolCall) => Promise<ToolOutcome>
 
+/** The start of the note a turn cut off by closing leaves. The page matches it (wasInterrupted in app/web/model.js). */
+export const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
+/** The start of the row that says a turn is waiting for the provider. It is not a step the model took. */
+export const WAITING = 'Rate limited by the provider'
+
 export interface Message {
   readonly role: 'user' | 'assistant' | 'tool'
   readonly content: string
+  // Text the model gets in place of `content`. Never a row of its own and never saved.
+  readonly model?: string
   // Pasted images (ADR-141). In memory only: the transcript row keeps the text, and a thread on disk keeps no bytes.
   readonly images?: readonly ImagePart[]
   // The same images once saved on disk: only ids, so the thread can show them again (ADR-141, item 7).

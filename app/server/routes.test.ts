@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
+// @ts-ignore plain JavaScript
+import { readableTitle } from '../web/model.js'
 import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
@@ -680,4 +682,32 @@ test('a planned or fixing watch is not called ended; status prefers the live, ne
   expect(() => mcpBabysitBody({ task: 't9', days: '3' })).toThrow('days must be 1, 3 or 7')
   expect(() => mcpBabysitBody({ task: 't9', urls: w.url })).toThrow('urls must be a non-empty list of pull request links')
   expect(() => mcpBabysitBody({ task: 't9', urls: [] })).toThrow('urls must be a non-empty list')
+})
+
+test('list_tasks names a task as the sidebar does and says when its turn did not finish', () => {
+  const text = 'https://github.com/flisk-sh/code/actions/runs/123456789012/job/98765432101234567890 failed again, find out why it did'
+  expect(mcpLine({ id: 't', goal: { text }, ended: 'halted' })).toBe(`t  halted  ${readableTitle(text)}`)
+})
+
+test('/loop makes one routine per prompt, only once a message was accepted, and the thread shows what was typed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-loop-'))
+  const sent: string[] = []
+  const model = (async (_u: any, init: any) => { sent.push(init.body); return Response.json({ model: 'm', choices: [{ message: { content: 'ok' } }] }) }) as unknown as typeof fetch
+  const file = join(dir, 'key')
+  const app = start(0, { keyPath: file, fetch: model, dataDir: join(dir, 'data'), projectRoot: dir })
+  const api = async (path: string, method = 'GET', body?: unknown) => (await (await fetch(app.url + path, { method, headers: { authorization: `Bearer ${app.token}`, 'content-type': 'application/json', origin: app.url }, body: body ? JSON.stringify(body) : undefined })).json()) as any
+  const { id } = await api('/api/tasks', 'POST', { goal: { text: 'loop', budget: { unit: 'steps', ceiling: 5 } } })
+  const typed = '/loop 10m check the build'
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  expect((await api('/api/routines')).routines).toHaveLength(0) // no key: nothing was sent
+  saveKey(file, 'fi-secret123456')
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  expect((await api('/api/routines')).routines).toHaveLength(1)
+  expect((await api(`/api/tasks/${id}/messages`)).messages.filter((m: any) => m.role === 'user').map((m: any) => m.content)).toEqual([typed, typed])
+  expect(sent[0]).toContain('made a routine')
+  app.server.stop(true)
+  app.approval.server.stop(true)
+  await app.shutdown()
+  rmSync(dir, { recursive: true, force: true })
 })

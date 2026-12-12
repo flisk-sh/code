@@ -20,6 +20,7 @@ const flag = (name) => {
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
 
 if (args[0] === '--version') {
+  if (config.slowVersion) await Bun.sleep(config.slowVersion)
   console.log(`${config.version ?? '2.1.332'} (Claude Code)`)
   process.exit(0)
 }
@@ -92,6 +93,7 @@ let n = 0
 let last = 'done'
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
+  if (step.linger || step.after) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.sleep) {
     await Bun.sleep(step.sleep)
@@ -143,3 +145,10 @@ if (config.limit) {
 }
 emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
 emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })
+// "linger" and "after": a background command keeps the program alive after its answer, as Claude Code can; "after" is what it says later.
+for (const step of script.filter((s) => s.after)) {
+  await Bun.sleep(4000)
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
+}
+if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

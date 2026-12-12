@@ -34,7 +34,7 @@ beforeEach(() => {
   chmodSync(join(fakeDir, 'claude'), 0o755)
 })
 
-type Step = { text: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
+type Step = { text: string } | { linger: true } | { after: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
 
 function app(deps: Partial<Deps> = {}) {
   const s = start(0, {
@@ -460,6 +460,40 @@ describe.skipIf(!posix)('a coding turn', () => {
     const said = await a.transcript(id)
     expect(said[0]!.role).toBe('user')
     expect(said.at(-1)!.content).toBe('Interrupted: Flisk Code was closed.')
+  })
+
+  test('a program that stays alive after its answer does not keep the task working', async () => {
+    const a = app()
+    const id = await a.task()
+    const started = Date.now()
+    expect((await a.send(id, [{ text: 'ok' }, { linger: true }])).status).toBe(201)
+    expect(Date.now() - started).toBeLessThan(20_000)
+    expect((await a.transcript(id)).at(-1)!.content).toBe('ok')
+  })
+
+  test('with a background command the follow-up after the answer still arrives, and the silence after it is not a failure', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 6_000 } })
+    const id = await a.task()
+    await a.autopilot()
+    await a.api(`/api/tasks/${id}/mode`, 'POST', { mode: 'autopilot' })
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'I will report back.' }, { after: 'It finished.' }])
+    expect(res.status).toBe(201)
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    expect((await a.transcript(id)).at(-1)!.content).toBe('It finished.')
+  })
+
+  test('a message stopped before Claude got it goes with the next one', async () => {
+    const a = app()
+    const id = await a.task()
+    await a.send(id, [{ text: 'first' }])
+    configure({ slowVersion: 3000 })
+    const stopped = a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'rename the parser' })
+    await Bun.sleep(1000)
+    await a.api(`/api/tasks/${id}/stop`, 'POST', {})
+    await stopped
+    configure({})
+    await a.send(id, [{ text: 'second' }])
+    expect(jsonl('calls.jsonl').at(-1).prompt).toContain('rename the parser')
   })
 
   test('a card approved after more than 15 seconds still works', async () => {

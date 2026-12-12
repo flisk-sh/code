@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync
 import { createWorktree, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
 import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
+// @ts-ignore plain JavaScript
+import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
 import { listSkills, loadSkills } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
@@ -1076,5 +1078,75 @@ describe('task worktrees', () => {
     sh(repo, 'add', '.')
     sh(repo, 'commit', '-qm', 'one')
     expect((await createWorktree(repo, mkdtempSync(join(tmpdir(), 'wt-data-')), 'x')).base).toBe('HEAD')
+  })
+})
+
+describe('what a restart and a resend keep', () => {
+  const approvals = { open: () => 'appr', status: () => 'pending' }
+  const dir = () => mkdtempSync(join(tmpdir(), 'agent-rt-keep-'))
+
+  test('a task that was running when the app died is offered Continue, and its goal reads as before', async () => {
+    const dataDir = dir()
+    let release = () => {}
+    const opts = { chat: (() => new Promise<Reply>((r) => { release = () => r(says('late')) })) as ChatFn, root: taintRoot, dataDir, approvals, pollMs: 1, keepThreads: true }
+    const agent = createAgentRuntime(opts).openSession('t-died', 'ask', createGoal({ text: 'job', budget: { unit: 'steps', ceiling: 5 } }))
+    agent.append({ role: 'user', content: 'go' })
+    agent.setGoal({ ...createGoal({ text: 'job', budget: { unit: 'steps', ceiling: 5 } }), state: 'running' })
+    const turn = agent.run()
+    await sleep(20)
+    const [back] = createAgentRuntime(opts).restore()
+    expect(wasInterrupted(back!.session.messages)).toBe(true)
+    expect(back!.goal.state).toBe('running')
+    release()
+    await turn
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('the same message sent again after failed turns is in the model history once', async () => {
+    const dataDir = dir()
+    let last: Msg[] = []
+    const chat: ChatFn = async (req) => { last = req.messages; throw new InferenceError('rate-limit', '429', 429) }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-resend', 'ask')
+    for (let i = 0; i < 3; i++) {
+      agent.append({ role: 'user', content: 'read this log' })
+      await expect(agent.run()).rejects.toThrow()
+    }
+    expect(last.filter((m) => m.content === 'read this log')).toHaveLength(1)
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('an outside agent gets a resent message once', async () => {
+    const dataDir = dir()
+    let prompt = ''
+    const external = () => async (turn: { prompt: string }) => { prompt = turn.prompt; throw new Error('limit') }
+    const agent = new TaskAgent({ chat: scripted([]), external, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-resend-outside', 'ask')
+    for (let i = 0; i < 3; i++) {
+      agent.append({ role: 'user', content: 'read this log' })
+      await expect(agent.run()).rejects.toThrow()
+    }
+    expect(prompt).toBe('read this log')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a rate-limit wait is one row, updated, that the model never sees', async () => {
+    const dataDir = dir()
+    const chat: ChatFn = async (req) => { req.onWait?.(1000); req.onWait?.(40_000); return says('ok') }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-wait', 'ask')
+    agent.append({ role: 'user', content: 'go' })
+    await agent.run()
+    expect(agent.messages.filter((m) => m.role === 'tool').map((m) => m.content)).toEqual(['Rate limited by the provider, trying again in 40 s'])
+    expect(JSON.stringify((agent as unknown as { history: Msg[] }).history)).not.toContain('Rate limited')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('an app command is not reported as a missing skill, and a local skill of that name still wins', () => {
+    const skills = dir()
+    const why: string[] = []
+    loadSkills('/mode ask', skills, (_n, w) => why.push(w))
+    expect(why).toEqual(['/mode is not a skill; in Flisk Code the mode control under the message box sets it'])
+    mkdirSync(join(skills, 'mode'))
+    writeFileSync(join(skills, 'mode', 'SKILL.md'), 'mine')
+    expect(loadSkills('/mode', skills)?.names).toEqual(['mode'])
+    rmSync(skills, { recursive: true, force: true })
   })
 })

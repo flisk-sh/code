@@ -72,6 +72,8 @@ export interface ChatOpts {
   signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
   random?: () => number
+  /** Called before each wait for a retry, so the page can say why nothing is happening. */
+  onWait?: (ms: number, kind: InferenceError['kind']) => void
 }
 
 /** One sentence that names the cause of a failed model request. Never holds the key or the response body. */
@@ -165,7 +167,9 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
     if (n >= limit || !RETRYABLE.has(err.kind)) throw err
     const backoff = (err.kind === 'rate-limit' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS) * 2 ** (n - 1) * (0.5 + random() / 2)
     if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
-    await sleep(retryAfter === undefined ? backoff : Math.max(backoff, retryAfter))
+    const wait = retryAfter === undefined ? backoff : Math.max(backoff, retryAfter)
+    if (err.kind === 'rate-limit') o.onWait?.(wait, err.kind)
+    await sleep(wait)
   }
 }
 

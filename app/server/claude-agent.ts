@@ -11,7 +11,7 @@ import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packa
 import { isInside, linkedRoots, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
 import { redact } from '../../packages/core/src/redact'
-import type { Message } from '../../packages/core/src/session'
+import { INTERRUPTED, type Message } from '../../packages/core/src/session'
 import type { Mode } from '../../packages/core/src/gate'
 import type { ChecklistItem } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
@@ -73,9 +73,12 @@ export type StopWhy = 'timeout-idle' | 'timeout-cap' | 'stopped' | 'closed' | 'l
 const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
-const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
 // Claude Code takes its folders from the command line only: the run is ended and its session resumed with the new one.
 const REOPEN = 'reopening with the folder you allowed'
+// onLine returns it when the answer is complete and nothing runs in the background: the process gets a moment to exit, then is
+// ended without a failure. Claude Code can stay alive after its result, and the task would show as working until the timeout.
+const ANSWERED = 'answered'
+const EXIT_GRACE_MS = 3_000
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
@@ -116,6 +119,8 @@ export interface ClaudeTurn {
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
   halt?(): void
+  /** The turn ended before the prompt was sent, so the message goes with the next one. */
+  notSent?(): void
   /** Why this run ended early (Stop, a timeout, closing, the account limit). */
   stopped?(why: StopWhy): void
   /** Tokens one finished Claude run spent (a stopped or failed run too). */
@@ -233,7 +238,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (failure !== null || line.trim() === '') return
         try {
           const reason = onLine(line)
-          if (reason !== null) stop(reason)
+          if (reason === ANSWERED) setTimeout(() => kill(child), EXIT_GRACE_MS).unref()
+          else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
         }
@@ -351,6 +357,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let lastText = ''
     let unapproved = false
     let limited = false
+    let background = false // a background command, monitor or workflow was started: its follow-up comes after a result
     let rejectedAt: number | undefined
     const deadline = new Map<string, number>() // when a shell command's own timeout (and a margin) is over
     const running = new Set<string>() // subagents that have not answered yet
@@ -474,6 +481,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
         const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
         if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
+        if (!background && running.size === 0) return ANSWERED
       }
       if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
       else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined
@@ -499,6 +507,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (block.type === 'tool_use') {
             const id = String(block.id)
             uses.set(id, { name: String(block.name), input: block.input, parent })
+            background ||= block.name === 'Monitor' || block.name === 'Workflow' || block.input?.run_in_background === true
             // The hook can get here before this line does.
             const row = commands.get(id)
             if (row && parent) {
@@ -590,7 +599,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
-    let problem: string | null = end.failure
+    // Silence after a good answer (waiting for background work) ends the turn; it is not a failure.
+    let problem: string | null = r?.subtype === 'success' && r.is_error !== true && (end.why === 'timeout-idle' || end.why === 'timeout-cap') ? null : end.failure
     if (problem === null && !r) problem = `Claude Code ended without an answer (exit ${end.code})`
     // A blocked prompt is reported as a success with no turns.
     else if (problem === null && r && (r.num_turns === 0 || r.is_error === true || r.subtype !== 'success')) problem = `Claude Code failed: ${said || String(r.subtype)}`
@@ -618,6 +628,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const bin = locate()
     if (!bin) throw new AgentError(`Claude Code is not installed on this computer. Install it, run ${definition.signIn}, then try again.`)
     const stopped = () => {
+      t.notSent?.()
       t.say({ role: 'assistant', content: 'Stopped by you.' })
       return 'Stopped by you.'
     }
@@ -661,6 +672,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     } catch (e) {
       // Closed before anything ran: say it was closed, not that it failed.
       if (!closing) throw e
+      t.notSent?.()
       t.say({ role: 'assistant', content: INTERRUPTED })
       return INTERRUPTED
     } finally {

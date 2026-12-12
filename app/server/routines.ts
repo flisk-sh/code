@@ -298,14 +298,14 @@ export function createRoutines(deps: RoutineDeps) {
   }
 
   /** Makes a routine for a prompt unless one with the same prompt is already here (a skill that loops asks every run). */
-  function ensure(prompt: string, schedule: Schedule): { name: string; created: boolean } | null {
+  function ensure(prompt: string, schedule: Schedule): { name: string; created: boolean; undo?: () => void } | null {
     const same = state.routines.find((r) => r.prompt === prompt.trim() && !elsewhere(r))
     if (same) return { name: same.name, created: false }
     if (state.routines.length >= MAX_ROUTINES || prompt.length > MAX_MESSAGE_CHARS) return null
     const at = now()
     const made: Routine = { id: randomUUID(), name: prompt.trim().slice(0, 60), prompt: prompt.trim(), schedule, enabled: true, createdAt: at, anchor: at, ...(deps.projectRoot ? { project: deps.projectRoot } : {}) }
     state.routines.push(made)
-    if (save()) return { name: made.name, created: true }
+    if (save()) return { name: made.name, created: true, undo: () => { state.routines = state.routines.filter((r) => r !== made); save() } }
     state.routines.pop()
     return null
   }

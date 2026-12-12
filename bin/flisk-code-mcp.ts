@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { readableTitle } from '../app/web/model.js'
 
 const FILE = process.env.FLISK_AGENT_API ?? join(homedir(), '.flisk-code', 'agent-api.json')
 type Args = Record<string, unknown>
@@ -28,10 +29,10 @@ const str = (a: Args, k: string) => (typeof a[k] === 'string' && (a[k] as string
 const need = (a: Args, k: string) => str(a, k) ?? (() => { throw new Error(`${k} is required`) })()
 // The message POST lasts the whole turn: it is sent and left to run; read_task shows what happens.
 const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
-const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : 'idle')
+const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.ended === 'halted' ? 'halted' : 'idle')
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
-export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}${prs(t) ? `  PR ${prs(t)}` : ''}`
+export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || readableTitle(t.goal?.text)).replace(/\s+/g, ' ')}${prs(t) ? `  PR ${prs(t)}` : ''}`
 
 // One task's summary, or undefined for an unknown id.
 const find = async (id: string) => { try { return await call('GET', `/api/tasks/${encodeURIComponent(id)}`) } catch (e: any) { if (/ 404 /.test(e.message)) return undefined; throw e } }

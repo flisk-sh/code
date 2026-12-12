@@ -19,7 +19,7 @@ import { linkedRoots } from '../../packages/core/src/paths'
 import { redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
-import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
+import { Session, WAITING, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
@@ -44,6 +44,9 @@ export function printed(result: string): { text: string; failed: boolean } {
 const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
+
+// The same words twice, with nothing answered between them, are one request.
+const same = (a: Turn | undefined, b: Turn): boolean => a?.role === 'user' && JSON.stringify([a.content, a.images]) === JSON.stringify([b.content, b.images])
 
 function targetOf(args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>
@@ -325,7 +328,7 @@ export class TaskAgent implements AgentSession {
       }
       if (m.role === 'tool') {
         // The line only: a command's output stays out.
-        if (!m.parent && m.content) steps.push(m.content)
+        if (!m.parent && m.content && !m.content.startsWith(WAITING)) steps.push(m.content)
         continue
       }
       noteSteps()
@@ -368,7 +371,8 @@ export class TaskAgent implements AgentSession {
   // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
   append(msg: Message): void {
     // The transcript row keeps the text; image bytes stay in memory and never reach the thread on disk (ADR-141).
-    const { images, ...plain } = msg
+    const { images, model, ...plain } = msg
+    const asked = model ?? msg.content
     // The bytes are saved beside the thread (owner-only, capped); the row keeps only their ids (ADR-141, item 7).
     let pics: Pic[] = []
     if (images?.length && this.o.keepThreads) {
@@ -382,14 +386,16 @@ export class TaskAgent implements AgentSession {
     this.session.append(msg.role === 'user' ? { ...row, at: Date.now() } : row)
     // The transcript keeps what was typed; the model gets the skill's text (ADR-129).
     const skipped: string[] = []
-    const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(msg.content, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
+    const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(asked, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
     for (const name of skill?.names ?? []) this.session.append({ role: 'tool', content: `Skill ${name} loaded` })
     for (const content of skipped) this.session.append({ role: 'tool', content })
     if (skill?.outside) this.outside = true
     // The skill's own references and scripts stay reachable for the rest of the task (ADR-140).
     for (const folder of skill?.folders ?? []) this.skillFolders.add(folder)
     this.linked = null
-    this.pendingUser.push({ role: msg.role, content: skill?.prompt ?? msg.content, ...(images?.length ? { images } : {}) })
+    const turn: Turn = { role: msg.role, content: skill?.prompt ?? asked, ...(images?.length ? { images } : {}) }
+    if (same(this.pendingUser.at(-1), turn)) this.pendingUser.pop()
+    this.pendingUser.push(turn)
     this.keep()
   }
 
@@ -434,6 +440,11 @@ export class TaskAgent implements AgentSession {
 
   setMode(mode: Mode): void {
     this.session.setMode(mode)
+  }
+
+  setGoal(goal: Goal): void {
+    this.goal = { ...goal, checklist: this.goal?.checklist ?? goal.checklist }
+    this.keep()
   }
 
   setEffort(effort: Effort): void {
@@ -565,6 +576,7 @@ export class TaskAgent implements AgentSession {
 
   private async runExternal(external: ExternalTurn): Promise<boolean> {
     let finished = true
+    let unsent = false
     const turn = this.pendingUser.splice(0)
     const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()
@@ -593,8 +605,13 @@ export class TaskAgent implements AgentSession {
         signal: this.stopper.signal,
         halt: () => { finished = false },
         stopped: (why) => { this.lastStop = why },
+        notSent: () => { unsent = true },
         onUsage: (u) => this.spend(u),
       })
+      if (unsent) {
+        this.pendingUser.unshift(...turn)
+        return false
+      }
       // Words only: Claude Code keeps the pixels in its own session, so the bytes must not linger on a history entry.
       this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
       this.claudeSeen = this.history.length
@@ -620,7 +637,8 @@ export class TaskAgent implements AgentSession {
     const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external)
     const snapshot = [...this.history]
-    this.history.push(...this.pendingUser.splice(0).map(wire))
+    // A resend after a turn that produced nothing: the unanswered copy is already there.
+    for (const m of this.pendingUser.splice(0).map(wire)) if (!same(this.history.at(-1), m)) this.history.push(m)
     let turnTaint: TaintState = CLEAN
     let replied = false
     const calls = new Map<string, WireCall['function']>()
@@ -719,7 +737,14 @@ export class TaskAgent implements AgentSession {
 
   // The chat function, adding what each reply reports to this task. A reply with no usage adds nothing.
   private readonly counted: ChatFn = async (req) => {
-    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)(req)
+    // One row per request, updated in place. It is not a reply and never enters the history.
+    let row: Message | undefined
+    const onWait = (ms: number) => {
+      const content = `${WAITING}, trying again in ${Math.ceil(ms / 1000)} s`
+      if (row) Object.assign(row, { content }), this.keep()
+      else this.say((row = { role: 'tool', content }))
+    }
+    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait })
     if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 })
     return r
   }

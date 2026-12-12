@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRows, loadCaps, loc, lockfilePackages, parseArgs, report } from './check-budget.mjs'
 import { changedFiles, cleanEnv, MAX_TARGETED, plan } from './pre-push.mjs'
+import { sources, violations } from './check-invariants.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./check-budget.mjs', import.meta.url))
 const CAPS = {
@@ -244,6 +245,7 @@ describe('pre-push plan', () => {
   })
 
   test('a source change runs its own test file, and a changed test runs itself', () => {
+    expect(names(plan(['app/server/pull-requests.ts'], { exists: tree() }))).toContain('invariants')
     const steps = plan(['app/server/pull-requests.ts', 'bin/flisk-code-mcp.test.ts'], { exists: tree('app/server/pull-requests.test.ts', 'bin/flisk-code-mcp.test.ts') })
     expect(cmdOf(steps, 'tests')).toEqual(['bun', 'test', './app/server/pull-requests.test.ts', './bin/flisk-code-mcp.test.ts'])
   })
@@ -289,4 +291,29 @@ describe('pre-push changedFiles', () => {
 
 test('pre-push: the checks run without the GIT_* variables a hook gets, so fixture repos cannot touch the real one', () => {
   expect(cleanEnv({ GIT_DIR: '/r/.git', GIT_INDEX_FILE: 'i', GIT_CONFIG_PARAMETERS: 'x', PATH: '/bin', HOME: '/h' })).toEqual({ PATH: '/bin', HOME: '/h' })
+})
+
+describe('invariants', () => {
+  const real = sources(fileURLToPath(new URL('..', import.meta.url)))
+  const broken = (path, from, to) => {
+    expect(real[path]).toMatch(from)
+    return violations({ ...real, [path]: real[path].replace(from, to) })
+  }
+
+  test('the tree holds every invariant', () => expect(violations(real)).toEqual([]))
+
+  test.each([
+    ['another spelling of the closed-app note', 'app/server/threads.ts', /\$\{INTERRUPTED\} Send/, 'Flisk Code closed while this was running. Send', 'threads.ts'],
+    ['a page that looks for other words', 'app/web/model.js', 'Interrupted: Flisk Code was closed.', 'Interrupted: the app was closed.', 'model.js'],
+    ['a goal changed behind the session', 'app/server/routes-agent.ts', 'setGoal(task, goalBefore)', 'task.goal = goalBefore', 'setGoal'],
+    ['only the last reply read', 'app/server/routes-agent.ts', 'const HEADERS', "const last = (m) => m.findLast((x) => x.role === 'assistant')\nconst HEADERS", 'last reply'],
+    ['a rewritten message request', 'app/server/index.ts', 'const routed', 'req = new Request(req.url, {})\n      const routed', 'rewritten'],
+    ['a turn judged by its status', 'app/server/index.ts', '.then(turnEnd)', '.then((sent) => sent)', 'turnEnd'],
+    ['a composer command the loader does not know', 'app/astryx/SkillPicker.tsx', "name: 'model'", "name: 'theme'", '/theme'],
+    ['raw text as a task name over MCP', 'bin/flisk-code-mcp.ts', 'readableTitle(t', 'String(t', 'readableTitle'],
+    ['a failed turn called idle', 'bin/flisk-code-mcp.ts', "t.ended === 'halted'", 'false', 'not reported'],
+    ['a silent retry wait', 'packages/core/src/provider.ts', 'o.onWait?.(', 'o.log?.(', 'onWait'],
+  ])('finds %s', (_name, path, from, to, said) => {
+    expect(broken(path, from, to).join('\n')).toContain(said)
+  })
 })

@@ -41,8 +41,10 @@ export interface AgentSession {
   setMode?(mode: Mode): void
   /** How hard the model should think, from now on. */
   setEffort?(effort: Effort): void
+  /** The goal as the routes moved it, so it is saved with the task. */
+  setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
   setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
   /** A saved picture of one of this task's messages (ADR-141). */
   image?(id: string): { bytes: Uint8Array; mediaType: string } | null
@@ -110,6 +112,8 @@ export interface AgentRouteDeps {
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
   /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
   schedule?: (text: string) => string | void
+  /** A `/loop` message: makes its routine and says what to tell the model. `undo` takes the routine back when nothing was sent. */
+  loop?: (content: string) => { note: string; undo(): void } | null
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -296,6 +300,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     }
   }
 
+  // The one place a goal changes: the session saves what the list shows, so a restart reads the same.
+  function setGoal(task: TaskRecord, goal: Goal): void {
+    task.goal = goal
+    task.session.setGoal?.(goal)
+  }
+
   async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
     const body = await readJson(req)
     if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
@@ -315,10 +325,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       task.session.setMode?.(task.mode)
     }
     if (effort) task.session.setEffort?.(effort)
+    const looped = deps.loop?.(body.content)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
-    task.session.append({ role: 'user', content: body.content, ...(images.length ? { images } : {}) })
-    if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    task.session.append({ role: 'user', content: body.content, ...(looped ? { model: looped.note } : {}), ...(images.length ? { images } : {}) })
+    if (task.goal.state === 'idle') setGoal(task, deps.goal.start(task.goal))
     task.turns++
     task.stopped = false
     try {
@@ -327,39 +338,40 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     } catch (err) {
       task.ended = 'halted'
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.
-      task.goal = goalBefore
+      setGoal(task, goalBefore)
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
       // No key saved: say what to do, instead of the generic retry message.
       if ((err as { code?: unknown }).code === 'no-key') {
         // Nothing ran, and the text goes back to the composer.
         task.session.truncate?.(transcriptBefore)
+        looped?.undo()
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
-      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true } }, 502)
+      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(task.session.meta?.().lastStop === 'limit' ? { kind: 'rate-limit' } : {}) } }, 502)
       const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined
       return json({ error: e?.name === 'InferenceError' ? explainInference(e) : 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     } finally {
       task.turns--
+      // Also after a stopped or failed turn. A no-key rollback has removed the rows by now.
+      const replies = task.session.messages.slice(transcriptBefore).filter((m) => m.role === 'assistant' && !m.parent).map((m) => m.content).join('\n')
+      nameFromReply(task, replies)
+      scheduleFromReply(replies)
     }
-    nameFromReply(task)
-    scheduleFromReply(task)
     return json(sum(task), 201)
   }
 
   // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.
-  function scheduleFromReply(task: TaskRecord): void {
+  function scheduleFromReply(reply: string): void {
     if (!deps.schedule) return
-    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
     const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_]+(.+)$/gim)].slice(0, 3)
     for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, ''))
   }
 
   // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
-  function nameFromReply(task: TaskRecord): void {
+  function nameFromReply(task: TaskRecord, reply: string): void {
     if (!task.session.setMeta || task.session.meta?.().title) return
-    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
     const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
     const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
     if (title) task.session.setMeta({ title })

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { redact } from './redact'
+import { maskOwnLinks, redact } from './redact'
 
 const GHP = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
 const PAT = 'github_pat_' + 'B'.repeat(40)
@@ -91,4 +91,14 @@ test('masks more token shapes, and leaves typed assignments alone without guessi
   expect(redact('postgres://app:hunter2pw@db:5432/x')).toBe('postgres://app:[redacted]@db:5432/x')
   const code = 'token: string; and password: validatePassword(input)'
   expect(redact(code, [], { guess: false })).toBe(code)
+})
+
+test('masks Flisk Code own links, typed or printed, and leaves other links alone', () => {
+  const secret = 'a1'.repeat(24)
+  for (const link of ['http://127.0.0.1:56651/#', 'http://localhost:7777/astryx.html#', 'http://127.0.0.1:56650/#']) {
+    expect(maskOwnLinks(`open ${link}${secret} now`)).toBe(`open ${link}[redacted] now`)
+    expect(redact(link + secret, [], { guess: false })).toBe(`${link}[redacted]`)
+  }
+  const other = `https://github.com/a/b/blob/${secret}#L1 http://127.0.0.1:3000/docs#install`
+  expect(maskOwnLinks(other)).toBe(other)
 })

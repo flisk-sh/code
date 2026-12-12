@@ -313,6 +313,7 @@ describe('invariants', () => {
     ['a command row cut without its git steps', 'packages/core/src/claude-code.ts', 'commandLine(target)', 'target.slice(0, 200)', 'commandLine'],
     ['raw text as a task name over MCP', 'bin/flisk-code-mcp.ts', 'readableTitle(t', 'String(t', 'readableTitle'],
     ['a failed turn called idle', 'bin/flisk-code-mcp.ts', "t.ended === 'halted'", 'false', 'not reported'],
+    ['a typed message stored with its link secrets', 'app/server/agent-runtime.ts', 'maskOwnLinks(msg.content)', 'msg.content', 'maskOwnLinks'],
     ['a silent retry wait', 'packages/core/src/provider.ts', 'o.onWait?.(', 'o.log?.(', 'onWait'],
     ['no composer command list', 'app/astryx/SkillPicker.tsx', 'const COMMANDS = [', 'const CMDS = [', 'no composer command'],
     ['no union of endings', 'app/server/routes-agent.ts', /ended\?:/g, 'outcome?:', "no 'ended?:' union"],

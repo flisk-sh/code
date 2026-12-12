@@ -62,6 +62,9 @@ export function violations(files) {
   if (!endings.length) out.push("app/server/routes-agent.ts: no 'ended?:' union found, so no ending is checked")
   for (const [, end] of endings) if (end !== 'ok' && !mcp.includes(`ended === '${end}'`)) out.push(`bin/flisk-code-mcp.ts: a turn that ended '${end}' is not reported`)
 
+  // What the person types is stored and sent to a model, so our own secret links are masked on the way in.
+  if (!/maskOwnLinks\(msg\.content\)/.test(read('app/server/agent-runtime.ts'))) out.push('app/server/agent-runtime.ts: mask our own links in a typed message with maskOwnLinks(msg.content)')
+
   // A rate-limit wait is said before it is waited.
   const provider = read('packages/core/src/provider.ts')
   const sleeps = found(provider, /await sleep\(/g).length

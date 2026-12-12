@@ -215,6 +215,24 @@ describe('TaskAgent taint across turns', () => {
   })
 })
 
+describe('a pasted startup banner', () => {
+  test('reaches neither the model nor the transcript with its link secrets', async () => {
+    let seen = ''
+    const answer = scripted([says('ok')])
+    const chat: typeof answer = (o) => {
+      seen = JSON.stringify(o.messages)
+      return answer(o)
+    }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-banner', 'ask')
+    const secret = 'da62'.repeat(12)
+    agent.append({ role: 'user', content: `terminal: http://127.0.0.1:56651/#${secret}` })
+    await agent.run()
+    expect(seen).toContain('[redacted]')
+    expect(seen).not.toContain(secret)
+    expect(JSON.stringify(agent.messages)).not.toContain(secret)
+  })
+})
+
 describe('TaskAgent overlapping user messages', () => {
   test('a second user message posted during turn 1 reaches turn 2 chat context', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-rt-root-'))

@@ -17,7 +17,7 @@ import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
 import { linkedRoots } from '../../packages/core/src/paths'
-import { redact } from '../../packages/core/src/redact'
+import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, WAITING, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
@@ -372,8 +372,8 @@ export class TaskAgent implements AgentSession {
   // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
   append(msg: Message): void {
     // The transcript row keeps the text; image bytes stay in memory and never reach the thread on disk (ADR-141).
-    const { images, model, ...plain } = msg
-    const asked = model ?? msg.content
+    const { images, model, ...plain } = { ...msg, content: maskOwnLinks(msg.content) }
+    const asked = maskOwnLinks(model ?? msg.content)
     // The bytes are saved beside the thread (owner-only, capped); the row keeps only their ids (ADR-141, item 7).
     let pics: Pic[] = []
     if (images?.length && this.o.keepThreads) {

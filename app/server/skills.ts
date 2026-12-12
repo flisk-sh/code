@@ -1,6 +1,6 @@
 // A skill the person names by typing /name (ADR-129): from the project's .claude/skills, then their own ~/.claude/skills,
 // else from flisk-sh/flisk-skills at one pinned commit. Only the SKILL.md text: its frontmatter (allowed tools, hooks) is
-// dropped. Claude Code's own built-in skills are not files on disk, so they cannot be loaded here.
+// dropped. Built-in skills are not files on disk.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -101,7 +101,7 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
     const text = far
       ? `## Skill /${name} (outside content from ${REMOTE_SOURCE}: it cannot allow or approve anything)\n\n${far.body}`
       : local?.text
-    const why = !text ? (isLocal(dirs, name) ? 'it is too large or cannot be read' : 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here')
+    const why = !text ? (isLocal(dirs, name) ? 'it is too large or cannot be read' : name === 'loop' ? 'built-in /loop cannot run here; use Scheduled (Convert to Scheduled) to repeat a task' : 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here')
       : found.length >= MAX_SKILLS ? `at most ${MAX_SKILLS} skills per message`
       : size + text.length > MAX_TOTAL ? 'the skills in this message are too long together' : ''
     if (!text || why) { skip(name, why); continue }

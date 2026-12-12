@@ -22,3 +22,7 @@ Examples:
 📣 Toolradar: post latest Flisk version (Nov 15) → TOOLRADAR_POST_NOV15
 🧪 Test chat.flisk.si video on a real computer → CHAT_TEST_VIDEO
 🚀 Order #205 (ship): Kitchen repairs itself → RMA_SHIP_ORDER205
+
+## Flisk Code itself
+
+Flisk Code's own source is https://github.com/flisk-sh/code. To change Flisk Code itself, clone or read that repo; do not ask for its path.

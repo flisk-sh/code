@@ -1,7 +1,7 @@
 // Static checks for places that drifted apart once (session audit): each rule reads the sources and names what broke.
 // Run: node scripts/check-invariants.mjs. CI and the pre-push hook run it.
 // What a source scan cannot show (Claude ending after its answer, a message stopped before it was sent, duplicate
-// prompts in the history) is held by unit tests instead.
+// prompts in the history, how long a turn waits after its answer, a typed /loop changing its routine) is held by unit tests instead.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 

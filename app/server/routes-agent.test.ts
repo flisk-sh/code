@@ -1396,8 +1396,16 @@ describe('what a skill repeats lands on Scheduled', () => {
     const r = createRoutines({ dataDir: dir, fire: async () => ({}) })
     expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toMatchObject({ name: 'check the PR', created: true })
     expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: false })
-    const list = await (await r.handle(new Request('http://x/api/routines')))!.json() as { routines: unknown[] }
-    expect(list.routines).toHaveLength(1)
+    const all = async () => ((await (await r.handle(new Request('http://x/api/routines')))!.json()) as { routines: { id: string }[] }).routines
+    expect(await all()).toHaveLength(1)
+    // A line in a reply leaves a paused routine paused. A typed /loop changes it, and its undo puts it back.
+    await r.handle(new Request(`http://x/api/routines/${(await all())[0]!.id}`, { method: 'POST', body: JSON.stringify({ enabled: false }) }))
+    r.ensure('check the PR', { every: 'minutes', interval: 5 })
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
+    const typed = r.ensure('check the PR', { every: 'minutes', interval: 5 }, true)!
+    expect((await all())[0]).toMatchObject({ enabled: true, schedule: { interval: 5 } })
+    typed.undo!()
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
     r.stop()
     rmSync(dir, { recursive: true, force: true })
   })

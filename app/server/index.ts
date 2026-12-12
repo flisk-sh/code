@@ -50,7 +50,7 @@ export interface Deps {
   /** --mcp <name>: one of the person's own MCP servers, handed to Claude (this computer) in Co-pilot mode (ADR-128). */
   mcp?: string
   /** Overrides for tests: the program to run, where PATH and HOME come from, and the run time limit. */
-  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number; capMs?: number; marginMs?: number; now?: () => number }
+  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number; capMs?: number; marginMs?: number; followUpMs?: number; now?: () => number }
   approvalTtlMs?: number
   /** Overrides for tests: the gh program that finds pull requests. */
   gh?: string
@@ -149,7 +149,7 @@ export function start(port = 0, deps: Deps = {}) {
     bin: deps.claude?.bin,
     timeoutMs: deps.claude?.timeoutMs,
     capMs: deps.claude?.capMs,
-    marginMs: deps.claude?.marginMs,
+    marginMs: deps.claude?.marginMs, followUpMs: deps.claude?.followUpMs,
     now: deps.claude?.now,
     knownKeys: () => savedKeys(),
     usage,
@@ -191,10 +191,10 @@ export function start(port = 0, deps: Deps = {}) {
     loop: (content) => {
       const looped = parseLoop(content, Date.now())
       if (!looped) return null
-      const made = routines.ensure(looped.prompt, looped.schedule)
+      const made = routines.ensure(looped.prompt, looped.schedule, true)
       const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
       const about = !made ? 'but Flisk Code could not make the routine (the Scheduled page is full or cannot be saved). Say so in one line, then do the task once.'
-        : `${made.created ? `Flisk Code made a routine "${made.name}" that starts a new task ${every}, while the app is open.` : `the routine "${made.name}" for it already exists, so no second one was made.`} It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
+        : `${made.created ? `Flisk Code made a routine "${made.name}" that starts a new task ${every}, while the app is open.` : `the routine "${made.name}" for it already exists, so no second one was made; it now runs ${every}.`} It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
       return { note: `The person typed "${content.trim()}", ${about}\n\nTask: ${looped.prompt}`, undo: () => made?.undo?.() }
     },
     openSession: runtime.openSession,

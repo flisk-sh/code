@@ -79,6 +79,11 @@ const REOPEN = 'reopening with the folder you allowed'
 // Claude Code can stay alive after its result (a background command, a monitor), and the task would show as working for the whole timeout.
 const DONE = 'done'
 const RESULT_GRACE_MS = 3_000
+// After an answer that left something in the background, a follow-up has this long to start (stdout refreshes it). Then the
+// process is ended without a failure, and the background command with it. Returned by onLine: LINGER arms it, WORKING disarms it.
+const FOLLOW_UP_MS = 5 * 60_000
+const LINGER = 'linger'
+const WORKING = 'working'
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
@@ -142,6 +147,8 @@ export interface ClaudeOpts {
   capMs?: number
   /** Extra silence allowed past a command's own timeout before it counts as stuck. Default 1 minute. */
   marginMs?: number
+  /** Quiet time after an answer for a background follow-up to start. Default 5 minutes. */
+  followUpMs?: number
   /** The clock, for tests. */
   now?: () => number
   knownKeys?: () => readonly string[]
@@ -212,6 +219,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     return new Promise<{ code: number | null; failure: string | null; why?: StopWhy }>((done) => {
       let failure: string | null = null
       let why: StopWhy | undefined
+      let quiet: ReturnType<typeof setTimeout> | undefined
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
@@ -229,6 +237,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (!children.delete(child)) return
         clearTimeout(idle)
         clearTimeout(hard)
+        clearTimeout(quiet)
         signal.removeEventListener('abort', onAbort)
         signalGroup(child, 'SIGTERM') // whatever a command left behind in the same group
         child.stdout?.destroy()
@@ -239,7 +248,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
         try {
           const reason = onLine(line)
           if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
-          else if (reason !== null) stop(reason)
+          else if (reason === LINGER || reason === WORKING) {
+            clearTimeout(quiet)
+            quiet = reason === LINGER ? setTimeout(() => kill(child), o.followUpMs ?? FOLLOW_UP_MS) : undefined
+          } else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
         }
@@ -247,6 +259,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       child.stdout!.setEncoding('utf8')
       child.stdout!.on('data', (chunk: string) => {
         idle.refresh()
+        quiet?.refresh()
         buffer += chunk
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
@@ -481,7 +494,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
         const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
         if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
-        if (!background && running.size === 0) return DONE
+        if (running.size === 0) return background ? LINGER : DONE
       }
       if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
       else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined
@@ -507,7 +520,6 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (block.type === 'tool_use') {
             const id = String(block.id)
             uses.set(id, { name: String(block.name), input: block.input, parent })
-            background ||= block.name === 'Monitor' || block.name === 'Workflow' || block.input?.run_in_background === true
             // The hook can get here before this line does.
             const row = commands.get(id)
             if (row && parent) {
@@ -535,6 +547,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
             return 'a tool ran without an approval from Flisk Code'
           }
           settle(id)
+          // Only a call that ran can leave something behind to report later.
+          background ||= ran && (use?.name === 'Monitor' || use?.name === 'Workflow' || (use?.input as Event | undefined)?.run_in_background === true)
           // Without an allow the call never ran. With one it ran and failed.
           const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
           if (use?.name === 'Agent') {
@@ -560,7 +574,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           else t.say({ role: 'tool', ...row, ...(printed ? { detail: printed } : {}) })
         }
       }
-      return null
+      return WORKING
     }
 
     const off = server.register(token, {

@@ -706,6 +706,14 @@ test('/loop makes one routine per prompt, only once a message was accepted, and 
   expect((await api('/api/routines')).routines).toHaveLength(1)
   expect((await api(`/api/tasks/${id}/messages`)).messages.filter((m: any) => m.role === 'user').map((m: any) => m.content)).toEqual([typed, typed])
   expect(sent[0]).toContain('made a routine')
+  // A typed /loop for the same task takes the new interval and turns a paused routine on; no key takes that back.
+  const [made] = (await api('/api/routines')).routines
+  await api(`/api/routines/${made.id}`, 'POST', { enabled: false })
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: '/loop 5m check the build' })
+  const after = (await api('/api/routines')).routines
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ enabled: true, schedule: { every: 'minutes', interval: 5 } })
+  expect(sent.at(-1)).toContain('it now runs every 5 minutes')
   app.server.stop(true)
   app.approval.server.stop(true)
   await app.shutdown()

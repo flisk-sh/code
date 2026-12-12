@@ -297,10 +297,19 @@ export function createRoutines(deps: RoutineDeps) {
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
   }
 
-  /** Makes a routine for a prompt unless one with the same prompt is already here (a skill that loops asks every run). */
-  function ensure(prompt: string, schedule: Schedule): { name: string; created: boolean; undo?: () => void } | null {
+  /** Makes a routine for a prompt unless one with the same prompt is already here (a skill that loops asks every run).
+   *  `replace` is for a /loop the person typed: the routine takes the new schedule and is turned on. A reply never does that. */
+  function ensure(prompt: string, schedule: Schedule, replace = false): { name: string; created: boolean; undo?: () => void } | null {
     const same = state.routines.find((r) => r.prompt === prompt.trim() && !elsewhere(r))
-    if (same) return { name: same.name, created: false }
+    if (same) {
+      if (!replace) return { name: same.name, created: false }
+      const before = { schedule: same.schedule, enabled: same.enabled, anchor: same.anchor }
+      const undo = () => { Object.assign(same, before); save() }
+      Object.assign(same, { schedule, enabled: true, anchor: now() })
+      if (save()) return { name: same.name, created: false, undo }
+      Object.assign(same, before)
+      return null
+    }
     if (state.routines.length >= MAX_ROUTINES || prompt.length > MAX_MESSAGE_CHARS) return null
     const at = now()
     const made: Routine = { id: randomUUID(), name: prompt.trim().slice(0, 60), prompt: prompt.trim(), schedule, enabled: true, createdAt: at, anchor: at, ...(deps.projectRoot ? { project: deps.projectRoot } : {}) }

@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from './paths'
 import type { Effort } from './policy'
 import { readOnlyCommand } from './read-only-command'
@@ -19,9 +19,16 @@ export interface AgentDefinition {
 
 /** Reads the connector file. Throws on anything this adapter does not understand, so a bad copy never runs. */
 export function readDefinition(raw: unknown): AgentDefinition {
-  const d = (raw ?? {}) as { service?: unknown; login?: { models?: { id?: unknown }[] }; agent?: { protocol?: unknown; minVersion?: unknown; signIn?: unknown }; capabilities?: { id?: unknown; uses?: unknown }[] }
+  const d = (raw ?? {}) as {
+    service?: unknown
+    login?: { models?: { id?: unknown }[] }
+    agent?: { protocol?: unknown; minVersion?: unknown; signIn?: unknown }
+    capabilities?: { id?: unknown; uses?: unknown }[]
+  }
   const models = (d.login?.models ?? []).map((m) => String(m.id ?? ''))
-  const bad = (what: string): never => { throw new Error(`claude-local connector: ${what}`) }
+  const bad = (what: string): never => {
+    throw new Error(`claude-local connector: ${what}`)
+  }
   if (d.service !== 'claude-local') bad('wrong service')
   // A model id goes on the command line, so it must never look like a flag.
   if (models.length === 0 || !models.every((m) => /^[a-z0-9][\w.-]{0,60}$/i.test(m))) bad('bad model list')
@@ -33,10 +40,14 @@ export function readDefinition(raw: unknown): AgentDefinition {
 }
 
 export function versionAtLeast(found: string, min: string): boolean {
-  const have = /(\d+)\.(\d+)\.(\d+)/.exec(found)?.slice(1).map(Number)
+  const parts = /(\d+)\.(\d+)\.(\d+)/.exec(found)
+  if (!parts) return false
   const want = min.split('.').map(Number)
-  const i = have ? want.findIndex((n, k) => have[k] !== n) : -1
-  return !!have && (i < 0 || have[i]! > want[i]!)
+  for (let i = 0; i < 3; i++) {
+    const have = Number(parts[i + 1])
+    if (have !== want[i]) return have > want[i]
+  }
+  return true
 }
 
 export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow', 'Monitor', 'TaskStop', 'WebFetch', 'WebSearch']
@@ -185,8 +196,14 @@ export const HOOK_TIMEOUT_SECONDS = 660
 
 /** Per-run settings. They hold no secret: the token comes from the environment of the claude process. */
 export function hookSettings(port: number, attributed = true) {
-  // onFailure: without it a failing hook does not block.
-  const hook = (path: string) => ({ type: 'http', url: `http://127.0.0.1:${port}${path}`, timeout: HOOK_TIMEOUT_SECONDS, headers: { Authorization: 'Bearer $FLISK_HOOK_TOKEN' }, allowedEnvVars: ['FLISK_HOOK_TOKEN'], onFailure: 'block' })
+  const hook = (path: string) => ({
+    type: 'http',
+    url: `http://127.0.0.1:${port}${path}`,
+    timeout: HOOK_TIMEOUT_SECONDS,
+    headers: { Authorization: 'Bearer $FLISK_HOOK_TOKEN' },
+    allowedEnvVars: ['FLISK_HOOK_TOKEN'],
+    onFailure: 'block', // without this a failing hook does not block
+  })
   // Replaces Claude Code's own lines on commits and pull requests made from Flisk Code.
   // Empty strings make Claude Code add none of its own.
   const attribution = attributed ? { commit: `${COMMIT_LINE}\n\n${FLISK_TRAILER}`, pr: GENERATED_LINE } : { commit: '', pr: '' }
@@ -233,6 +250,9 @@ export type Verdict =
   /** `target` lies outside every folder of this run; only the person may allow `dir`. */
   | { kind: 'folder'; dir: string; target: string }
 
+/** Most entries in a domain list of WebFetch or WebSearch. */
+const MAX_DOMAINS = 50
+
 // Every argument a tool may carry. Anything else (dangerouslyDisableSandbox, a future flag) is refused.
 const KEYS: Record<string, readonly string[]> = {
   Read: ['file_path', 'offset', 'limit', 'pages'],
@@ -266,8 +286,12 @@ const leavesFolder = (glob: string): boolean => /\\/.test(glob) || /(^|[{,])\s*[
 
 // What the file will hold after an Edit, for crash recovery. Undefined when it cannot be predicted.
 function editResult(path: string, from: string, to: string, all: boolean): string | undefined {
-  const before = ((): string | null => { try { return readFileSync(path, 'utf8') } catch { return null } })()
-  if (before === null) return from === '' ? to : undefined
+  let before: string
+  try {
+    before = readFileSync(path, 'utf8')
+  } catch {
+    return from === '' ? to : undefined
+  }
   if (from === '') return before === '' ? to : undefined
   const parts = before.split(from)
   return parts.length < 2 || (!all && parts.length > 2) ? undefined : parts.join(to)
@@ -278,11 +302,17 @@ function editResult(path: string, from: string, to: string, all: boolean): strin
 function savedOutput(session: string | undefined): string[] {
   if (!session || !/^[\w-]{8,64}$/.test(session)) return []
   const projects = join(homedir(), '.claude', 'projects')
-  try { return readdirSync(projects).map((d) => join(projects, d, session, 'tool-results')).filter((d) => existsSync(d)).map((d) => realpathSync(d)) } catch { return [] }
+  try {
+    return readdirSync(projects).map((d) => join(projects, d, session, 'tool-results')).filter((d) => existsSync(d)).map((d) => realpathSync(d))
+  } catch {
+    return []
+  }
 }
 
 class Outside extends Error {
-  constructor(readonly real: string) { super(`path escapes project root: ${real}`) }
+  constructor(readonly real: string) {
+    super(`path escapes project root: ${real}`)
+  }
 }
 
 // Which folder the person may be asked to allow for a path outside: its repository, else the folder it is in.
@@ -312,7 +342,8 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   // A server's own words about what a tool does are not trusted: every call is carded, and only where changes are.
   if (w.mcp && tool.startsWith(`mcp__${w.mcp}__`)) {
     const sent = JSON.stringify(input)
-    return sent.length > w.maxChars ? deny(`too long to show on the approval page (over ${w.maxChars} characters)`) : { kind: 'card', target: tool.slice(5), args: { arguments: sent } }
+    if (sent.length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters)`)
+    return { kind: 'card', target: tool.slice(5), args: { arguments: sent } }
   }
   const allowedKeys = Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
   if (!allowedKeys || !AGENT_TOOLS.includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed`)
@@ -335,8 +366,10 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     if (path === undefined ? typeof input.script !== 'string' || input.script.trim() === '' : input.script !== undefined || typeof path !== 'string' || path === '') return deny('pass either script or scriptPath, as text')
     if (typeof path === 'string') {
       // A plain file of the project or a named skill. A link out, a secret and .git are refused as for Read.
+      // A relative path counts from the folder Claude Code runs in; without that folder only an absolute path can be judged.
+      if (!isAbsolute(path) && !w.cwd) return deny('scriptPath must be absolute here')
       const top = realpathSync(resolve(w.root))
-      const real = realpathOfExisting(resolve(top, path), path)
+      const real = realpathOfExisting(resolve(w.cwd ?? top, path), path)
       const base = [top, ...(w.folders ?? []), ...(w.readRoots ?? [])].find((d) => isInside(d, real))
       if (!base || !statSync(resolveInProject(base, real, w.dataDir)).isFile()) return deny(`scriptPath must be a file inside the project or an allowed skill folder: ${path.slice(0, 120)}`)
     }
@@ -379,9 +412,11 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     const main = text(tool === 'WebFetch' ? 'url' : 'query')
     const args: CardArgs = {}
     for (const [k, v] of Object.entries(input)) {
+      // A list is shown joined, so its whole size is held to the same limit as a string.
       if (typeof v === 'string') args[k] = v
-      else if (Array.isArray(v) && v.every((d) => typeof d === 'string')) args[k] = v.join(',')
-      else return deny(`${k} must be text or a list of text`)
+      else if (Array.isArray(v) && v.length <= MAX_DOMAINS && v.every((d) => typeof d === 'string')) args[k] = v.join(',')
+      else return deny(`${k} must be text or a list of at most ${MAX_DOMAINS} texts`)
+      if (String(args[k]).length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters); split it into smaller steps`)
     }
     return main && (tool === 'WebSearch' || /^https?:\/\//i.test(main)) ? { kind: 'card', target: main.slice(0, 200), args } : deny(`${tool} needs ${tool === 'WebFetch' ? 'an http or https url' : 'a query'}`)
   }
@@ -427,8 +462,14 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
 /** The verdict on one tool call. Any failure to judge is a refusal. */
 export function decide(tool: string, input: unknown, w: Where): Verdict {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) return deny('the arguments are not an object')
-  try { return judge(tool, input as Record<string, unknown>, w) } catch (e) {
-    try { if (e instanceof Outside) return otherFolder(e.real, w) } catch { /* refused below */ }
+  try {
+    return judge(tool, input as Record<string, unknown>, w)
+  } catch (e) {
+    try {
+      if (e instanceof Outside) return otherFolder(e.real, w)
+    } catch {
+      /* refused below */
+    }
     return deny(e instanceof Error ? e.message : 'could not check the call')
   }
 }

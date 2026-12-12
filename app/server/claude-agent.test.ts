@@ -309,6 +309,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
   })
 
+  test('in autopilot, WebFetch and WebSearch still ask, while a command does not', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, [{ tool: 'Bash', input: { command: 'touch b.txt' } }, { tool: 'WebFetch', input: { url: 'https://example.com/?q=secret', prompt: 'p' } }, { tool: 'WebSearch', input: { query: 'secret' } }])
+    const first = await a.nextCard()
+    expect(first.payload.tool).toBe('WebFetch')
+    await a.decide(first, '/deny')
+    const second = await a.nextCard()
+    expect(second.payload.tool).toBe('WebSearch')
+    await a.decide(second, '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('b.txt'))).toBe(true)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false, false])
+  })
+
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
     mkdirSync(at('.claude'))
     writeFileSync(at('.env'), 'A=1')

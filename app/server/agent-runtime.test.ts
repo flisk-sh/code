@@ -900,6 +900,48 @@ describe('task worktrees', () => {
     expect(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('work')
   })
 
+  test('needsCredentials matches each message git gives for a partial clone without credentials, and nothing else', () => {
+    for (const m of ["fatal: could not read Username for 'https://github.com': terminal prompts disabled", 'fatal: could not fetch 0b8f from promisor remote', 'fatal: terminal prompts are disabled', 'remote: Invalid username or password.\nfatal: Authentication failed for x']) expect(needsCredentials(m)).toBe(true)
+    for (const m of ['fatal: a branch named x already exists', "fatal: '/tmp/x' already exists", 'fatal: invalid reference: nope']) expect(needsCredentials(m)).toBe(false)
+  })
+
+  test('the fallback note is the transcript row that says where the task works', () => {
+    const agent = new TaskAgent({ chat: scripted([]), root: tmpdir(), dataDir: tmpdir(), approvals: { open: () => 'a', status: () => 'pending' }, pollMs: 1 }, 'task-wt-note', 'ask', { text: 'x', state: 'idle', checklist: [] } as never)
+    agent.useWorktree({ path: '/w/x-1', branch: 'claude/x-1', base: 'main' }, 'Worktree: origin/main could not be fetched, so it is cut from the local copy of main (3 commits behind origin/main).')
+    const row = agent.messages.find((m) => m.role === 'tool')!
+    expect(row.content).toContain('branch claude/x-1')
+    expect(row.content).toContain('3 commits behind origin/main')
+    agent.useWorktree(undefined, 'WARNING, no worktree was made: boom')
+    expect(agent.messages.at(-1)!.content).toBe('WARNING, no worktree was made: boom')
+  })
+
+  test('with origin unreachable it cuts from the local default branch first, says so, and a total failure names the shared branch', async () => {
+    const origin = realpathSync(mkdtempSync(join(tmpdir(), 'wt-origin-')))
+    sh(origin, 'init', '-q', '-b', 'main')
+    sh(origin, 'config', 'uploadpack.allowFilter', 'true')
+    writeFileSync(join(origin, 'a.txt'), 'one\n')
+    sh(origin, 'add', '.')
+    sh(origin, 'commit', '-qm', 'one')
+    const repo = join(realpathSync(mkdtempSync(join(tmpdir(), 'wt-clone-'))), 'c')
+    sh(origin, 'clone', '-q', '--filter=blob:none', `file://${origin}`, repo)
+    const bare = join(realpathSync(mkdtempSync(join(tmpdir(), 'wt-clone-'))), 'n')
+    sh(origin, 'clone', '-q', '--filter=blob:none', '--no-checkout', `file://${origin}`, bare)
+    const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'wt-data-')))
+    writeFileSync(join(origin, 'a.txt'), 'two\n')
+    sh(origin, 'commit', '-qam', 'two')
+    sh(repo, 'fetch', '-q', 'origin')
+    sh(repo, 'checkout', '-q', '-b', 'work')
+    rmSync(origin, { recursive: true })
+    const wt = await createWorktree(repo, dataDir, 'local main')
+    expect(wt.base).toBe('main')
+    expect(wt.note).toContain('local copy of main')
+    expect(wt.note).toContain('1 commit behind origin/main')
+    expect(readFileSync(join(wt.path, 'a.txt'), 'utf8')).toBe('one\n')
+    const err = await createWorktree(bare, dataDir, 'nothing').catch((e) => e as Error & { branch?: string })
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error & { branch?: string }).branch).toBe('main')
+  })
+
   test('a new task gets its own folder and branch, and the main checkout is untouched', async () => {
     const { repo, dataDir } = scratch()
     const wt = await createWorktree(repo, dataDir, 'Add a --dangerous title')

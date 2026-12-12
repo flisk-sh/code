@@ -15,8 +15,9 @@ import { AgentError, createClaudeAgent } from './claude-agent'
 import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
 import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
-import { createPullRequests } from './pull-requests'
+import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines } from './routines'
+import { createBabysit, ghView } from './babysit'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
 import { startTerminal } from './terminal'
@@ -197,11 +198,30 @@ export function start(port = 0, deps: Deps = {}) {
   // A routine starts a normal task through the same routes the page uses, always in Co-pilot (ADR-144).
   const ask = async (method: string, path: string, body: unknown) => {
     const res = (await agent(new Request(`http://127.0.0.1${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })))!
-    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as { id?: string; error?: string } }
+    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as { id?: string; error?: string; code?: string } }
   }
+  // Babysit PRs (ADR-156) checks on the routines timer, under its process lock, and starts its fix turns through the same routes.
+  const taskOf = async (id: string) => ((await ask('GET', '/api/tasks')).body as { tasks?: { id: string; canStop?: boolean; pullRequests?: PullRequest[] }[] }).tasks?.find((t) => t.id === id)
+  const babysit = createBabysit({
+    dataDir,
+    projectRoot: deps.projectRoot ?? process.cwd(),
+    prsOf: async (task) => {
+      const t = await taskOf(task)
+      return t ? t.pullRequests ?? [] : null
+    },
+    view: (url) => ghView(url, deps.gh, deps.projectRoot ?? process.cwd()),
+    fix: async (w, message) => {
+      if ((await taskOf(w.task))?.canStop) return { retry: true }
+      const mode = await ask('POST', `/api/tasks/${w.task}/mode`, { mode: 'autopilot' })
+      if (!mode.ok) return { error: mode.body.code === 'autopilot-not-confirmed' ? 'Confirm Autopilot in Flisk Code to let Babysit fix this PR.' : mode.body.error ?? 'The task could not be switched to Autopilot.' }
+      // The turn can run for a long time; its end is the watch's next check, not a wait here.
+      return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then((sent) => (sent.ok ? {} : { error: sent.body.error ?? 'The message was not sent.' })) }
+    },
+  })
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
+    onTick: () => void babysit.tick(),
     projectRoot: deps.projectRoot ?? process.cwd(),
     fire: async (r) => {
       const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
@@ -249,7 +269,7 @@ export function start(port = 0, deps: Deps = {}) {
       }
       const routed = await agent(req)
       if (routed) return routed
-      const scheduled = await routines.handle(req)
+      const scheduled = (await routines.handle(req)) ?? (await babysit.handle(req))
       if (scheduled) return scheduled
       if (pathname === '/api/usage/refresh' && req.method === 'POST') {
         // Only when the person turned Claude (this computer) on; at most one a minute: each starts claude twice, none a turn.

@@ -497,6 +497,9 @@ describe('loadSkills', () => {
     const why: string[] = []
     expect(loadSkills('/loop 5m check', dir, (_, w) => why.push(w))).toBeNull()
     expect(why).toEqual([expect.stringContaining('Scheduled')])
+    why.length = 0
+    expect(loadSkills('/schedule daily', dir, (_, w) => why.push(w))).toBeNull()
+    expect(why).toEqual([expect.stringContaining('built-in /schedule cannot run here; use Scheduled')])
     const own = mkdtempSync(join(tmpdir(), 'skills-loop-'))
     mkdirSync(join(own, 'loop'))
     writeFileSync(join(own, 'loop', 'SKILL.md'), '# My loop')

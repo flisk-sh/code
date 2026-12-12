@@ -59,7 +59,7 @@ export interface AgentSession {
   /** The folder of the task's own worktree (ADR-146); absent when it works in the project folder. */
   workRoot?(): string | undefined
   /** Why the last turn stopped before it was done (a STOP_NOTES key), or absent. */
-  lastStop?(): string | undefined
+  stopReason?(): string | undefined
   /** Why the task cannot run in its folder (a lost or gone worktree), or absent. */
   worktreeError?(): string | undefined
   /** Removes that worktree. Null: done or nothing to do. `dirty`: uncommitted files, kept unless forced. */
@@ -108,6 +108,8 @@ export interface AgentRouteDeps {
   enhance?: (text: string) => Promise<string>
   /** Pull requests of a task (shown as the PR icon). Absent: none. */
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
+  /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
+  schedule?: (text: string) => string | void
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -198,7 +200,7 @@ function describeError(err: unknown): string {
 function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?: string) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.lastStop?.() ? { lastStop: t.session.lastStop() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -341,7 +343,26 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     } finally {
       task.turns--
     }
+    nameFromReply(task)
+    scheduleFromReply(task)
     return json(sum(task), 201)
+  }
+
+  // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.
+  function scheduleFromReply(task: TaskRecord): void {
+    if (!deps.schedule) return
+    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+    const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_]+(.+)$/gim)].slice(0, 3)
+    for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, ''))
+  }
+
+  // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
+  function nameFromReply(task: TaskRecord): void {
+    if (!task.session.setMeta || task.session.meta?.().title) return
+    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+    const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
+    const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
+    if (title) task.session.setMeta({ title })
   }
 
   // Fork and Pin name a message by its place in the transcript. Only what a person or the model said, never a step.

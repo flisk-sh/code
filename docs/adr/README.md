@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0156
+# ADR index: ADR-0101 to ADR-0157
 
 Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-12. The ADR files themselves are not edited by this index.
 
@@ -60,3 +60,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0154 | Claude acts on short replies and reads its own saved output | Accepted | [0154-claude-acts-on-short-replies-and-reads-its-saved-output.md](0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) |
 | 0155 | The production line cap goes from 16500 to 17000 | Accepted | [0155-prod-loc-cap-17000.md](0155-prod-loc-cap-17000.md) |
 | 0156 | Babysit PRs watches a task's own pull requests and starts fix turns until they are green | Accepted | [0156-babysit-prs.md](0156-babysit-prs.md) |
+| 0157 | The production line cap goes from 17000 to 17250 | Accepted | [0157-prod-loc-cap-17250.md](0157-prod-loc-cap-17250.md) |

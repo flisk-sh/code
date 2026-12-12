@@ -75,6 +75,21 @@ export function nextRun(s: Schedule, after: number): number {
   return d.getTime()
 }
 
+const LOOP = /^\s*\/loop\s+(?:every\s+)?(\d{1,3})\s*(minutes?|mins?|m|hours?|hrs?|h)\b[\s,:;.-]*([\s\S]+?)\s*$/i
+
+/** `/loop 5m check CI` or `/loop every 2 minutes, say hello`: a routine to make, or null for anything else.
+ *  Minutes below the shortest a routine can run are raised to it (`raised`); an interval a routine cannot hold is null. */
+export function parseLoop(text: string, at: number): { schedule: Schedule; prompt: string; raised: boolean } | null {
+  const hit = LOOP.exec(text)
+  if (!hit) return null
+  const n = Number(hit[1])
+  const prompt = hit[3]!.trim()
+  if (!prompt || n < 1) return null
+  if (/^h/i.test(hit[2]!)) return n === 1 ? { schedule: { every: 'hour', minute: new Date(at).getMinutes() }, prompt, raised: false } : null
+  if (n > 59) return null
+  return { schedule: { every: 'minutes', interval: Math.max(n, MIN_INTERVAL) }, prompt, raised: n < MIN_INTERVAL }
+}
+
 function clean(v: unknown): Routine | null {
   const r = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
   const schedule = parseSchedule(r.schedule)
@@ -282,5 +297,18 @@ export function createRoutines(deps: RoutineDeps) {
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
   }
 
-  return { handle, tick, stop: () => timer && clearInterval(timer) }
+  /** Makes a routine for a prompt unless one with the same prompt is already here (a skill that loops asks every run). */
+  function ensure(prompt: string, schedule: Schedule): { name: string; created: boolean } | null {
+    const same = state.routines.find((r) => r.prompt === prompt.trim() && !elsewhere(r))
+    if (same) return { name: same.name, created: false }
+    if (state.routines.length >= MAX_ROUTINES || prompt.length > MAX_MESSAGE_CHARS) return null
+    const at = now()
+    const made: Routine = { id: randomUUID(), name: prompt.trim().slice(0, 60), prompt: prompt.trim(), schedule, enabled: true, createdAt: at, anchor: at, ...(deps.projectRoot ? { project: deps.projectRoot } : {}) }
+    state.routines.push(made)
+    if (save()) return { name: made.name, created: true }
+    state.routines.pop()
+    return null
+  }
+
+  return { handle, tick, ensure, stop: () => timer && clearInterval(timer) }
 }

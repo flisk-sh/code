@@ -1,6 +1,6 @@
 ## Session naming
 
-Name every Claude Code session as soon as its goal is clear. Flisk Code has no rename tool for you (there is no `set_session_title` here), so put the title you suggest in your first reply and the person renames the task. Never leave "Side chat" or a pasted prompt as the title.
+Name every Claude Code session as soon as its goal is clear. Flisk Code has no rename tool for you (there is no `set_session_title` here), so put the title you suggest in your first reply as its own line `Suggested session title: <title>` (Flisk Code then names the task with it, unless the person already named it). Never leave "Side chat" or a pasted prompt as the title.
 
 Title: `<emoji> <Scope>: <verb> <object> [after/when <condition>] [(date)]`, about 8 words, one emoji.
 Short code (side-session `name`): `SCOPE_VERB_OBJECT`, uppercase, underscores, max 32 characters, max 4 tokens, scope first.

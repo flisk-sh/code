@@ -456,7 +456,7 @@ export class TaskAgent implements AgentSession {
     if (text) this.say({ role: 'tool', content: text })
   }
 
-  lastStop(): string | undefined {
+  stopReason(): string | undefined {
     return this.stopped
   }
 

@@ -256,8 +256,8 @@ test('find-in-thread: matches stay readable in the dark theme, the count is anno
     const m = css.match(new RegExp(`data-astryx-scheme="dark"\\]::highlight\\(${name}\\) \\{ background: rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\)`))
     expect(m).not.toBeNull()
     const [r, g, b, a] = m!.slice(1).map(Number)
-    const bg = [r, g, b].map((v) => v * a + 22 * (1 - a)) // over the dark page, #161616
-    const ratio = (lum([237, 237, 237]) + 0.05) / (lum(bg) + 0.05) // body text is #ededed
+    const bg = [r, g, b].map((v) => v * a + 38 * (1 - a)) // over the dark page, #262624
+    const ratio = (lum([250, 249, 245]) + 0.05) / (lum(bg) + 0.05) // body text is #faf9f5
     expect(ratio).toBeGreaterThanOrEqual(4.5)
   }
   const find = await Bun.file(new URL('./Find.tsx', import.meta.url)).text()

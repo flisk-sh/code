@@ -22,6 +22,7 @@ export const MAX_TARGETED = 40
 export function plan(files, { exists = existsSync, platform = process.platform } = {}) {
   // Typecheck and the budget run on every push from .githooks/pre-push itself, before this.
   const steps = []
+  if (files.some((f) => CODE.test(f))) steps.push({ name: 'invariants', cmd: ['bun', 'scripts/check-invariants.mjs'] })
   if (files.some((f) => BUNDLE_SRC.test(f))) {
     steps.push({ name: 'bundles are fresh', cmd: ['bun', 'scripts/build-astryx.mjs'] })
     steps.push({ name: 'bundles are committed', cmd: ['git', 'diff', '--exit-code', '--stat', '--', 'app/web'] })

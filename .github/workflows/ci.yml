@@ -32,6 +32,8 @@ jobs:
       - run: node scripts/check-budget.mjs --base origin/${{ github.event.repository.default_branch }}
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
+      # Ratchet: places that must agree, checked from the sources (scripts/check-invariants.mjs).
+      - run: node scripts/check-invariants.mjs
       # Ratchet: the committed bundles must be what the sources build to. A source edit without a rebuild fails here.
       - run: bun scripts/build-astryx.mjs
       - run: git diff --exit-code -- app/web

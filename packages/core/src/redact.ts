@@ -46,12 +46,13 @@ function keyPattern(knownKeys: readonly string[]): RegExp | null {
   return new RegExp(keys.map(escapeRegExp).join('|'), 'g')
 }
 
+// Flisk Code's own one-time, approvals and terminal links: whoever holds one can act as the person, so the secret goes even from typed text.
+export const maskOwnLinks = (s: string): string => s.replace(/(http:\/\/(?:127\.0\.0\.1|localhost):\d+\/[\w.-]*#)[0-9a-f]{32,}/g, `$1${MARKER}`)
+
 function redactOnce(text: string, keys: RegExp | null, guess: boolean): string {
-  let out = keys ? text.replace(keys, MARKER) : text
+  let out = maskOwnLinks(keys ? text.replace(keys, MARKER) : text)
   for (const shape of SHAPES) out = out.replace(shape, MARKER)
-  if (guess) {
-    for (const named of [SECRET_ASSIGN, URL_PASSWORD]) out = out.replace(named, (_m, head: string) => head + MARKER)
-  }
+  if (guess) for (const named of [SECRET_ASSIGN, URL_PASSWORD]) out = out.replace(named, (_m, head: string) => head + MARKER)
   return out.replace(BEARER, (_m, prefix: string) => prefix + MARKER)
 }
 

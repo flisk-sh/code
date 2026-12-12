@@ -188,10 +188,11 @@ export function createBabysit(deps: BabysitDeps) {
     w.why = problems[0]
     const ended = (end: { error?: string; retry?: boolean }) => {
       if (!find(w.id)) return
+      // Refused or cut off by a limit: no fix ran. Ask again later and later.
       if (end.retry) { w.seen = w.seen.filter((k) => k !== key); w.fixes-- }
-      w.step = 0
-      w.next = now() + 3 * MIN
-      w.state = end.error ? 'needs-you' : 'waiting'
+      else w.step = 0
+      w.next = now() + (end.retry ? delay(w.step++) : 3 * MIN)
+      w.state = end.error && !end.retry ? 'needs-you' : 'waiting'
       w.why = end.error ?? w.why
       save()
     }

@@ -11,7 +11,7 @@ import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packa
 import { isInside, linkedRoots, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
 import { redact } from '../../packages/core/src/redact'
-import type { Message } from '../../packages/core/src/session'
+import { INTERRUPTED, type Message } from '../../packages/core/src/session'
 import type { Mode } from '../../packages/core/src/gate'
 import type { ChecklistItem } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
@@ -73,13 +73,17 @@ export type StopWhy = 'timeout-idle' | 'timeout-cap' | 'stopped' | 'closed' | 'l
 const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
-const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
 // Claude Code takes its folders from the command line only: the run is ended and its session resumed with the new one.
 const REOPEN = 'reopening with the folder you allowed'
-// Returned by onLine when the answer is complete: the process gets a moment to exit by itself, then is ended without a failure.
+// Returned by onLine when the answer is complete and nothing runs in the background: the process gets a moment to exit by itself, then is ended without a failure.
 // Claude Code can stay alive after its result (a background command, a monitor), and the task would show as working for the whole timeout.
 const DONE = 'done'
 const RESULT_GRACE_MS = 3_000
+// After an answer that left something in the background, a follow-up has this long to start (stdout refreshes it). Then the
+// process is ended without a failure, and the background command with it. Returned by onLine: LINGER arms it, WORKING disarms it.
+const FOLLOW_UP_MS = 5 * 60_000
+const LINGER = 'linger'
+const WORKING = 'working'
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
@@ -120,6 +124,8 @@ export interface ClaudeTurn {
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
   halt?(): void
+  /** The turn ended before the prompt was sent, so the message goes with the next one. */
+  notSent?(): void
   /** Why this run ended early (Stop, a timeout, closing, the account limit). */
   stopped?(why: StopWhy): void
   /** Tokens one finished Claude run spent (a stopped or failed run too). */
@@ -141,6 +147,8 @@ export interface ClaudeOpts {
   capMs?: number
   /** Extra silence allowed past a command's own timeout before it counts as stuck. Default 1 minute. */
   marginMs?: number
+  /** Quiet time after an answer for a background follow-up to start. Default 5 minutes. */
+  followUpMs?: number
   /** The clock, for tests. */
   now?: () => number
   knownKeys?: () => readonly string[]
@@ -208,9 +216,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
   function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
-    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy }>((done) => {
+    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy; lingered: boolean }>((done) => {
       let failure: string | null = null
       let why: StopWhy | undefined
+      let quiet: ReturnType<typeof setTimeout> | undefined, lingered = false
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
@@ -228,17 +237,21 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (!children.delete(child)) return
         clearTimeout(idle)
         clearTimeout(hard)
+        clearTimeout(quiet)
         signal.removeEventListener('abort', onAbort)
         signalGroup(child, 'SIGTERM') // whatever a command left behind in the same group
         child.stdout?.destroy()
-        done({ code, failure, why })
+        done({ code, failure, why, lingered })
       }
       const feed = (line: string) => {
         if (failure !== null || line.trim() === '') return
         try {
           const reason = onLine(line)
           if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
-          else if (reason !== null) stop(reason)
+          else if (reason === LINGER || reason === WORKING) {
+            clearTimeout(quiet)
+            quiet = reason === LINGER ? setTimeout(() => ((lingered = true), kill(child)), o.followUpMs ?? FOLLOW_UP_MS) : undefined
+          } else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
         }
@@ -246,6 +259,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       child.stdout!.setEncoding('utf8')
       child.stdout!.on('data', (chunk: string) => {
         idle.refresh()
+        quiet?.refresh()
         buffer += chunk
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
@@ -356,6 +370,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let lastText = ''
     let unapproved = false
     let limited = false
+    let background = false // a background command, monitor or workflow was started: its follow-up comes after a result
     let rejectedAt: number | undefined
     const deadline = new Map<string, number>() // when a shell command's own timeout (and a margin) is over
     const running = new Set<string>() // subagents that have not answered yet
@@ -479,7 +494,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
         const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
         if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
-        return DONE
+        if (running.size === 0) return background ? LINGER : DONE
       }
       if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
       else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined
@@ -532,6 +547,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
             return 'a tool ran without an approval from Flisk Code'
           }
           settle(id)
+          // Only a call that ran can leave something behind to report later.
+          background ||= ran && (use?.name === 'Monitor' || use?.name === 'Workflow' || (use?.input as Event | undefined)?.run_in_background === true)
           // Without an allow the call never ran. With one it ran and failed.
           const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
           if (use?.name === 'Agent') {
@@ -557,7 +574,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           else t.say({ role: 'tool', ...row, ...(printed ? { detail: printed } : {}) })
         }
       }
-      return null
+      return WORKING
     }
 
     const off = server.register(token, {
@@ -596,12 +613,15 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
-    let problem: string | null = end.failure
+    // Silence after a good answer (waiting for background work) ends the turn; it is not a failure.
+    let problem: string | null = r?.subtype === 'success' && r.is_error !== true && (end.why === 'timeout-idle' || end.why === 'timeout-cap') ? null : end.failure
     if (problem === null && !r) problem = `Claude Code ended without an answer (exit ${end.code})`
     // A blocked prompt is reported as a success with no turns.
     else if (problem === null && r && (r.num_turns === 0 || r.is_error === true || r.subtype !== 'success')) problem = `Claude Code failed: ${said || String(r.subtype)}`
     if (problem === null) {
       if (said !== '' && said !== lastText.slice(0, 2000)) t.say({ role: 'assistant', content: said })
+      // Ending the process ends what it left in the background: said, so a promise to report back is not waited for.
+      if (end.lingered) t.say({ role: 'assistant', content: 'Flisk Code stopped waiting for a follow-up and ended Claude, with anything still running in the background. Send a message to check on it.' })
       return lastText || said
     }
     if (why) t.stopped?.(why)
@@ -624,6 +644,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const bin = locate()
     if (!bin) throw new AgentError(`Claude Code is not installed on this computer. Install it, run ${definition.signIn}, then try again.`)
     const stopped = () => {
+      t.notSent?.()
       t.say({ role: 'assistant', content: 'Stopped by you.' })
       return 'Stopped by you.'
     }
@@ -667,6 +688,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     } catch (e) {
       // Closed before anything ran: say it was closed, not that it failed.
       if (!closing) throw e
+      t.notSent?.()
       t.say({ role: 'assistant', content: INTERRUPTED })
       return INTERRUPTED
     } finally {

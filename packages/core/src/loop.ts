@@ -5,7 +5,7 @@
 import { decideCall, afterResult, schemasFor, CLEAN, TOOLS, type TaintState, type ToolDef } from './modes'
 import { textChars, type Msg, type Reply, type ToolCall, type ToolSpec } from './provider'
 
-export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[]; signal?: AbortSignal }) => Promise<Reply>
+export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[]; signal?: AbortSignal; onWait?: (ms: number) => void }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
 // `{ note }` is a refusal that says what to do instead; the note goes back to the model.
 export type Approve = (call: ToolCall) => Promise<boolean | { note: string; system?: true; expired?: true }>

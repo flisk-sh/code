@@ -261,3 +261,10 @@ test('an aborted signal cancels an in-flight request and is not retried', async 
   await expect(p).rejects.toThrow('stopped')
   expect(calls).toBe(1)
 })
+
+test('each rate-limit wait is announced before it is waited', async () => {
+  const order: string[] = []
+  const s = sequence([429, {}], [429, {}], [200, { choices: [{ message: { content: 'done' } }] }])
+  await chat({ ...base, fetch: s.f, onWait: (ms, kind) => order.push(`${kind} ${ms}`), sleep: async (ms) => { order.push(`slept ${ms}`) } })
+  expect(order).toEqual(['rate-limit 500', 'slept 500', 'rate-limit 1000', 'slept 1000'])
+})

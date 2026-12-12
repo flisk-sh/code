@@ -8,6 +8,7 @@ import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './route
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { toolLine } from '../../packages/core/src/claude-code'
+import { turnEnd } from './index'
 import { taskGit } from '../../packages/core/src/task-git'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -951,6 +952,17 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
+  test('a fix turn cut off by a rate limit is not counted as a fix', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [{ name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }] }), [URL2]: null })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    t.state.fix = { done: Promise.resolve({ error: 'The model provider is rate limiting this key', retry: true }) }
+    await t.tick()
+    await Bun.sleep(0)
+    expect(await t.get(id!)).toMatchObject({ state: 'waiting', fixes: 0, seen: [] })
+    t.done()
+  })
+
   test('a fix turn the task did not accept (busy, no key) is retried, not counted or marked as handed over', async () => {
     const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
     t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
@@ -1398,11 +1410,58 @@ describe('what a skill repeats lands on Scheduled', () => {
 
     const dir = mkdtempSync(join(tmpdir(), 'routines-ensure-'))
     const r = createRoutines({ dataDir: dir, fire: async () => ({}) })
-    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: true })
+    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toMatchObject({ name: 'check the PR', created: true })
     expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: false })
-    const list = await (await r.handle(new Request('http://x/api/routines')))!.json() as { routines: unknown[] }
-    expect(list.routines).toHaveLength(1)
+    const all = async () => ((await (await r.handle(new Request('http://x/api/routines')))!.json()) as { routines: { id: string }[] }).routines
+    expect(await all()).toHaveLength(1)
+    // A line in a reply leaves a paused routine paused. A typed /loop changes it, and its undo puts it back.
+    await r.handle(new Request(`http://x/api/routines/${(await all())[0]!.id}`, { method: 'POST', body: JSON.stringify({ enabled: false }) }))
+    r.ensure('check the PR', { every: 'minutes', interval: 5 })
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
+    const typed = r.ensure('check the PR', { every: 'minutes', interval: 5 }, true)!
+    expect((await all())[0]).toMatchObject({ enabled: true, schedule: { interval: 5 } })
+    typed.undo!()
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
     r.stop()
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('the reply that names a task or schedules it can be any reply of the turn', () => {
+  const early = 'Suggested session title: Fix the parser → PARSER_FIX\nSchedule: every 10 minutes: check the PR'
+  const run = async (fail: boolean) => {
+    let title: string | undefined
+    const seen: string[] = []
+    const { call, sessions } = setup({
+      schedule: (t) => { seen.push(t) },
+      runTurn: async (id) => {
+        for (const content of [early, 'Done.']) sessions.get(id)!.append({ role: 'assistant', content })
+        if (fail) throw new Error('429')
+      },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    return { title, seen }
+  }
+
+  test.each([false, true])('failed turn: %s', async (fail) => {
+    expect(await run(fail)).toEqual({ title: 'Fix the parser', seen: ['every 10 minutes: check the PR'] })
+  })
+})
+
+describe('how a turn the server started really ended', () => {
+  test('a limit or a refusal is asked again; a stop or a failure is not success', () => {
+    expect(turnEnd({ ok: true, body: { ended: 'ok' } })).toEqual({})
+    expect(turnEnd({ ok: false, body: { error: 'limited', code: 'turn-failed', detail: { kind: 'rate-limit' } } })).toEqual({ error: 'limited', retry: true })
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'busy' } }).retry).toBe(true)
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'turn-failed' } }).retry).toBe(false)
+    expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'limit' } }).retry).toBe(true)
+    expect(turnEnd({ ok: true, body: { ended: 'halted', cancelled: true } })).toEqual({ error: 'You stopped the turn.' })
+    expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'timeout-idle' } }).error).toContain('timeout-idle')
   })
 })

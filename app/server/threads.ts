@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Goal } from '../../packages/core/src/goal'
 import { writeAtomic } from '../../packages/core/src/journal'
-import type { Message } from '../../packages/core/src/session'
+import { INTERRUPTED, type Message } from '../../packages/core/src/session'
 import { checkMessages } from '../../packages/core/src/session-store'
 
 export interface Thread {
@@ -81,7 +81,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         })
         const ended = new Set(messages.filter((m) => m.done).map((m) => m.parent))
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
-        messages.push({ role: 'assistant', content: 'Flisk Code closed while this was running. Send a message to continue.' })
+        messages.push({ role: 'assistant', content: `${INTERRUPTED} Send a message to continue.` })
       }
       out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {

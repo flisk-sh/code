@@ -3,12 +3,12 @@
 const START = String.raw`(?:^Ran |^|[;&|(\n]\s*|-l?c ['"]?)(?:\w+=\S*\s+)*`
 const GIT = String.raw`git(?:\s+-C\s+\S+)?\s+`
 const OWN = new RegExp(
-  `${START}(?:(gh\\s+pr\\s+create)\\b|${GIT}(?:worktree\\s+add\\b[^;&|\\n]*?\\s-[bB]|checkout\\s+-[bB]|switch\\s+(?:-[cC]|--create)|push(?:\\s+-[\\w-]+)*\\s+[\\w.-]+(?:\\s+-[\\w-]+)*)\\s+(?:[\\w./-]*:)?([\\w./-]+))`,
+  `(?:${START}gh\\s+pr\\s+create\\b|\\bgh\\s+pr\\s+create(?=\\s+-)|${START}${GIT}(?:worktree\\s+add\\b[^;&|\\n]*?\\s-[bB]|checkout(?:\\s+-[\\w-]+)*?\\s+-[bB]|switch(?:\\s+-[\\w-]+)*?\\s+(?:-[cC]|--create)|push(?:\\s+-[\\w-]+)*\\s+[\\w.-]+(?:\\s+-[\\w-]+)*)\\s+(?:[\\w./-]*:)?([\\w./-]+))`,
   'g',
 )
 export const TRUNK: ReadonlySet<string> = new Set(['main', 'master', 'HEAD', ''])
 
-const marks = (text: string) => [...text.matchAll(OWN)].map((m) => ({ creates: Boolean(m[1]), branch: m[2], said: m[0].replace(/^(Ran |[;&|(\s]+|-l?c ['"]?)/, '').replace(/\s+/g, ' ') }))
+const marks = (text: string) => [...text.matchAll(OWN)].map((m) => ({ creates: /gh\s+pr\s+create$/.test(m[0]), branch: m[1], said: m[0].replace(/^(Ran |[;&|(\s]+|-l?c ['"]?)/, '').replace(/\s+/g, ' ') }))
 
 /** A command as its row shows it: one line of at most 200 characters, then any step above that the cut or the join hid. */
 export function commandLine(command: string): string {
@@ -30,7 +30,9 @@ export function taskGit(rows: readonly { role: string; content: string; detail?:
   const urls = new Set<string>()
   for (const row of rows) {
     if (row.role !== 'tool' || !row.content.startsWith('Ran ')) continue
-    for (const m of marks(row.content)) {
+    // The row holds "Ran " and at most 200 characters of the command: the word the cut fell in is not a name.
+    const text = row.content.length >= 204 ? row.content.slice(0, 204).replace(/\S+$/, '') + row.content.slice(204) : row.content
+    for (const m of marks(text)) {
       if (m.creates) for (const [, url] of (row.detail ?? '').matchAll(/^\s*(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)\s*$/gm)) urls.add(url!)
       if (m.branch && !TRUNK.has(m.branch)) {
         branches.delete(m.branch)

@@ -8,6 +8,7 @@ import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './route
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { toolLine } from '../../packages/core/src/claude-code'
+import { taskGit } from '../../packages/core/src/task-git'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
@@ -1271,6 +1272,21 @@ describe('pull requests in the task summary', () => {
     await settle()
     const t = await list(call)
     expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine']])
+  })
+
+  test('flags before -b, and a gh pr create whose line break an older row lost, still count', () => {
+    const url = 'https://github.com/o/r/pull/203'
+    expect(taskGit([
+      { role: 'tool', content: 'Ran cd /w && git checkout -q -b claude/a origin/main' },
+      { role: 'tool', content: 'Ran git switch --quiet -c claude/b' },
+      { role: 'tool', content: 'Ran git push -q -u origin HEAD 2>&1 | tail -3 gh pr create --repo o/r --fill', detail: `${url}\n` },
+      { role: 'tool', content: 'Ran grep -r "gh pr create" docs', detail: 'https://github.com/o/r/pull/3' },
+    ])).toEqual({ branches: ['claude/a', 'claude/b'], urls: [url] })
+  })
+
+  test('a branch name cut in half by the row\'s 200 characters is not a branch', () => {
+    const content = `Ran ${`echo ${'x'.repeat(160)} && git checkout -b claude/code-fix-the-thing`.slice(0, 200)}`
+    expect(taskGit([{ role: 'tool', content }]).branches).toEqual([])
   })
 
   test('without gh an opened pull request still shows, with no state, and nothing fails', async () => {

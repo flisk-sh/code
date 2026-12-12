@@ -1322,3 +1322,26 @@ describe('/loop and the suggested session title', () => {
     expect(title).toBe('My own name')
   })
 })
+
+describe('what a skill repeats lands on Scheduled', () => {
+  test('a Schedule line in a reply is handed on, and a routine for the same prompt is made once', async () => {
+    const seen: string[] = []
+    const { call, sessions } = setup({
+      schedule: (t) => { seen.push(t) },
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Watching.\n\nSchedule: every 10 minutes: check the PR\nnot a line' }) },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: '/pr-fast-lane' })
+    expect(seen).toEqual(['every 10 minutes: check the PR'])
+    expect(parseLoop(`/loop ${seen[0]}`, 0)).toMatchObject({ schedule: { every: 'minutes', interval: 10 }, prompt: 'check the PR' })
+
+    const dir = mkdtempSync(join(tmpdir(), 'routines-ensure-'))
+    const r = createRoutines({ dataDir: dir, fire: async () => ({}) })
+    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: true })
+    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: false })
+    const list = await (await r.handle(new Request('http://x/api/routines')))!.json() as { routines: unknown[] }
+    expect(list.routines).toHaveLength(1)
+    r.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+})

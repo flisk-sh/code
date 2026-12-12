@@ -172,6 +172,7 @@ export function start(port = 0, deps: Deps = {}) {
     },
   })
   const agent = createAgentRoutes({
+    schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l) routines.ensure(l.prompt, l.schedule) },
     openSession: runtime.openSession,
     restore: runtime.restore,
     fork: runtime.fork,

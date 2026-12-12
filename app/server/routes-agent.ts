@@ -119,6 +119,8 @@ interface TaskRecord {
   stopped?: boolean
   goal: Goal
   readonly session: AgentSession
+  /** Why the task has no worktree of its own although one was asked for; it works in the shared project folder. */
+  worktreeError?: string
 }
 
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }

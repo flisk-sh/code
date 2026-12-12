@@ -1646,6 +1646,7 @@ export function App() {
               {fit < 4 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
               {!agent.lost && agent.active?.canStop && <Tooltip content="Stop this task (Esc)"><Button label="Stop" variant="ghost" size="sm" isIconOnly className="s20-topbar-stop" icon={<Icon icon={StopCircleIcon} size="sm" />} onClick={agent.stop} /></Tooltip>}
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
+              {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 5 && <BranchChip agent={agent} />}
               <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { share: shareTask, report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>

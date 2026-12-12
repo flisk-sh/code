@@ -45,6 +45,7 @@ export function toTask(summary) {
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
     ...(Array.isArray(summary?.pullRequests) && summary.pullRequests.length ? { pullRequests: summary.pullRequests } : {}),
     ...(summary?.cancelled === true ? { cancelled: true } : {}),
+    ...(typeof summary?.worktreeError === 'string' ? { worktreeError: summary.worktreeError } : {}),
     // The task's own git worktree: { path, name, branch, base, detached?, missing?, shared? }.
     ...(summary?.worktree && typeof summary.worktree === 'object' ? { worktree: summary.worktree } : {}),
   }

@@ -85,8 +85,13 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   // folder does not. Lazy fetch is off so a missing file fails at once instead of asking origin again.
   if (needsCredentials(r.reason)) {
     for (const from of new Set([base.replace(/^origin\//, ''), 'HEAD'])) {
+      if (from === base) continue // the first try already cut from it
       const again = await runGit(repo, [...GUARD, 'worktree', 'add', '--no-track', '-B', branch, path, from], 20_000, { GIT_NO_LAZY_FETCH: '1' })
-      if (again.ok) return { path: realpathSync(path), branch, base: from, note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from}, which may be out of date. Your checkout and its changes are not touched.` }
+      if (!again.ok) continue
+      // How far the local copy is behind what this machine last saw of origin: local refs only, no fetch.
+      const behind = from === 'HEAD' ? '' : await git(repo, 'rev-list', '--count', `${from}..origin/${from}`).then((c) => (c.ok ? c.stdout.trim() : ''))
+      const age = behind && behind !== '0' ? `${behind} commit${behind === '1' ? '' : 's'} behind origin/${from}` : 'possibly out of date'
+      return { path: realpathSync(path), branch, base: from, note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.` }
     }
   }
   throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })

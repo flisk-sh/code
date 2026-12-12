@@ -1138,7 +1138,7 @@ function EnvironmentPopover({ agent }) {
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
     ...(agent.active?.worktree ? [{ icon: FolderIcon, label: `Worktree: ${agent.active.worktree.name}` }] : []),
-    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
+    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.active?.madeBranch ? agent.active.madeBranch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
@@ -1228,9 +1228,9 @@ export function Details({ agent, onOpen }) {
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
         <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
-        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
+        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
         {prs.map((pr) => (
-          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? (pr.own ? `Found by this task's own branch ${pr.branch}. ${pr.title}` : `Found by the checkout's branch ${pr.branch}, not necessarily this task's. ${pr.title}`) : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
+          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
         {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}

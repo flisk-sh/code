@@ -1,6 +1,7 @@
 // Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import { commandLine } from '../../packages/core/src/task-git'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
 import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
@@ -47,7 +48,7 @@ type WireCall = { id: string; function: { name: string; arguments: string } }
 
 function targetOf(args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>
-  return String(Array.isArray(a.argv) ? a.argv.join(' ') : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))).replace(/\s+/g, ' ').slice(0, 200)
+  return commandLine(String(Array.isArray(a.argv) ? a.argv.join(' ') : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))))
 }
 
 // The transcript says what each call did, in the same words for every model. The model history keeps the raw result.

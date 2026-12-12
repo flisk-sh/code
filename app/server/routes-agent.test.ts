@@ -7,6 +7,7 @@ import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
+import { toolLine } from '../../packages/core/src/claude-code'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
@@ -1213,11 +1214,12 @@ describe('pull requests in the task summary', () => {
   const list = async (call: ReturnType<typeof setup>['call']) => ((await (await call('/api/tasks')).json()) as { tasks: { pullRequests?: { url: string; state?: string }[] }[] }).tasks[0]
   afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
-  test('finds the pull requests of the branch and of links the task printed, with their state', async () => {
-    const { dir, bin } = repo('feat', `case "$2" in list) [ "$4" = feat ] && echo '[{"url":"https://github.com/o/r/pull/5","number":5,"state":"OPEN","title":"T"}]' ;; view) echo '{"url":"'$3'","number":9,"state":"MERGED","title":"U"}' ;; esac`)
+  test('finds the pull requests of a branch the task made and of the ones it opened, with their state', async () => {
+    const { dir, bin } = repo('main', `case "$2" in list) [ "$4" = feat ] && echo '[{"url":"https://github.com/o/r/pull/5","number":5,"state":"OPEN","title":"T"}]' ;; view) echo '{"url":"'$3'","number":9,"state":"MERGED","title":"U"}' ;; esac`)
     const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
     const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
-    sessions.get(made.id)!.append({ role: 'tool', content: 'created https://github.com/o/r/pull/9 and see https://github.com/o/r/pull/9.' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran git switch -c feat' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran gh pr create --fill', detail: 'https://github.com/o/r/pull/9' })
     await call('/api/tasks')
     await settle()
     await call('/api/tasks') // the page asks again every few seconds: the branch is known now
@@ -1225,6 +1227,37 @@ describe('pull requests in the task summary', () => {
     const t = await list(call)
     expect(t.pullRequests?.map((p) => [p.url, p.state])).toEqual([['https://github.com/o/r/pull/5', 'open'], ['https://github.com/o/r/pull/9', 'merged']])
     expect(t.pullRequests?.map((p) => (p as { branch?: string }).branch)).toEqual(['feat', undefined]) // says which branch it looked up
+  })
+
+  // The incident: a task read an ADR full of PR links while the shared checkout sat on another task's branch.
+  test('ratchet: links the task only read or mentioned, and the shared checkout\'s branch, are not the task\'s pull requests', async () => {
+    const { dir, bin } = repo('fix/someone-else', `case "$2" in list) echo '[{"url":"https://github.com/o/r/pull/1","state":"OPEN"}]' ;; esac`)
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    const url = (n: number) => `https://github.com/o/r/pull/${n}`
+    for (const row of [
+      { role: 'tool' as const, content: 'Ran cat docs/adr.md', detail: `[#165](${url(165)}) [#2840](${url(2840)})` },
+      { role: 'tool' as const, content: 'Ran gh pr list', detail: url(2) },
+      { role: 'tool' as const, content: 'Ran grep -r "gh pr create" docs', detail: url(3) },
+      { role: 'tool' as const, content: 'Not done: Bash gh pr create (denied)', detail: url(4) },
+      { role: 'assistant' as const, content: `Related: ${url(5)}` },
+    ]) sessions.get(made.id)!.append(row)
+    for (let i = 0; i < 2; i++) { await call('/api/tasks'); await settle() }
+    const t = (await list(call)) as { pullRequests?: unknown; madeBranch?: string }
+    expect([t.pullRequests, t.madeBranch]).toEqual([undefined, undefined])
+  })
+
+  test('the branch a task made is found, also past the 200 characters a command line is cut to', async () => {
+    const { dir, bin } = repo('main', 'true')
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    const command = `echo ${'x'.repeat(300)}\ngit worktree add -b claude/mine /tmp/pr origin/main\ngit push -u origin claude/mine && gh pr create --fill`
+    const row = toolLine('Bash', { command }, dir)
+    expect(row).toContain('gh pr create')
+    sessions.get(made.id)!.append({ role: 'tool', content: row, detail: 'https://github.com/o/r/pull/8' })
+    await call('/api/tasks')
+    const t = (await list(call)) as { pullRequests?: { url: string }[]; madeBranch?: string }
+    expect([t.madeBranch, t.pullRequests?.map((p) => p.url)]).toEqual(['claude/mine', ['https://github.com/o/r/pull/8']])
   })
 
   test('a task with its own worktree is looked up by that folder\'s branch, not the checkout\'s', async () => {
@@ -1237,14 +1270,14 @@ describe('pull requests in the task summary', () => {
     await call('/api/tasks')
     await settle()
     const t = await list(call)
-    expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch, (p as { own?: boolean }).own])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine', true]])
+    expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine']])
   })
 
-  test('without gh the printed links still show, with no state, and nothing fails', async () => {
+  test('without gh an opened pull request still shows, with no state, and nothing fails', async () => {
     const { dir } = repo('feat', 'true')
     const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: join(dir, 'no-such-gh') }).for })
     const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
-    sessions.get(made.id)!.append({ role: 'assistant', content: 'PR: https://github.com/o/r/pull/3' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran gh pr create', detail: 'https://github.com/o/r/pull/3' })
     await call('/api/tasks')
     await settle()
     expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/3', number: 3 }])

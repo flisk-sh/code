@@ -69,7 +69,7 @@ export function pullRequestLinks(task) {
     const num = (typeof item === 'object' && item?.number) || url.pathname.match(/\/pull\/(\d+)\/?$/)?.[1]
     const title = typeof item === 'object' && typeof item?.title === 'string' ? item.title : ''
     const branch = typeof item === 'object' && typeof item?.branch === 'string' ? item.branch : ''
-    out.push({ url: url.href, label: num ? `#${num}` : 'PR', title: title || `Open pull request ${num ? `#${num}` : url.href}`, ...(branch ? { branch } : {}), ...(item?.own === true ? { own: true } : {}) })
+    out.push({ url: url.href, label: num ? `#${num}` : 'PR', title: title || `Open pull request ${num ? `#${num}` : url.href}`, ...(branch ? { branch } : {}) })
   }
   return out
 }

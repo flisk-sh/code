@@ -1,28 +1,25 @@
-// Pull requests of a task, for the PR icon in the task list and the task details. The task's branch is its own worktree's, else the project's
-// current branch (tasks without a worktree share the project's checkout): `gh pr list --head <branch>` finds its pull requests. Pull
-// request links the task itself printed are looked up with `gh pr view`. Answers come from a cache and are filled in
+// Pull requests of a task, for the PR icon in the task list and the task details. Only what is the task's own counts
+// (task-git.ts): `gh pr list --head <branch>` for its worktree's branch and the branches it made or pushed, and the links
+// `gh pr create` printed, looked up with `gh pr view`. Never the shared checkout's branch. Answers come from a cache and are filled in
 // the background, so a request never waits on gh; the page asks again every few seconds. A missing or logged-out gh
-// fails quietly: links the task printed still show, without a state. The agent can write in a task's worktree, which
+// fails quietly: links the task opened still show, without a state. The agent can write in a task's worktree, which
 // shares .git/config with the project, so git here runs with the git panel's GUARD config and gh gets it as environment.
 import { spawn } from 'node:child_process'
 import { childEnv } from '../../packages/core/src/env'
 import { GUARD, GUARD_ENV, runGit } from '../../packages/core/src/git'
+import { taskGit, TRUNK, type TaskGit } from '../../packages/core/src/task-git'
 
 export interface PullRequest {
   url: string
   number?: number
   state?: 'open' | 'merged' | 'closed'
   title?: string
-  /** The checkout branch this was found by (`gh pr list --head`); absent for links the task printed. */
+  /** The task's branch this was found by (`gh pr list --head`); absent for links `gh pr create` printed. */
   branch?: string
-  /** Found by the branch of the task's own worktree, so it is this task's. */
-  own?: boolean
 }
 
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
-const PR_ONE = new RegExp(`^${PR_URL.source}$`)
+const PR_ONE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
 const FIELDS = 'url,number,state,title'
-const TRUNK = new Set(['main', 'master', 'HEAD', ''])
 
 export function run(bin: string, args: string[], cwd: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -54,7 +51,7 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
   const gh = o.gh ?? 'gh'
   const ttl = o.ttlMs ?? 60_000
   const cache = new Map<string, { at: number; value: PullRequest[]; busy: boolean }>()
-  const seen = new Map<string, { n: number; urls: string[] }>() // per task: links printed so far
+  const seen = new Map<string, { n: number } & TaskGit>() // per task: what it did so far
 
   // The cached answer. A stale or missing one starts a refresh; a failure keeps the old answer.
   function cached(key: string, load: () => Promise<PullRequest[] | null>): PullRequest[] {
@@ -68,7 +65,7 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
   }
   const list = (out: string | null) => (out === null ? null : (JSON.parse(out) as unknown[]).map(parse).filter((p): p is PullRequest => p !== null))
 
-  // The branch checked out in `dir`: the project's, or a task's own worktree.
+  // The branch checked out in a task's own worktree.
   function branch(dir: string): string {
     const b = cached(`branch:${dir}`, async () => {
       const r = await runGit(dir, [...GUARD, 'rev-parse', '--abbrev-ref', 'HEAD'], 8000)
@@ -78,21 +75,22 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
   }
 
   return {
-    /** The pull requests of a task: those of the project's branch and the links the task printed. */
+    /** The pull requests of a task's own branches, and the ones it opened. */
     for(taskId: string, messages: readonly { role: string; content: string; detail?: string }[], dir = o.repo): PullRequest[] {
       let s = seen.get(taskId)
       // A command's output (`gh pr create` prints the link) is kept in `detail`, added to its row when it ends, so the key counts it too.
       const n = messages.reduce((a, m) => a + 1 + (m.detail?.length ?? 0), 0)
       if (!s || s.n !== n) {
-        const urls = new Set<string>()
-        for (const m of messages) if (m.role !== 'user') for (const u of `${m.content}\n${m.detail ?? ''}`.match(PR_URL) ?? []) urls.add(u)
-        s = { n, urls: [...urls].slice(-10) }
+        const did = taskGit(messages)
+        s = { n, branches: did.branches.slice(-3), urls: did.urls.slice(-10) }
         seen.set(taskId, s)
       }
-      const b = branch(dir)
-      const found = b ? cached(`head:${dir}:${b}`, async () => list(await run(gh, ['pr', 'list', '--head', b, '--state', 'all', '--limit', '5', '--json', FIELDS], dir))) : []
+      const own = dir === o.repo ? '' : branch(dir)
       const out = new Map<string, PullRequest>()
-      for (const p of found) out.set(p.url, { ...p, branch: b, ...(dir !== o.repo ? { own: true } : {}) })
+      for (const b of new Set([own, ...s.branches])) {
+        const found = b ? cached(`head:${dir}:${b}`, async () => list(await run(gh, ['pr', 'list', '--head', b, '--state', 'all', '--limit', '5', '--json', FIELDS], dir))) : []
+        for (const p of found) out.set(p.url, { ...p, branch: b })
+      }
       for (const url of s.urls) {
         const [p] = cached(`url:${url}`, async () => list(`[${(await run(gh, ['pr', 'view', url, '--json', FIELDS], o.repo)) ?? 'null'}]`))
         if (!out.has(url)) out.set(url, p ?? { url, number: Number(url.split('/').pop()) })

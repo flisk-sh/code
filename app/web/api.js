@@ -45,6 +45,8 @@ export function toTask(summary) {
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
     ...(Array.isArray(summary?.pullRequests) && summary.pullRequests.length ? { pullRequests: summary.pullRequests } : {}),
     ...(summary?.cancelled === true ? { cancelled: true } : {}),
+    // The branch the task itself last created or pushed, not the one the shared checkout is on.
+    ...(typeof summary?.madeBranch === 'string' ? { madeBranch: summary.madeBranch } : {}),
     ...(typeof summary?.worktreeError === 'string' ? { worktreeError: summary.worktreeError } : {}),
     // The task's own git worktree: { path, name, branch, base, detached?, missing?, shared? }.
     ...(summary?.worktree && typeof summary.worktree === 'object' ? { worktree: summary.worktree } : {}),

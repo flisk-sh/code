@@ -366,6 +366,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-152](docs/adr/0152-editable-pre-prompt.md) Every task gets an editable pre-prompt, by default the session-naming rules (proposed)
 - [ADR-153](docs/adr/0153-agent-api-and-mcp.md) An agent key and an MCP that drive tasks, in Co-pilot only (accepted)
 - [ADR-154](docs/adr/0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) Claude acts on short replies and reads its own saved output (accepted)
+- [ADR-155](docs/adr/0155-prod-loc-cap-17000.md) The production line cap goes from 16500 to 17000 (accepted)
 
 </details>
 

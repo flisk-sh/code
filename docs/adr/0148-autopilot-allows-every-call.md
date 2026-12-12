@@ -4,6 +4,8 @@
 **Date:** 2026-12-09
 **Supersedes:** the exceptions in ADR-126 point 4, and ADR-113, ADR-128, ADR-133 and ADR-135 for tasks in Autopilot.
 
+**Amended (2026-12-12):** Claude's `WebFetch` and `WebSearch` are the one exception to point 1: they always get a card, because an address or query can carry data out. See ADR-130.
+
 ## Context
 
 The owner switched a task to Autopilot and was still asked for approval, again and again. Autopilot is meant to mean "do not ask". The cards came from exceptions: `web_fetch`, a workflow script, connector calls, the person's own MCP server, another folder, and a task that had loaded a remote skill or touched web content or another folder (it stayed on asking for the rest of the task).

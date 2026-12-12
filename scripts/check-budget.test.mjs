@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -233,8 +233,14 @@ const names = (steps) => steps.map((s) => s.name)
 const cmdOf = (steps, prefix) => steps.find((s) => s.name.startsWith(prefix))?.cmd
 
 describe('pre-push plan', () => {
-  test('every push gets typecheck and the budget, nothing else for a docs change', () => {
-    expect(names(plan(['docs/adr/0001.md'], { exists: tree() }))).toEqual(['typecheck', 'budget'])
+  test('a docs-only change adds nothing to the hook\'s own typecheck and budget', () => {
+    expect(names(plan(['docs/adr/0001.md'], { exists: tree() }))).toEqual([])
+  })
+
+  test('the hook itself still runs typecheck and the budget on every push', () => {
+    const hook = readFileSync(join(fileURLToPath(new URL('..', import.meta.url)), '.githooks/pre-push'), 'utf8')
+    expect(hook).toContain('\nbun run typecheck\n')
+    expect(hook).toContain('\nnode scripts/check-budget.mjs --base origin/main\n')
   })
 
   test('a source change runs its own test file, and a changed test runs itself', () => {

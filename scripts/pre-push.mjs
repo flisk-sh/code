@@ -20,10 +20,8 @@ export const MAX_TARGETED = 40
  * `exists(path)` says whether a file is in the tree; `platform` is process.platform.
  */
 export function plan(files, { exists = existsSync, platform = process.platform } = {}) {
-  const steps = [
-    { name: 'typecheck', cmd: ['bun', 'run', 'typecheck'] },
-    { name: 'budget', cmd: ['node', 'scripts/check-budget.mjs', '--base', 'origin/main'] },
-  ]
+  // Typecheck and the budget run on every push from .githooks/pre-push itself, before this.
+  const steps = []
   if (files.some((f) => BUNDLE_SRC.test(f))) {
     steps.push({ name: 'bundles are fresh', cmd: ['bun', 'scripts/build-astryx.mjs'] })
     steps.push({ name: 'bundles are committed', cmd: ['git', 'diff', '--exit-code', '--stat', '--', 'app/web'] })

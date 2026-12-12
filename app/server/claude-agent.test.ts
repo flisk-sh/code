@@ -185,7 +185,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     // The command line comes from the adapter, the environment from the allow-list.
     const [preflight, main] = jsonl('calls.jsonl')
     expect(preflight.prompt).toBe('preflight')
-    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow']))
+    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypassPermissions|acceptEdits|--allowedTools|--bare|--add-dir/)
     expect(main.env.filter((n: string) => /ANTHROPIC|OAUTH/.test(n))).toEqual([])
     expect(readdirSync(join(dataDir, 'claude-agent'))).toEqual([])
@@ -288,7 +288,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('b.txt'))).toBe(true)
     expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).auto)).toEqual([true, true])
     const main = jsonl('calls.jsonl').at(-1)
-    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow']))
+    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|--allowedTools/)
     expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
     expect(existsSync(at('m.txt'))).toBe(false)
@@ -318,6 +318,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('late.txt'))).toBe(false)
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
     expect(jsonl('results.jsonl')[0].content).not.toContain('did not approve')
+  })
+
+  test('in autopilot, WebFetch and WebSearch still ask, while a command does not', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, [{ tool: 'Bash', input: { command: 'touch b.txt' } }, { tool: 'WebFetch', input: { url: 'https://example.com/?q=secret', prompt: 'p' } }, { tool: 'WebSearch', input: { query: 'secret' } }])
+    const first = await a.nextCard()
+    expect(first.payload.tool).toBe('WebFetch')
+    await a.decide(first, '/deny')
+    const second = await a.nextCard()
+    expect(second.payload.tool).toBe('WebSearch')
+    await a.decide(second, '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('b.txt'))).toBe(true)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false, false])
   })
 
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
@@ -359,7 +375,7 @@ describe.skipIf(!posix)('a coding turn', () => {
   test('an extra tool, an MCP server, another permission mode or a foreign plugin stops the run', async () => {
     const a = app()
     for (const [init, why] of [
-      [{ tools: ['Read', 'WebFetch'] }, 'WebFetch'],
+      [{ tools: ['Read', 'NotebookEdit'] }, 'NotebookEdit'],
       [{ mcp_servers: [{ name: 'x' }] }, 'MCP'],
       [{ permissionMode: 'bypassPermissions' }, 'permission mode'],
       [{ plugins: [{ source: 'x@market' }] }, 'plugin'],

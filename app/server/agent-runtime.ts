@@ -857,7 +857,9 @@ export class TaskAgent implements AgentSession {
   private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
-    if (this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
+    // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
+    const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'
+    if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
     // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.

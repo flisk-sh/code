@@ -4,6 +4,8 @@
 **Date:** 2026-12-07
 **Amends:** ADR-125
 
+**Superseded in part (2026-12-12):** point 2 no longer holds for background. Background subagents (`run_in_background`) are allowed; worktree isolation still is not. The tools they call are judged per call, exactly as in the foreground, so a background `Bash` or `Monitor` still gets its card or the read-only check. `Workflow` also accepts `scriptPath`: the real path (links resolved, relative paths counted from the folder Claude Code runs in) must be a plain file inside the project or an allowed skill folder, and secrets and `.git` are refused. Saved workflows stay refused. `WebFetch` and `WebSearch` are offered and always carded, also in Autopilot (amends ADR-148 point 1).
+
 ## Context
 
 "Claude (this computer)" was started with six tools and no way to run subagents, so skills that fan work out could not, and the thread had nothing to show.

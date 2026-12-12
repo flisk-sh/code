@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRoutines, nextRun, parseSchedule, type Routine } from './routines'
+import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
 import { assess, createBabysit, parseView, type BabysitDeps, type BabysitPr } from './babysit'
 import { agentApi } from './agent-api'
 
@@ -1292,5 +1292,33 @@ describe('saved pictures (ADR-141)', () => {
     expect((await call(`/api/tasks/nope/images/${'a'.repeat(32)}`)).status).toBe(404)
     expect(await call(`/api/tasks/${id}/images/..%2F..%2Fkey`)).toBeNull()
     expect((await call(`/api/tasks/${id}/images/${'a'.repeat(32)}`, 'DELETE')).status).toBe(405)
+  })
+})
+
+describe('/loop and the suggested session title', () => {
+  test('parseLoop reads an interval and a task, raises short ones to 5 minutes, and leaves the rest alone', () => {
+    const at = new Date(2026, 11, 12, 22, 31).getTime()
+    expect(parseLoop('/loop 2MIN , SAY HELLO', at)).toEqual({ schedule: { every: 'minutes', interval: 5 }, prompt: 'SAY HELLO', raised: true })
+    expect(parseLoop('/loop every 10 minutes check CI', at)).toEqual({ schedule: { every: 'minutes', interval: 10 }, prompt: 'check CI', raised: false })
+    expect(parseLoop('/loop 1h look at PRs', at)).toEqual({ schedule: { every: 'hour', minute: 31 }, prompt: 'look at PRs', raised: false })
+    for (const no of ['/loop', '/loop 5m', '/loop check CI', '/loop 3h x', '/loop 90m x', 'say /loop 5m x']) expect(parseLoop(no, at)).toBeNull()
+  })
+
+  test('a reply that suggests a title names an unnamed task once, and never over a name the person set', async () => {
+    let title: string | undefined
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Hello!\n\nSuggested session title: 🔁 Loop: say hello every 2 minutes → LOOP_SAY_HELLO' }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+    expect(title).toBe('🔁 Loop: say hello every 2 minutes')
+    title = 'My own name'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect(title).toBe('My own name')
   })
 })

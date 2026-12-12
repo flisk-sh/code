@@ -16,7 +16,7 @@ import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
 import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
-import { createRoutines } from './routines'
+import { createRoutines, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
@@ -265,7 +265,17 @@ export function start(port = 0, deps: Deps = {}) {
         srv.timeout(req, 0)
         // A remote skill has to be in memory before the message is appended (ADR-129).
         const sent = await req.clone().json().catch(() => null) as { content?: unknown } | null
-        if (typeof sent?.content === 'string' && wantsRemote(sent.content, skillsDir)) await loadRemote(deps.fetch)
+        // /loop <interval> <task> makes a routine on the Scheduled page; the model is then told, and does the task once.
+        const looped = typeof sent?.content === 'string' ? parseLoop(sent.content, Date.now()) : null
+        if (sent && looped) {
+          const made = await routines.handle(new Request('http://127.0.0.1/api/routines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: looped.prompt, schedule: looped.schedule }) }))
+          const routine = (await made?.json().catch(() => null)) as { name?: string; error?: string } | null
+          const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
+          const note = made?.ok
+            ? `The person typed "${sent.content.trim()}". Flisk Code made a routine "${routine?.name}" that starts a new task ${every}, while the app is open. It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
+            : `The person typed "${sent.content.trim()}", but Flisk Code could not make the routine: ${routine?.error ?? 'unknown error'}. Say so in one line, then do the task once.`
+          req = new Request(req.url, { method: req.method, headers: req.headers, body: JSON.stringify({ ...sent, content: `${note}\n\nTask: ${looped.prompt}` }) })
+        } else if (typeof sent?.content === 'string' && wantsRemote(sent.content, skillsDir)) await loadRemote(deps.fetch)
       }
       const routed = await agent(req)
       if (routed) return routed

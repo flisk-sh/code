@@ -335,7 +335,17 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     } finally {
       task.turns--
     }
+    nameFromReply(task)
     return json(sum(task), 201)
+  }
+
+  // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
+  function nameFromReply(task: TaskRecord): void {
+    if (!task.session.setMeta || task.session.meta?.().title) return
+    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+    const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
+    const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
+    if (title) task.session.setMeta({ title })
   }
 
   // Fork and Pin name a message by its place in the transcript. Only what a person or the model said, never a step.

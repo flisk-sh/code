@@ -170,7 +170,7 @@ const PLAN = 'The person follows your work through your to-do list. For any requ
 export const PR_LINK = 'When you open, update or mention a pull request, write its full link (https://github.com/<owner>/<repo>/pull/<number>) in your reply, never only "#<number>". Flisk Code links the task to the pull request by that URL, so the person can click it.'
 
 // Short replies answer the last question. Asking it again made the person type the same request many times.
-const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. There is no scheduler here, so for "every N minutes" or /loop say so once and do one round now.'
+const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. A message that starts with "/loop 5m task" already made a routine on the Scheduled page before you see it; for other "every N minutes" asks, say to use Scheduled (New routine) and do one round now.'
 
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {

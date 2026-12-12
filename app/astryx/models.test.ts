@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
-import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
+import { readFileSync } from 'node:fs'
+import { addFiles, clampDraft, overLimit, withFiles, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
@@ -90,6 +92,41 @@ test('binary and oversized files are refused, and secrets are masked', async () 
   const got = await addFiles([], [new File(['\0'], 'a.png'), new File(['x'.repeat(MESSAGE_LIMIT)], 'big.txt'), new File(['DB_PASSWORD=hunter2hunter2'], '.env')])
   expect(got.refused).toHaveLength(2)
   expect(got.files).toEqual([{ name: '.env', text: 'DB_PASSWORD=[redacted]' }])
+})
+
+// The composer size gate: 30 pastes of 1000 words once made every keystroke take 265 ms in WebKit and grew without end.
+test('the composer limit is the server limit', () => {
+  expect(MESSAGE_LIMIT).toBe(MAX_MESSAGE_CHARS)
+  expect(DRAFT_CEILING).toBeGreaterThan(MESSAGE_LIMIT)
+})
+
+test('a paste or key that takes the message past the limit is refused with a note', () => {
+  const words = 'lorem ipsum '.repeat(500) // about 1000 words
+  let size = 0
+  let pasted = 0
+  for (let i = 0; i < 30; i++) if (overLimit(size, 0, words.length) === null) { size += words.length; pasted++ }
+  expect(pasted).toBe(Math.floor(MESSAGE_LIMIT / words.length))
+  expect(size).toBeLessThanOrEqual(MESSAGE_LIMIT)
+  expect(overLimit(size, 0, words.length)).toContain('One message holds 20,000')
+  expect(overLimit(MESSAGE_LIMIT, 0, 1)).not.toBeNull()
+  expect(overLimit(MESSAGE_LIMIT, 1, 1)).toBeNull() // typing over a selection
+  expect(overLimit(MESSAGE_LIMIT + 5, 0, 0)).toBeNull() // deleting is always allowed
+})
+
+test('text the app puts back is cut at the ceiling', () => {
+  expect(clampDraft('short')).toBe('short')
+  expect(clampDraft('x'.repeat(DRAFT_CEILING * 3))).toHaveLength(DRAFT_CEILING)
+})
+
+// Static check: the gates stay wired. A new composer input, or a setter that skips clampDraft, fails here.
+test('every composer write and input goes through the size gate', () => {
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  const inputs = app.match(/<ChatComposerInput\b.*?\/>/g) ?? []
+  expect(inputs.length).toBeGreaterThan(0)
+  for (const tag of inputs) expect(tag).toContain('onPaste={(_e, text) => tooBig(text.length)}')
+  expect(app).toContain("document.addEventListener('beforeinput', onBefore, true)")
+  expect(app).toContain('const setValue = useCallback((next) => setBox((v) => clampDraft(')
+  expect(app.match(/setBox\(/g)).toHaveLength(1)
 })
 
 // 'a' was submitted before 'b', and so on: the key says so.

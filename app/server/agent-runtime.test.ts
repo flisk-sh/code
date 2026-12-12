@@ -6,6 +6,7 @@ import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
 import { createAgentRuntime } from './agent-runtime'
 import { listSkills, loadSkills } from './skills'
+import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -492,6 +493,20 @@ describe('loadSkills', () => {
     expect(skill.prompt).not.toContain('allowed-tools')
   })
 
+  test('a built-in /loop that is not a file says to use Scheduled, and a local loop skill wins', () => {
+    const why: string[] = []
+    expect(loadSkills('/loop 5m check', dir, (_, w) => why.push(w))).toBeNull()
+    expect(why).toEqual([expect.stringContaining('Scheduled')])
+    const own = mkdtempSync(join(tmpdir(), 'skills-loop-'))
+    mkdirSync(join(own, 'loop'))
+    writeFileSync(join(own, 'loop', 'SKILL.md'), '# My loop')
+    expect(loadSkills('/loop', own)!.prompt).toContain('# My loop')
+  })
+
+  test('the default pre-prompt says where Flisk Code\'s own source lives', () => {
+    expect(DEFAULT_PRE_PROMPT).toContain('https://github.com/flisk-sh/code')
+  })
+
   test('anything else is left as typed', () => {
     for (const message of ['hello/fast', '/missing', '/../real', '/fast/../x', '/Users/me/file', '/']) expect(loadSkills(message, dir)).toBeNull()
   })
@@ -858,7 +873,6 @@ describe('task worktrees', () => {
 
   test('a partial clone whose origin cannot be reached gets a worktree cut from HEAD, with a note (ADR-146)', async () => {
     expect(needsCredentials("fatal: could not read Username for 'https://github.com': terminal prompts disabled\nfatal: could not fetch 0b8f from promisor remote")).toBe(true)
-    for (const m of ['fatal: could not read Username for https://github.com: terminal prompts disabled', 'fatal: could not fetch 0b8f from promisor remote', 'fatal: terminal prompts are disabled', 'remote: Invalid username or password.\nfatal: Authentication failed for x']) expect(needsCredentials(m)).toBe(true)
     expect(needsCredentials('fatal: a branch named x already exists')).toBe(false)
     const origin = realpathSync(mkdtempSync(join(tmpdir(), 'wt-origin-')))
     sh(origin, 'init', '-q', '-b', 'main')
@@ -883,6 +897,21 @@ describe('task worktrees', () => {
     expect(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('work')
   })
 
+  test('needsCredentials matches each message git gives for a partial clone without credentials, and nothing else', () => {
+    for (const m of ["fatal: could not read Username for 'https://github.com': terminal prompts disabled", 'fatal: could not fetch 0b8f from promisor remote', 'fatal: terminal prompts are disabled', 'remote: Invalid username or password.\nfatal: Authentication failed for x']) expect(needsCredentials(m)).toBe(true)
+    for (const m of ['fatal: a branch named x already exists', "fatal: '/tmp/x' already exists", 'fatal: invalid reference: nope']) expect(needsCredentials(m)).toBe(false)
+  })
+
+  test('the fallback note is the transcript row that says where the task works', () => {
+    const agent = new TaskAgent({ chat: scripted([]), root: tmpdir(), dataDir: tmpdir(), approvals: { open: () => 'a', status: () => 'pending' }, pollMs: 1 }, 'task-wt-note', 'ask', { text: 'x', state: 'idle', checklist: [] } as never)
+    agent.useWorktree({ path: '/w/x-1', branch: 'claude/x-1', base: 'main' }, 'Worktree: origin/main could not be fetched, so it is cut from the local copy of main (3 commits behind origin/main).')
+    const row = agent.messages.find((m) => m.role === 'tool')!
+    expect(row.content).toContain('branch claude/x-1')
+    expect(row.content).toContain('3 commits behind origin/main')
+    agent.useWorktree(undefined, 'WARNING, no worktree was made: boom')
+    expect(agent.messages.at(-1)!.content).toBe('WARNING, no worktree was made: boom')
+  })
+
   test('with origin unreachable it cuts from the local default branch first, says so, and a total failure names the shared branch', async () => {
     const origin = realpathSync(mkdtempSync(join(tmpdir(), 'wt-origin-')))
     sh(origin, 'init', '-q', '-b', 'main')
@@ -903,6 +932,7 @@ describe('task worktrees', () => {
     const wt = await createWorktree(repo, dataDir, 'local main')
     expect(wt.base).toBe('main')
     expect(wt.note).toContain('local copy of main')
+    expect(wt.note).toContain('1 commit behind origin/main')
     expect(readFileSync(join(wt.path, 'a.txt'), 'utf8')).toBe('one\n')
     const err = await createWorktree(bare, dataDir, 'nothing').catch((e) => e as Error & { branch?: string })
     expect(err).toBeInstanceOf(Error)

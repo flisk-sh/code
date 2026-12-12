@@ -105,6 +105,19 @@ describe('approve and deny', () => {
     stop()
   })
 
+  test('a card the asker gave up on reads as expired, a denied one as denied', async () => {
+    const { s, payload, post, stop } = boot()
+    const gone = s.mint(payload)
+    s.cancel(gone.approvalId)
+    expect(s.status(gone.approvalId)).toBe('expired')
+    expect((await post('/deny', { ...gone, nonce: SECRET })).status).toBe(410)
+    const declined = s.mint(payload)
+    await post('/deny', { ...declined, nonce: SECRET })
+    s.cancel(declined.approvalId)
+    expect(s.status(declined.approvalId)).toBe('denied')
+    stop()
+  })
+
   test('replay of a decided id is rejected', async () => {
     const { s, payload, post, stop } = boot()
     const { approvalId, payloadSha256 } = s.mint(payload)

@@ -599,7 +599,9 @@ describe('the agent key (ADR-153)', () => {
     expect(made.mode).toBe('ask')
     expect(((await (await drive('/api/tasks')).json()) as any).tasks.map((t: any) => t.id)).toContain(made.id)
     expect((await drive(`/api/tasks/${made.id}/messages`)).status).toBe(200)
-    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST']]) {
+    expect(((await (await drive(`/api/tasks/${made.id}`)).json()) as any).id).toBe(made.id)
+    expect((await drive('/api/tasks/nope')).status).toBe(404)
+    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
       expect([path, (await drive(path, method, method === 'GET' ? undefined : {})).status]).toEqual([path, 403])
     }
     // A page cannot use it: it would send an Origin.
@@ -617,12 +619,21 @@ describe('the agent key (ADR-153)', () => {
     // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
     const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
     await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'x'.repeat(3000) })
+    let waited = ''
     const tool = async (id: number, name: string, args: object) => (await ask(id, 'tools/call', { name, arguments: { id: made.id, ...args } })).result.content[0].text as string
-    expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false })
+    expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false, dir: expect.any(String) })
     expect((await tool(5, 'read_task', {})).match(/x+/)![0]).toHaveLength(2000)
     expect((await tool(6, 'read_task', { full: true })).match(/x+/)![0]).toHaveLength(3000)
     expect(await tool(7, 'wait_task', { timeoutSec: 0.2 })).toContain('timed out')
-    expect(await tool(8, 'task_status', { id: 'nope' })).toContain('no task nope')
+    // A task that changes while wait_task waits (a new message, then working to idle) ends the wait before its timeout.
+    const t0 = Date.now()
+    ask(9, 'tools/call', { name: 'wait_task', arguments: { id: made.id, timeoutSec: 30 } }).then((r: any) => { waited = r.result.content[0].text })
+    await Bun.sleep(300)
+    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'again' })
+    for (let i = 0; i < 100 && !waited; i++) await Bun.sleep(100)
+    expect(waited).toContain('changed')
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect(await tool(10, 'task_status', { id: 'nope' })).toContain('no task nope')
     mcp.kill()
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)

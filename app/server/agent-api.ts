@@ -8,7 +8,7 @@ import { join } from 'node:path'
 const ROUTES: readonly [string, RegExp][] = [
   ['GET', /^\/api\/(status|models|tasks)$/],
   ['POST', /^\/api\/tasks$/],
-  ['GET', /^\/api\/tasks\/[\w-]{1,64}\/messages$/],
+  ['GET', /^\/api\/tasks\/[\w-]{1,64}(\/messages)?$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]
 const deny = (why: string) => new Response(why, { status: 403, headers: { 'cache-control': 'no-store' } })

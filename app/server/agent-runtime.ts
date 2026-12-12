@@ -251,6 +251,8 @@ export class TaskAgent implements AgentSession {
   // The task's own worktree (ADR-146): the root of every tool, when it has one. `lost` says why a saved one cannot be used.
   private wt: Worktree | undefined
   private lost: string | undefined
+  /** How the last turn stopped, when it was not done. */
+  private stopped: string | undefined
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
@@ -445,6 +447,14 @@ export class TaskAgent implements AgentSession {
     this.wt = wt
     const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}` : note
     if (text) this.say({ role: 'tool', content: text })
+  }
+
+  lastStop(): string | undefined {
+    return this.stopped
+  }
+
+  worktreeError(): string | undefined {
+    return this.problem()
   }
 
   // Why this task cannot run in its folder, if it cannot.
@@ -686,6 +696,7 @@ export class TaskAgent implements AgentSession {
       this.stopper = null
     }
     this.history = result.messages.slice(pre.length)
+    this.stopped = result.stopReason === 'done' ? undefined : result.stopReason
     if (result.stopReason === 'done') return true
     const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
     this.history.push(note)
@@ -872,6 +883,7 @@ export class TaskAgent implements AgentSession {
           if (extra?.always && key !== null) this.grants.add(key)
           return true
         }
+        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', system: true }
         if (st !== 'pending') return extra?.note ? { note: extra.note } : false
         await sleep(this.o.pollMs ?? 250)
       }

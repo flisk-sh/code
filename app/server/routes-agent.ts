@@ -58,6 +58,10 @@ export interface AgentSession {
   pin?(index: number, on: boolean): void
   /** The folder of the task's own worktree (ADR-146); absent when it works in the project folder. */
   workRoot?(): string | undefined
+  /** Why the last turn stopped before it was done (a STOP_NOTES key), or absent. */
+  lastStop?(): string | undefined
+  /** Why the task cannot run in its folder (a lost or gone worktree), or absent. */
+  worktreeError?(): string | undefined
   /** Removes that worktree. Null: done or nothing to do. `dirty`: uncommitted files, kept unless forced. */
   release?(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null>
 }
@@ -189,10 +193,10 @@ function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
 
-function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = []) {
+function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?: string) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.lastStop?.() ? { lastStop: t.session.lastStop() } : {}), ...(t.session.worktreeError?.() ? { worktreeError: t.session.worktreeError() } : {}), ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -200,7 +204,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   const newId = deps.newId ?? randomUUID
   for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: 'ask', turns: 0 })
 
-  const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()))
+  const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()), t.session.workRoot?.() ?? deps.projectRoot)
 
   function lookup(id: string): TaskRecord | null {
     return tasks.get(id) ?? null
@@ -488,6 +492,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (taskMatch) {
+        // One task's summary, read-only (the agent key may use it).
+        if (req.method === 'GET') {
+          const one = lookup(taskMatch[1])
+          return one ? json(sum(one)) : json({ error: 'unknown task' }, 404)
+        }
         if (req.method !== 'POST' && req.method !== 'DELETE') return notAllowed()
         const task = lookup(taskMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)

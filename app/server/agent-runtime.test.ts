@@ -6,6 +6,7 @@ import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
 import { createAgentRuntime } from './agent-runtime'
 import { listSkills, loadSkills } from './skills'
+import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -490,6 +491,20 @@ describe('loadSkills', () => {
     expect(skill.prompt).toContain('# Fast lane')
     expect(skill.prompt).toContain('fix it')
     expect(skill.prompt).not.toContain('allowed-tools')
+  })
+
+  test('a built-in /loop that is not a file says to use Scheduled, and a local loop skill wins', () => {
+    const why: string[] = []
+    expect(loadSkills('/loop 5m check', dir, (_, w) => why.push(w))).toBeNull()
+    expect(why).toEqual([expect.stringContaining('Scheduled')])
+    const own = mkdtempSync(join(tmpdir(), 'skills-loop-'))
+    mkdirSync(join(own, 'loop'))
+    writeFileSync(join(own, 'loop', 'SKILL.md'), '# My loop')
+    expect(loadSkills('/loop', own)!.prompt).toContain('# My loop')
+  })
+
+  test('the default pre-prompt says where Flisk Code\'s own source lives', () => {
+    expect(DEFAULT_PRE_PROMPT).toContain('https://github.com/flisk-sh/code')
   })
 
   test('anything else is left as typed', () => {

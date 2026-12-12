@@ -89,7 +89,7 @@ describe('runners call the adapters', () => {
   })
 
   test('read_file refuses escape from the root', async () => {
-    const r = parse((await lookup('read_file')!.run({ path: '../../etc/passwd' }, env, 'k')).output)
+    const r = parse((await lookup('read_file')!.run({ path: '/etc/hosts' }, env, 'k')).output)
     expect(r.ok).toBe(false)
     expect(r.code).toBe('escape')
   })

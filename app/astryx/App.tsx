@@ -1,7 +1,7 @@
 // @ts-nocheck
 // The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -112,7 +112,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, imagesOf, withFiles, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, imagesOf, overLimit, withFiles, MESSAGE_LIMIT } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -855,6 +855,30 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     setFiles(got.files)
     setRefused(got.refused)
   }
+  // The size gate (attach.ts): a paste, a drop or a key that would take the message past MESSAGE_LIMIT is refused with a
+  // note, so the box never grows into a megabyte that every keystroke has to re-read.
+  const sizeNow = useRef(() => 0)
+  sizeNow.current = () => (files.length ? withFiles(value, files).length : value.length)
+  const tooBig = (added) => {
+    const sel = window.getSelection()
+    const box = document.querySelector(COMPOSER_BOX)
+    const replaced = sel && box?.contains(sel.anchorNode) ? sel.toString().length : 0
+    const note = overLimit(sizeNow.current(), replaced, added)
+    if (note) toast({ body: note, type: 'error', uniqueID: 'too-long' })
+    return note !== null
+  }
+  const gate = useRef(tooBig)
+  gate.current = tooBig
+  useEffect(() => {
+    const onBefore = (e) => {
+      const box = document.querySelector(COMPOSER_BOX)
+      if (!box || !(e.target === box || box.contains(e.target)) || !e.inputType.startsWith('insert') || e.inputType === 'insertFromPaste') return
+      const added = e.data?.length ?? e.dataTransfer?.getData('text/plain').length ?? 1
+      if (gate.current(added)) e.preventDefault()
+    }
+    document.addEventListener('beforeinput', onBefore, true)
+    return () => document.removeEventListener('beforeinput', onBefore, true)
+  }, [])
   const pictures = files.filter((f) => f.image).map((f) => f.image)
   const blind = pictures.length ? visionNote(agent.status.provider, agent.status.model) : undefined
   const notes = [...refused, ...(blind ? [blind] : [])]
@@ -869,7 +893,7 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
-      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} />}
+      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onPaste={(_e, text) => tooBig(text.length)} />}
       drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}
@@ -1487,7 +1511,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
 export function App() {
   const agent = useAgent()
   const toast = useToast()
-  const [value, setValue] = useState('')
+  // Every write to the box goes through clampDraft, so nothing the app puts back can grow it past DRAFT_CEILING.
+  const [value, setBox] = useState('')
+  const setValue = useCallback((next) => setBox((v) => clampDraft(typeof next === 'function' ? next(v) : next)), [])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])

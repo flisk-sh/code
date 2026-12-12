@@ -384,6 +384,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     decisionHandler(.allow)
   }
 
+  // WebKit killed the page's process (out of memory, a hang): without this the window stays blank until the app is
+  // quit. The session cookie survives, so a reload brings the page back; the server and its tasks never stopped.
+  func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+    NSLog("flisk-code: web content process ended, reloading")
+    w.reload()
+  }
+
   // target=_blank / window.open: everything leaves the chat webview for the default browser.
   func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
     if let u = a.request.url { NSWorkspace.shared.open(u) }

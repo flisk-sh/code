@@ -21,6 +21,7 @@ import { createRoutine, deleteRoutine, dismissRepeat, listMessages, listRoutines
 import { buildSchedule, describeSchedule, draftOf, findRepeat, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, scheduleFields, WEEKDAYS } from '../web/routines.js'
 import { describeError } from '../web/dom.js'
 import { DEMO } from './agent'
+import { BabysitRows } from './Babysit'
 
 const REFRESH_MS = 10_000
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
@@ -154,7 +155,7 @@ function RoutineCard({ r, now, onRun, onToggle, onDelete }) {
   )
 }
 
-export function ScheduledPage({ routines, onNew, onDelete }) {
+export function ScheduledPage({ routines, babysit, tasks = [], onOpen, onNew, onDelete }) {
   const toast = useToast()
   const [, tick] = useState(0)
   // Labels such as "Next run in 5m" move on without a request.
@@ -174,8 +175,15 @@ export function ScheduledPage({ routines, onNew, onDelete }) {
         <Button label="New routine" variant="primary" onClick={onNew} />
       </HStack>
       {routines.error && <Banner status="error" title="Could not load routines" description={routines.error} />}
-      {routines.routines.length === 0 && !routines.error && (
+      {routines.routines.length === 0 && babysit.watches.length === 0 && !routines.error && (
         <EmptyState icon={<Icon icon={CalendarIcon} size="md" />} title="No scheduled routines yet" description="Use Convert to Scheduled on a task you run again and again, or make a new routine here." />
+      )}
+      {babysit.watches.length > 0 && (
+        <VStack gap={2} hAlign="stretch">
+          <Heading level={2} type="heading-2">Babysit</Heading>
+          <Text color="secondary">Watches on pull requests. Each one waits for Start; nothing is checked before.</Text>
+          <BabysitRows babysit={babysit} watches={babysit.watches} titleOf={(id) => tasks.find((t) => String(t.id) === String(id))?.title || 'Open task'} onOpen={onOpen} />
+        </VStack>
       )}
       {routines.routines.map((r) => (
         <RoutineCard

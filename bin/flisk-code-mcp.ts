@@ -33,6 +33,8 @@ const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code'
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}${prs(t) ? `  PR ${prs(t)}` : ''}`
 
+const find = async (id: string) => ((await call('GET', '/api/tasks')).tasks as any[]).find((x) => x.id === id)
+
 const TOOLS = [
   { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
     const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
@@ -40,14 +42,27 @@ const TOOLS = [
     return `Created task ${t.id} and sent the prompt. Follow it with read_task.`
   } },
   { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: async (a: Args) => (send(need(a, 'id'), need(a, 'text')), 'Sent. Follow it with read_task.') },
-  { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0).', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
+  { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0). Each message is cut to 2000 characters; full: true shows them whole, with their whole printed output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' }, full: { type: 'boolean' } }, required: ['id'] }, run: async (a: Args) => {
     const id = need(a, 'id')
     const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : 0
-    const [{ tasks }, m] = await Promise.all([call('GET', '/api/tasks'), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
-    const t = (tasks as any[]).find((x) => x.id === id)
-    // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened.
-    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${x.detail.trim().slice(-400).replace(/\n/g, '\n    ')}` : ''}`)
+    const [t, m] = await Promise.all([find(id), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
+    // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened unless full.
+    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${a.full ? String(x.content ?? '') : String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${(a.full ? x.detail.trim() : x.detail.trim().slice(-400)).replace(/\n/g, '\n    ')}` : ''}`)
     return `${t ? line(t) : id}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
+  } },
+  { name: 'task_status', description: 'The task summary as JSON: working, waiting (an approval card waits in Flisk Code, where only the person can answer it), ended, cancelled, pullRequests, worktree and branch, and the last stop reason when Flisk Code reports one.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await find(need(a, 'id')) ?? (() => { throw new Error(`no task ${a.id}`) })(), null, 1) },
+  { name: 'wait_task', description: 'Wait until a task starts or stops working, or starts or stops waiting for an approval, or timeoutSec (at most 600, default 120) passes. Checks every 3 seconds. Then read it with task_status.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
+    const id = need(a, 'id')
+    const key = (t: any) => `${!!t.working} ${!!t.waiting}`
+    const first = await find(id)
+    if (!first) throw new Error(`no task ${id}`)
+    const end = Date.now() + 1000 * Math.min(600, Math.max(0, typeof a.timeoutSec === 'number' ? a.timeoutSec : 120))
+    let t = first
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, Math.min(3000, end - Date.now())))
+      if ((t = (await find(id)) ?? t) && key(t) !== key(first)) return `changed: ${line(t)}`
+    }
+    return `timed out, still ${line(t)}`
   } },
   { name: 'list_tasks', description: 'List the Flisk Code tasks, newest last, with their state, and the active model.', inputSchema: { type: 'object', properties: {} }, run: async () => {
     const [{ tasks }, s] = await Promise.all([call('GET', '/api/tasks'), call('GET', '/api/status')])

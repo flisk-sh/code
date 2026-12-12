@@ -612,8 +612,17 @@ describe('the agent key (ADR-153)', () => {
     const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
     const ask = async (id: number, method: string, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return (await lines.next()).value }
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
-    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'list_tasks', 'stop_task'])
+    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
+    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
+    const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
+    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'x'.repeat(3000) })
+    const tool = async (id: number, name: string, args: object) => (await ask(id, 'tools/call', { name, arguments: { id: made.id, ...args } })).result.content[0].text as string
+    expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false })
+    expect((await tool(5, 'read_task', {})).match(/x+/)![0]).toHaveLength(2000)
+    expect((await tool(6, 'read_task', { full: true })).match(/x+/)![0]).toHaveLength(3000)
+    expect(await tool(7, 'wait_task', { timeoutSec: 0.2 })).toContain('timed out')
+    expect(await tool(8, 'task_status', { id: 'nope' })).toContain('no task nope')
     mcp.kill()
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)

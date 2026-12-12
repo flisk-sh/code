@@ -7,6 +7,7 @@ import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote }
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
 import { FIND_ROOTS, matchOffsets, taskMatches } from './match'
+import { chipMode, openUrls, planText, stateLabel, unwatched } from './watches'
 import { buildRows, companyOf, liveMessage, modelCommand, modelOption, providerFor, searchRows, settingsModelOptions, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
@@ -374,4 +375,36 @@ test('Tab accepts the follow-up suggestion; Escape and typing clear it', () => {
   expect(composerKey('Enter', s, s, s)).toBe(null)
   expect(composerKey('k', 'edited', s, s)).toBe(null)
   expect(composerKey('Escape', '', s, null)).toBe(null)
+})
+
+// Babysit PRs (ADR-156): the labels, the planned schedule text and when to propose a PR again.
+const at = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).getTime()
+const watch = (url: string, state = 'planned') => ({ id: url, task: 't1', url, number: 1, title: 'x', days: 7, openedAt: 0, addedAt: 0, state, next: null, step: 0, fixes: 0, until: 0, plan: [] })
+
+test('babysit state labels are plain words', () => {
+  expect(stateLabel('needs-you')).toBe('needs you')
+  expect(stateLabel('green')).toBe('green')
+  expect(stateLabel('planned')).toBe('planned')
+})
+
+test('babysit plan text lists the first checks, then hourly until the date', () => {
+  const plan = [at(12, 14, 3), at(12, 14, 6), at(12, 14, 12), at(12, 14, 24), at(12, 14, 48)]
+  expect(planText(plan, at(19, 14, 3))).toBe('checks 14:03, 14:06, 14:12, 14:24, then hourly until Dec 19')
+  expect(planText([at(12, 9, 5)], at(12, 9, 5))).toBe('checks 09:05')
+  expect(planText([], at(19, 1, 0))).toBe('no checks planned')
+})
+
+test('the chip says Babysit PRs only in Autopilot with a chosen or live watch', () => {
+  expect(chipMode('autopilot', true, [])).toBe('babysit')
+  expect(chipMode('autopilot', false, [watch('a', 'waiting')])).toBe('babysit')
+  expect(chipMode('autopilot', false, [watch('a', 'needs-you')])).toBe('babysit')
+  for (const state of ['done', 'green', 'planned']) expect(chipMode('autopilot', false, [watch('a', state)])).toBe('autopilot')
+  expect(chipMode('ask', true, [watch('a')])).toBe('ask')
+})
+
+test('open PRs are proposed again only when no watch holds them', () => {
+  const prs = [{ url: 'a', state: 'open' }, { url: 'b', state: 'merged' }, { url: 'c', state: 'open' }, { url: 'd' }]
+  expect(openUrls(prs)).toEqual(['a', 'c'])
+  expect(unwatched(['a', 'c'], [watch('a')])).toEqual(['c'])
+  expect(unwatched(['a'], [watch('a', 'done')])).toEqual([])
 })

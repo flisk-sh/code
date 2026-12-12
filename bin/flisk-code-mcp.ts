@@ -38,6 +38,37 @@ const find = async (id: string) => { try { return await call('GET', `/api/tasks/
 // Changes with every message, state flip, stop and end, so a flip between two polls is still seen.
 const version = (t: any) => JSON.stringify([t.working, t.waiting, t.messages, t.updatedAt, t.ended, t.cancelled, t.lastStop])
 
+// Babysit PRs (ADR-156): one line per watch, times in the computer's local time.
+const hm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+// A planned watch has no next check yet and a fixing one waits for its turn: neither has ended.
+function when(w: any): string {
+  if (w.state === 'planned') return `not started${Array.isArray(w.plan) && w.plan.length ? `, first check ${hm(w.plan[0])}` : ''}`
+  if (w.state === 'fixing') return 'fixing now'
+  return typeof w.next === 'number' ? `next ${hm(w.next)}` : 'ended'
+}
+export const watchLine = (w: any) => `#${w.number} ${String(w.state).replace('-', ' ')}  ${w.url}  task ${w.task}  ${when(w)}${w.why ? `  — ${w.why}` : ''}`
+/** The watches for an id, or for a url: the live ones (one per task, newest first), else the newest ended one. */
+export function pickWatch(watches: any[], by: { id?: string | null; url?: string | null }): any[] {
+  if (by.id) return watches.filter((w) => w.id === by.id)
+  const same = watches.filter((w) => w.url === by.url).sort((a, b) => b.addedAt - a.addedAt)
+  const live = same.filter((w) => w.state !== 'done')
+  return live.length ? live : same.slice(0, 1)
+}
+/** The body of POST /api/babysit from the tool's arguments; a wrong type is refused, not dropped. */
+export function babysitBody(a: Args): Record<string, unknown> {
+  const body: Record<string, unknown> = { task: need(a, 'task') }
+  if (a.days !== undefined) {
+    if (a.days !== 1 && a.days !== 3 && a.days !== 7) throw new Error('days must be 1, 3 or 7')
+    body.days = a.days
+  }
+  if (a.urls !== undefined) {
+    if (!Array.isArray(a.urls) || !a.urls.length || a.urls.some((u) => typeof u !== 'string')) throw new Error('urls must be a non-empty list of pull request links')
+    body.urls = a.urls
+  }
+  return body
+}
+export const watchDetail = (w: any) => `${watchLine(w)}\nplanned ${(Array.isArray(w.plan) ? w.plan : []).map(hm).join(', ') || 'none'}`
+
 const TOOLS = [
   { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
     const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
@@ -75,6 +106,19 @@ const TOOLS = [
     return `project ${s.project}, model ${s.model}\n${(tasks as any[]).map(line).join('\n') || 'no tasks'}`
   } },
   { name: 'stop_task', description: 'Stop the running turn of a Flisk Code task.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await call('POST', `/api/tasks/${need(a, 'id')}/stop`, {})) },
+  { name: 'babysit_add', description: 'Propose watching the open pull requests of a Flisk Code task (or the given urls) for 1, 3 or 7 days. It only plans: the person presses Start on each in Flisk Code.', inputSchema: { type: 'object', properties: { task: { type: 'string' }, urls: { type: 'array', items: { type: 'string' } }, days: { type: 'number', enum: [1, 3, 7] } }, required: ['task'] }, run: async (a: Args) => {
+    const { watches = [] } = await call('POST', '/api/babysit', babysitBody(a))
+    if (!watches.length) return `Task ${need(a, 'task')} has no open pull requests to propose.`
+    const planned = (watches as any[]).some((w) => w.state === 'planned')
+    return `${(watches as any[]).map(watchDetail).join('\n')}${planned ? '\nThe planned ones have not started: the person presses Start on each in Flisk Code (Babysit list).' : ''}`
+  } },
+  { name: 'babysit_list', description: 'List the Babysit PRs watches in Flisk Code, one line each.', inputSchema: { type: 'object', properties: {} }, run: async () => (((await call('GET', '/api/babysit')).watches ?? []) as any[]).map(watchLine).join('\n') || 'no watches' },
+  { name: 'babysit_status', description: 'Show one watch (by id or pull request url): its state, planned check times and why.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, url: { type: 'string' } } }, run: async (a: Args) => {
+    const id = str(a, 'id'), url = str(a, 'url')
+    if (!id && !url) throw new Error('id or url is required')
+    const found = pickWatch((await call('GET', '/api/babysit')).watches ?? [], { id, url })
+    return found.length ? found.map(watchDetail).join('\n') : `no watch for ${id ?? url}`
+  } },
 ]
 
 const out = (v: unknown) => process.stdout.write(`${JSON.stringify(v)}\n`)

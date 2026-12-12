@@ -10,9 +10,9 @@ The owner wants another agent (Claude Code in another app) to try Flisk Code the
 ## Decision
 
 1. `--agent-api` (Mac: `defaults write sh.flisk.code agentApi -bool true`) writes `~/.flisk-code/agent-api.json` (mode 0600) with the loopback URL and a fresh key. It is removed at shutdown. Off by default.
-2. The key reaches only: `GET /api/status`, `/api/models`, `/api/tasks`; `POST /api/tasks`; `GET /api/tasks/<id>` (one task's summary, read-only); `GET` and `POST /api/tasks/<id>/messages`; `POST /api/tasks/<id>/stop`. Anything else is refused, and so is any request with an `Origin`, `Sec-Fetch-Site` or cookie header, which a web page would send.
+2. The key reaches only: `GET /api/status`, `/api/models`, `/api/tasks`; `POST /api/tasks`; `GET /api/tasks/<id>` (one task's summary, read-only); `GET` and `POST /api/tasks/<id>/messages`; `POST /api/tasks/<id>/stop`; and, since ADR-156, `GET` and `POST /api/babysit` (read and propose watches; starting, changing or removing one at `/api/babysit/<id>` stays refused). Anything else is refused, and so is any request with an `Origin`, `Sec-Fetch-Site` or cookie header, which a web page would send.
 3. A task it creates is always Co-pilot, and it cannot change a task's mode or confirm Autopilot. Approvals stay on the approval origin, which it has no key for, so every write and command still waits for the person's card.
-4. `bin/flisk-code-mcp.ts` is a stdio MCP server over that key, with `create_task`, `send_message`, `read_task` (`full: true` shows messages whole), `task_status` (the summary as JSON: working, waiting, folder `dir`, `branch`, `worktree`, `lastStop`, `worktreeError`, pull requests), `wait_task` (polls the one-task route every second and returns when a message, working, waiting or stop changes, or at its timeout), `list_tasks` and `stop_task`.
+4. `bin/flisk-code-mcp.ts` is a stdio MCP server over that key, with `create_task`, `send_message`, `read_task` (`full: true` shows messages whole), `task_status` (the summary as JSON: working, waiting, folder `dir`, `branch`, `worktree`, `lastStop`, `worktreeError`, pull requests), `wait_task` (polls the one-task route every second and returns when a message, working, waiting or stop changes, or at its timeout), `list_tasks` and `stop_task` (ADR-156 adds `babysit_add`, `babysit_list` and `babysit_status`).
 
 ## Consequences
 

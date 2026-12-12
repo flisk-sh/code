@@ -192,7 +192,7 @@ function describeError(err: unknown): string {
 function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = []) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}), ...(t.worktreeError ? { worktreeError: t.worktreeError } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -254,20 +254,20 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const goal = deps.goal.createGoal(body.goal as GoalInput)
     const id = newId()
     // Work in: 'worktree' gives the task a folder and branch of its own. When that cannot be made it works in the project folder, and says so.
-    let worktree: Worktree | undefined
-    let note: string | undefined
+    let worktree: Worktree | undefined, note: string | undefined, worktreeError: string | undefined
     if (body.workIn !== undefined && body.workIn !== 'worktree' && body.workIn !== 'folder') throw new InputError('workIn must be worktree or folder')
     if (body.workIn === 'worktree' && deps.newWorktree) {
       try {
-        worktree = await deps.newWorktree(goal.text)
-        if (worktree.note) note = worktree.note
+        note = (worktree = await deps.newWorktree(goal.text)).note
       } catch (err) {
-        note = `Worktree: none was made (${(err as Error).message.slice(0, 300)}). This task works in the project folder.`
+        const where = (err as { branch?: string }).branch
+        worktreeError = `${(err as Error).message.slice(0, 300)} (working in the shared project folder${where ? ` on branch ${where}` : ''})`
+        note = `WARNING, no worktree was made: ${worktreeError}. This task works in the SHARED project folder, so its edits land in your own checkout.`
       }
     }
     const session = deps.openSession(id, mode, goal, worktree, note)
     if (effort) session.setEffort?.(effort)
-    const task: TaskRecord = { id, mode, turns: 0, goal, session }
+    const task: TaskRecord = { id, mode, turns: 0, goal, session, worktreeError }
     tasks.set(id, task)
     return json(sum(task), 201)
   }

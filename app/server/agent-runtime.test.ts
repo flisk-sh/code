@@ -932,6 +932,7 @@ describe('task worktrees', () => {
     rmSync(wt.path, { recursive: true })
     const [back] = runtime(repo, dataDir).restore()
     expect(back!.session.meta().worktree).toMatchObject({ missing: true })
+    expect(back!.session.worktreeError()).toMatch(/worktree folder of this task is gone/)
     back!.session.append({ role: 'user', content: 'more' })
     await expect(back!.session.run()).rejects.toThrow(/worktree folder of this task is gone/)
   })

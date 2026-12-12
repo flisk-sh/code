@@ -33,7 +33,10 @@ const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code'
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title ?? t.goal?.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}${prs(t) ? `  PR ${prs(t)}` : ''}`
 
-const find = async (id: string) => ((await call('GET', '/api/tasks')).tasks as any[]).find((x) => x.id === id)
+// One task's summary, or undefined for an unknown id.
+const find = async (id: string) => { try { return await call('GET', `/api/tasks/${encodeURIComponent(id)}`) } catch (e: any) { if (/ 404 /.test(e.message)) return undefined; throw e } }
+// Changes with every message, state flip, stop and end, so a flip between two polls is still seen.
+const version = (t: any) => JSON.stringify([t.working, t.waiting, t.messages, t.updatedAt, t.ended, t.cancelled, t.lastStop])
 
 const TOOLS = [
   { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
@@ -50,17 +53,20 @@ const TOOLS = [
     const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${a.full ? String(x.content ?? '') : String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${(a.full ? x.detail.trim() : x.detail.trim().slice(-400)).replace(/\n/g, '\n    ')}` : ''}`)
     return `${t ? line(t) : id}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
   } },
-  { name: 'task_status', description: 'The task summary as JSON: working, waiting (an approval card waits in Flisk Code, where only the person can answer it), ended, cancelled, pullRequests, worktree and branch, and the last stop reason when Flisk Code reports one.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await find(need(a, 'id')) ?? (() => { throw new Error(`no task ${a.id}`) })(), null, 1) },
-  { name: 'wait_task', description: 'Wait until a task starts or stops working, or starts or stops waiting for an approval, or timeoutSec (at most 600, default 120) passes. Checks every 3 seconds. Then read it with task_status.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
+  { name: 'task_status', description: 'The task summary as JSON: working, waiting (an approval card waits in Flisk Code, where only the person can answer it), ended, cancelled, pullRequests, dir (the folder it works in), branch, worktree (path, name, branch, base), and lastStop and worktreeError when Flisk Code reports one.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => {
+    const t = await find(need(a, 'id'))
+    if (!t) throw new Error(`no task ${a.id}`)
+    return JSON.stringify({ ...t, branch: t.worktree?.branch }, null, 1)
+  } },
+  { name: 'wait_task', description: 'Wait until a task changes (a new message, or it starts or stops working or waiting for an approval), or timeoutSec (at most 600, default 120) passes. Checks every second. Then read it with task_status.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
     const id = need(a, 'id')
-    const key = (t: any) => `${!!t.working} ${!!t.waiting}`
     const first = await find(id)
     if (!first) throw new Error(`no task ${id}`)
     const end = Date.now() + 1000 * Math.min(600, Math.max(0, typeof a.timeoutSec === 'number' ? a.timeoutSec : 120))
     let t = first
     while (Date.now() < end) {
-      await new Promise((r) => setTimeout(r, Math.min(3000, end - Date.now())))
-      if ((t = (await find(id)) ?? t) && key(t) !== key(first)) return `changed: ${line(t)}`
+      await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())))
+      if ((t = (await find(id)) ?? t) && version(t) !== version(first)) return `changed: ${line(t)}`
     }
     return `timed out, still ${line(t)}`
   } },

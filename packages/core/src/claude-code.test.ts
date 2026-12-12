@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { attribution, COMMIT_LINE, PR_LINK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
+import { AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath } from './paths'
@@ -40,7 +40,7 @@ describe('what runs', () => {
   })
   test('only allow-listed environment names reach claude', () => {
     const env = claudeEnv({ HOME: '/h', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_SIMPLE: '1', GH_TOKEN: 't' }, '/usr/bin', 'tok')
-    expect(Object.keys(env).sort()).toEqual([...['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_ENABLE_TASKS', 'CLAUDE_CODE_ENABLE_TODO_TOOLS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH', ...Object.keys(NO_PROMPT)].sort()])
+    expect(Object.keys(env).sort()).toEqual([...['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_ENABLE_TASKS', 'CLAUDE_CODE_ENABLE_TODO_TOOLS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH', ...Object.keys(NO_PROMPT)].sort()])
     expect(env.GIT_TERMINAL_PROMPT).toBe('0')
   })
   test('the command line never skips permissions, and every hook that can block does', () => {
@@ -102,7 +102,9 @@ describe('what runs', () => {
   test('init may list EndConversation and nothing else extra', () => {
     const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'default', plugins: [] }
     expect(checkInit(init)).toBeNull()
-    expect(checkInit({ ...init, tools: ['WebFetch'] })).toContain('WebFetch')
+    expect(checkInit({ ...init, tools: ['NotebookEdit'] })).toContain('NotebookEdit')
+    expect(checkInit({ ...init, tools: [...AGENT_TOOLS.filter((t) => t !== 'Agent'), 'Task'] })).toBeNull()
+    for (const t of ['Monitor', 'TaskStop', 'WebFetch', 'WebSearch']) expect(AGENT_TOOLS).toContain(t)
     expect(checkInit({})).not.toBeNull()
   })
   test('every deny rule names a path the file tools treat as secret (or git metadata)', () => {
@@ -136,11 +138,49 @@ describe('the verdict on a call', () => {
   test('a workflow script runs inline; a script file or a saved workflow is refused', () => {
     const script = "export const meta = { name: 'scan', description: 'x' }\nreturn await agent('look')"
     expect(decide('Workflow', { script, description: 'Scan repos' }, w)).toMatchObject({ kind: 'allow', target: 'workflow scan' })
-    expect(kind('Workflow', { scriptPath: join(root, 'w.js') })).toBe('deny')
     expect(kind('Workflow', { name: 'review' })).toBe('deny')
     expect(kind('Workflow', { script: '' })).toBe('deny')
     expect(kind('Workflow', { script, isolation: 'worktree' })).toBe('deny')
     expect(toolLine('Workflow', { script }, root)).toBe('Workflow scan')
+  })
+  test('a workflow script file runs only from the project or an allowed skill folder', () => {
+    const skill = realpathSync(mkdtempSync(join(tmpdir(), 'cc-skill-')))
+    writeFileSync(join(root, 'w.js'), 'return 1')
+    writeFileSync(join(skill, 's.js'), 'return 2')
+    mkdirSync(join(root, '.git'), { recursive: true })
+    writeFileSync(join(root, '.git/w.js'), 'x')
+    symlinkSync('/etc/hosts', join(root, 'link.js'))
+    const v = (scriptPath: unknown, where: Where = w) => decide('Workflow', { scriptPath, description: 'Land PRs' }, where)
+    expect(v(join(root, 'w.js'))).toMatchObject({ kind: 'allow', target: 'workflow Land PRs' })
+    expect(v('w.js').kind).toBe('allow')
+    expect(v(join(skill, 's.js')).kind).toBe('deny')
+    expect(v(join(skill, 's.js'), { ...w, readRoots: [skill] }).kind).toBe('allow')
+    for (const p of ['/etc/x.js', '/etc/hosts', '../x.js', join(root, 'link.js'), join(root, '.git/w.js'), join(root, 'missing.js'), root, ' w.js', '~/w.js', '', 5]) expect([p, v(p).kind]).toEqual([p, 'deny'])
+    expect(kind('Workflow', { scriptPath: join(root, 'w.js'), script: 'return 1' })).toBe('deny')
+    expect(kind('Workflow', { scriptPath: join(root, 'w.js'), name: 'x' })).toBe('deny')
+  })
+  test('background work: Bash, Monitor and Agent are judged as in the foreground; TaskStop; web tools card', () => {
+    const same = (command: string, where = w) => {
+      const fg = decide('Bash', { command }, where)
+      expect([command, decide('Bash', { command, run_in_background: true }, where)]).toMatchObject([command, { kind: fg.kind, target: (fg as any).target }])
+      expect([command, decide('Monitor', { command, description: 'watch', timeout_ms: 5000, persistent: false }, where)]).toMatchObject([command, { kind: fg.kind, target: (fg as any).target }])
+    }
+    same('sleep 5; ls')
+    same('ls', { ...w, cwd: root })
+    expect(decide('Bash', { command: 'ls' }, { ...w, cwd: root }).kind).toBe('allow')
+    expect(kind('Bash', { command: 'x'.repeat(101), run_in_background: true })).toBe('deny')
+    expect(kind('Bash', { command: 'git commit -m "Co-Authored-By: Flisk Code <a@b.c>"', run_in_background: true })).toBe('deny')
+    expect(kind('Monitor', { command: 'tail -f x', persistent: 'yes' })).toBe('deny')
+    expect(kind('Monitor', { command: 'x', timeout_ms: 'soon' })).toBe('deny')
+    expect(kind('Monitor', { command: 'x', dangerouslyDisableSandbox: true })).toBe('deny')
+    expect(kind('Monitor', {})).toBe('deny')
+    expect(kind('Agent', { description: 'd', prompt: 'p', run_in_background: true })).toBe('allow')
+    expect(kind('TaskStop', { task_id: 'b1a2c3' })).toBe('allow')
+    for (const bad of [{}, { task_id: 5 }, { task_id: '' }, { task_id: 'a', force: true }]) expect(kind('TaskStop', bad)).toBe('deny')
+    expect(decide('WebFetch', { url: 'https://example.com/a', prompt: 'summarise' }, w)).toMatchObject({ kind: 'card', target: 'https://example.com/a' })
+    expect(decide('WebSearch', { query: 'bun test', allowed_domains: ['bun.sh'] }, w)).toMatchObject({ kind: 'card', target: 'bun test' })
+    for (const [t, i] of [['WebFetch', { url: 'file:///etc/passwd', prompt: 'p' }], ['WebFetch', { url: 'https://a.b', prompt: 'p', x: 1 }], ['WebFetch', { prompt: 'p' }], ['WebSearch', {}], ['WebSearch', { query: 'q', allowed_domains: [1] }], ['WebSearch', { query: 'q', z: 1 }]] as const) expect([t, kind(t, i)]).toEqual([t, 'deny'])
+    expect(claudeEnv({}, '/bin')).not.toHaveProperty('CLAUDE_CODE_DISABLE_BACKGROUND_TASKS')
   })
   test('a path Claude Code would read differently ("~", surrounding space) is refused', () => {
     for (const path of ['~', '~/outside', ' ~/outside', ' /etc', '\t/etc', 'a.txt ']) {
@@ -150,7 +190,8 @@ describe('the verdict on a call', () => {
   })
   test('writes and commands card, and nothing may be too long to show', () => {
     expect(kind('Bash', { command: 'ls' })).toBe('card')
-    expect(kind('Bash', { command: 'ls', run_in_background: false })).toBe('deny')
+    expect(kind('Bash', { command: 'ls', dangerouslyDisableSandbox: true })).toBe('deny')
+    expect(kind('Bash', { command: 'ls', run_in_background: 'yes' })).toBe('deny')
     expect(kind('Bash', { command: 'x'.repeat(101) })).toBe('deny')
     expect(kind('Write', { file_path: join(root, 'b'), content: 'x'.repeat(101) })).toBe('deny')
     for (const p of ['.github/workflows/ci.yml', '.Claude/x', '.mcp.json', '.env', '../out']) expect([p, kind('Write', { file_path: join(root, p), content: '' })]).toEqual([p, 'deny'])

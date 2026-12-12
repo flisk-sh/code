@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, imagesSupported, INIT_MODE, mcpEntry, readDefinition, toolLine, userLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
 import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packages/core/src/journal'
-import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
+import { isInside, linkedRoots, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
 import { redact } from '../../packages/core/src/redact'
 import type { Message } from '../../packages/core/src/session'
@@ -30,6 +30,39 @@ export function planOf(input: unknown, clean: (s: string) => string): ChecklistI
     const label = clean(String(t?.content ?? '')).trim().slice(0, 500)
     return label ? [{ id: String(i + 1), label, done: t?.status === 'completed', ...(t?.status === 'in_progress' ? { active: true } : {}) }] : []
   })
+}
+
+// The account's own usage-limit wording ("You've hit your weekly limit", "5-hour limit reached", "usage limit"): a context or token limit is not it.
+export const isAccountLimit = (text: string) => /\b(?:hit|reached|reach) your .{0,24}\blimit\b|\busage limit\b|\b(?:5-hour|five-hour|weekly|session|opus) limit\b/i.test(text)
+
+/** The reset time of "You've hit your weekly limit · resets 1pm (Europe/Kyiv)", or "resets Dec 14 at 1pm": the next such moment, in the zone the text names (else this computer's). */
+export function resetIn(text: string, now = Date.now()): number | null {
+  const m = text.match(/\blimit\b.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s?([ap]m)(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?/i)
+  if (!m) return null
+  let zone = m[6]
+  try {
+    if (zone) new Intl.DateTimeFormat('en-US', { timeZone: zone })
+  } catch {
+    zone = undefined
+  }
+  const hour = (+m[3]! % 12) + (m[5]!.toLowerCase() === 'pm' ? 12 : 0)
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+  const field = (ms: number) => Object.fromEntries(parts.formatToParts(ms).map((p) => [p.type, +p.value])) as Record<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second', number>
+  // The moment that shows these wall-clock numbers in the zone: guess it as UTC, then take off the zone's offset (twice, for a change of clock).
+  const at = (y: number, mo: number, d: number) => {
+    const wall = Date.UTC(y, mo - 1, d, hour, +(m[4] ?? 0))
+    let t = wall
+    for (let i = 0; i < 2; i++) {
+      const f = field(t)
+      t += wall - Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute)
+    }
+    return t
+  }
+  const today = field(now)
+  const dated = m[1] ? { month: new Date(`${m[1]} 1 2000`).getMonth() + 1, day: +m[2]! } : null
+  let t = at(today.year, dated?.month ?? today.month, dated?.day ?? today.day)
+  if (t < now) t = dated ? at(today.year + 1, dated.month, dated.day) : at(today.year, today.month, today.day + 1)
+  return t
 }
 
 // A turn ends after this much silence on the stream, or at the cap however busy it is.
@@ -78,7 +111,7 @@ export interface ClaudeTurn {
   /** Claude's to-do list, as it is now. */
   plan(items: ChecklistItem[]): void
   /** 'auto' means Autopilot answered the approval step itself (ADR-126). `{ note }` is a refusal with what to do instead. */
-  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string }>
+  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
@@ -102,6 +135,10 @@ export interface ClaudeOpts {
   timeoutMs?: number
   /** Longest a turn may run, however busy. Default 4 hours. */
   capMs?: number
+  /** Extra silence allowed past a command's own timeout before it counts as stuck. Default 1 minute. */
+  marginMs?: number
+  /** The clock, for tests. */
+  now?: () => number
   knownKeys?: () => readonly string[]
   /** Name of one of the person's own MCP servers to hand to claude in Co-pilot mode (--mcp, ADR-128). */
   mcp?: string
@@ -162,17 +199,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   // Per account: until when (ms) its Claude limit is used up. No turn starts before then.
   const limitedUntil = new Map<string, number>()
+  const now = o.now ?? Date.now
   const at = (ms: number) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-  /** The reset time of "You've hit your weekly limit · resets 1pm", or "resets Dec 14 at 1pm": the next such moment here. */
-  function resetIn(text: string): number | null {
-    const m = text.match(/\blimit\b.*?resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?\s?([ap]m)/i)
-    if (!m) return null
-    const d = new Date()
-    d.setHours((+m[3]! % 12) + (m[5]!.toLowerCase() === 'pm' ? 12 : 0), +(m[4] ?? 0), 0, 0)
-    if (m[1]) d.setMonth(new Date(`${m[1]} 1 2000`).getMonth(), +m[2]!)
-    if (d.getTime() < Date.now()) m[1] ? d.setFullYear(d.getFullYear() + 1) : d.setDate(d.getDate() + 1)
-    return d.getTime()
-  }
 
   /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
   function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
@@ -305,7 +333,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
     const root = t.root ?? o.root
-    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: (t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d)) }
+    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: linkedRoots((t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d))) }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
     const reopening = new Set<string>()
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
@@ -324,6 +352,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let unapproved = false
     let limited = false
     let rejectedAt: number | undefined
+    const deadline = new Map<string, number>() // when a shell command's own timeout (and a margin) is over
     const running = new Set<string>() // subagents that have not answered yet
     const commands = new Map<string, Message>() // rows of shell commands that have not answered yet
     // Updated in place: the transcript holds this same object.
@@ -389,8 +418,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? root) } : v.args
         const yes = await t.approve({ id, name: tool, args }, left)
         if (left.aborted) return no('nobody is waiting for this call any more')
-        if (typeof yes === 'object') return no(`the person did not approve it. They said what to do instead: ${yes.note}`)
-        if (!yes) return no('the person did not approve it, or the approval expired')
+        if (typeof yes === 'object') return no(yes.system ? yes.note : `the person did not approve it. They said what to do instead: ${yes.note}`)
+        if (!yes) return no('the person declined it')
         const path = v.write?.path
         for (let i = 0; path && openPaths.has(path) && i < 60; i++) await Bun.sleep(50)
         if (path && openPaths.has(path)) return no('another change to this file is still running; try again')
@@ -416,6 +445,9 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const about = clean(String((body.tool_input as { description?: unknown })?.description ?? '')).slice(0, 200)
         const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, root)), call: id, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
         commands.set(id, row)
+        // Bash stops a command at its own timeout (10 minutes at most): silence past that is not a long command.
+        const own = Number((body.tool_input as { timeout?: unknown })?.timeout)
+        deadline.set(id, Date.now() + Math.min(own > 0 ? own : 120_000, 600_000) + (o.marginMs ?? 60_000))
         t.say(row)
       }
       return { decision: 'allow', reason: 'allowed by Flisk Code' }
@@ -439,11 +471,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
       if (ev.type === 'result') {
         result = ev
-        const until = ev.is_error === true && /\blimit\b/i.test(String(ev.result)) ? (rejectedAt ?? resetIn(String(ev.result))) : null
-        if (until && until > Date.now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
+        // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
+        const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
+        if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
       }
-      const rl = ev.type === 'rate_limit_event' ? ev.rate_limit_info : null
-      if (rl?.status === 'rejected' && typeof rl.resetsAt === 'number') rejectedAt = rl.resetsAt * 1000
+      if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
+      else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined
       if (ev.type === 'rate_limit_event' && info.account) {
         const l = claudeLimits(ev)
         if (l) o.usage?.limit(info.account.id, l)
@@ -536,7 +569,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       const json = n > 0 && imagesSupported(info.version)
       const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: [...where.folders, ...(where.readRoots ?? [])], attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
       const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
-      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root, o.capMs ?? RUN_CAP_MS, () => commands.size + running.size > 0)
+      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root, o.capMs ?? RUN_CAP_MS, () => running.size > 0 || [...commands.keys()].some((id) => (deadline.get(id) ?? 0) > Date.now()))
     } finally {
       over.abort()
       off()
@@ -597,9 +630,9 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (!info) return stopped()
     if (info.account) o.usage?.setActive(info.account)
     const until = limitedUntil.get(info.account?.id ?? '') ?? 0
-    if (until > Date.now()) {
+    if (until > now()) {
       t.stopped?.('limit')
-      throw new AgentError(`Your Claude limit is used up. It resets at ${at(until)}. Nothing was started; send this again then.`)
+      throw new AgentError(`Your Claude limit is used up. It resets at ${at(until)}. Nothing was started. Your message is kept and goes with the next one you send.`)
     }
     hooks ??= startHookServer()
     const settingsPath = join(settingsDir, `${randomUUID()}.json`)

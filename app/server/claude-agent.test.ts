@@ -1,14 +1,17 @@
 // Claude (this computer): the whole server path against scripts/fake-claude.mjs. No real claude, login or model.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { readDecisions } from '../../packages/core/src/journal'
 import { startHookServer } from './agent-hook'
+import { resetIn } from './claude-agent'
 import { start, type Deps } from './index'
 
 const FAKE = resolve(import.meta.dir, '../../scripts/fake-claude.mjs')
+// Every test here starts the fake claude one to four times (about a second each when the machine is busy): 5 s is too tight under load.
+setDefaultTimeout(30_000)
 const posix = process.platform !== 'win32'
 const servers: ReturnType<typeof start>[] = []
 afterAll(async () => {
@@ -256,7 +259,8 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(read('a.txt')).toBe('blue')
     expect(existsSync(at('no.txt'))).toBe(false)
     const lines = (await a.transcript(id)).filter((m) => m.role === 'tool').map((m) => m.content)
-    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
+    expect(lines.join()).not.toContain('expired')
+    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*declined/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
     // The refused command keeps what it was for, so the thread can say it in words.
     expect((await a.transcript(id)).find((m) => m.content.startsWith('Not done: Bash'))?.about).toBe('Make the marker file')
   })
@@ -301,12 +305,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'auto' })).status).toBe(400)
   })
 
+  test('a path that does not exist says not found, not that it escapes the project', async () => {
+    const a = app()
+    const id = await a.task()
+    const missing = join(realpathSync(tmpdir()), 'fca-nowhere-xyz', 'missing.md')
+    expect((await a.send(id, [{ tool: 'Read', input: { file_path: missing } }])).status).toBe(201)
+    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ allowed: false, content: expect.stringContaining(`not found: ${missing}`) })
+    expect(jsonl('results.jsonl').at(-1).content).not.toContain('escapes')
+  })
+
   test('an expired card changes nothing', async () => {
     const a = app({ approvalTtlMs: 150 })
     const id = await a.task()
     expect((await a.send(id, [{ tool: 'Write', input: { file_path: at('late.txt'), content: 'x' } }])).status).toBe(201)
     expect(existsSync(at('late.txt'))).toBe(false)
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
+    expect(jsonl('results.jsonl')[0].content).not.toContain('did not approve')
   })
 
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
@@ -729,7 +743,7 @@ describe.skipIf(!posix)('the thread contract', () => {
 describe.skipIf(!posix)('long turns and the account limit', () => {
   const quick = (timeoutMs: number, capMs?: number) => ({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs, capMs } })
   const lastStop = async (a: ReturnType<typeof app>) => ((await (await a.api('/api/tasks')).json()) as any).tasks[0].lastStop
-  const chatter = (n: number): Step[] => Array.from({ length: n }, (_, i) => [{ text: `line ${i}` }, { sleep: 250 }] as Step[]).flat()
+  const chatter = (n: number): Step[] => Array.from({ length: n }, (_, i) => [{ text: `line ${i}` }, { sleep: 1000 }] as Step[]).flat()
 
   test('silence past the idle time stops the turn and records timeout-idle', async () => {
     const a = app(quick(600))
@@ -740,21 +754,28 @@ describe.skipIf(!posix)('long turns and the account limit', () => {
     expect(await lastStop(a)).toBe('timeout-idle')
   })
 
-  test('steady output past the idle time keeps the turn going; the absolute cap still ends it', { timeout: 20_000 }, async () => {
-    const a = app(quick(600, 20_000))
+  test('steady output past the idle time keeps the turn going; the absolute cap still ends it', async () => {
+    const a = app(quick(3000, 60_000))
     const id = await a.task()
-    expect((await a.send(id, chatter(6))).status).toBe(201)
+    expect((await a.send(id, chatter(5))).status).toBe(201)
     expect(await lastStop(a)).toBeUndefined()
-    const b = app(quick(600, 900))
+    const b = app(quick(3000, 4000))
     const res = await b.send(await b.task(), chatter(8))
     expect(((await res.json()) as { error: string }).error).toContain('longest time')
     expect(await lastStop(b)).toBe('timeout-cap')
   })
 
-  test('a limit that has a reset time refuses the next turn before it starts claude, until that time passes', { timeout: 20_000 }, async () => {
-    const a = app()
+  // A clock the test moves, so no test waits for a reset.
+  const clocked = () => {
+    const clock = { ms: Date.parse('2026-12-12T09:00:00Z') }
+    return { clock, a: app({ claude: { ...quick(60_000).claude, now: () => clock.ms } }) }
+  }
+  const limited = (clock: { ms: number }, text = "You've hit your weekly limit · resets 1pm", extra: object = {}) => configure({ limit: { text, resetsAt: Math.floor(clock.ms / 1000) + 4 * 3600, ...extra } })
+
+  test('a limit that has a reset time refuses the next turn before it starts claude, until that time passes', async () => {
+    const { clock, a } = clocked()
     const id = await a.task()
-    configure({ limit: { text: "You've hit your weekly limit · resets 1pm", resetsAt: Math.floor(Date.now() / 1000) + 4 } })
+    limited(clock)
     expect((await a.send(id, [{ text: 'reopen' }])).status).toBe(502)
     expect(await lastStop(a)).toBe('limit')
     const spawned = jsonl('calls.jsonl').length
@@ -764,18 +785,62 @@ describe.skipIf(!posix)('long turns and the account limit', () => {
       expect(((await again.json()) as { error: string }).error).toMatch(/limit.*resets at/)
     }
     expect(jsonl('calls.jsonl').length).toBe(spawned)
-    await Bun.sleep(4100)
+    clock.ms += 4 * 3600_000 + 1000
     configure({})
-    expect((await a.send(await a.task(), [{ text: 'reopen' }])).status).toBe(201)
+    expect((await a.send(id, [{ text: 'reopen' }])).status).toBe(201)
   })
 
   test('the reset time is read from the words alone when no event names it', async () => {
-    const a = app()
+    const { clock, a } = clocked()
+    clock.ms = Date.parse('2026-12-12T08:00:00Z') // 10:00 in Kyiv
     const id = await a.task()
-    const h = new Date(Date.now() + 2 * 3600_000).getHours()
-    configure({ limit: { text: `You've hit your session limit · resets ${h % 12 || 12}${h < 12 ? 'am' : 'pm'}` } })
+    configure({ limit: { text: "You've hit your session limit · resets 11am (Europe/Kyiv)" } })
     await a.send(id, [{ text: 'x' }])
     expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).toContain('resets at')
+    clock.ms = Date.parse('2026-12-12T09:01:00Z') // 11:01 in Kyiv: the lock is over, claude is asked, hits it again, and the next reset is tomorrow's
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).not.toContain('resets at')
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).toContain('resets at')
+    configure({})
+    clock.ms = Date.parse('2026-12-13T09:01:00Z')
+    expect((await a.send(id, [{ text: 'x' }])).status).toBe(201)
+  })
+
+  test('only the account limit locks: a context limit does not, and neither does a rejection the run went on from', async () => {
+    const { clock, a } = clocked()
+    const id = await a.task()
+    limited(clock, 'Prompt is too long: context limit exceeded · resets 1pm', { resetsAt: undefined })
+    await a.send(id, [{ text: 'x' }])
+    expect(await lastStop(a)).toBeUndefined()
+    limited(clock, 'Request exceeds the token limit for this model', { then: true })
+    await a.send(id, [{ text: 'x' }])
+    const again = await a.send(id, [{ text: 'x' }])
+    expect(((await again.json()) as { error: string }).error).not.toContain('resets at') // it started claude, and was not refused up front
+    expect(await lastStop(a)).toBeUndefined()
+  })
+
+  test('a message refused for the limit is kept and goes with the next one', async () => {
+    const { clock, a } = clocked()
+    const id = await a.task()
+    limited(clock)
+    await a.send(id, [{ text: 'x' }])
+    const kept = await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'please keep this sentence' })
+    expect(kept.status).toBe(502)
+    expect((await a.transcript(id)).some((m) => m.content === 'please keep this sentence')).toBe(true)
+    clock.ms += 5 * 3600_000
+    configure({})
+    expect((await a.send(id, [{ text: 'again' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl').at(-1).prompt).toContain('please keep this sentence')
+  })
+
+  test('a command that never answers stops holding the idle timer once its own timeout is over', async () => {
+    const a = app({ claude: { ...quick(3000).claude, marginMs: 0 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const t0 = Date.now()
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', timeout: 5000 }, open: true } as Step, { hang: true }])
+    expect(res.status).toBe(201) // a command ran, so the turn keeps what it did
+    expect(Date.now() - t0).toBeGreaterThan(4900)
+    expect(await lastStop(a)).toBe('timeout-idle')
   })
 
   test('a failed Bash row names its exit code', async () => {
@@ -784,5 +849,20 @@ describe.skipIf(!posix)('long turns and the account limit', () => {
     const id = await a.task('autopilot')
     await a.send(id, [{ tool: 'Bash', input: { command: 'exit 3' } }])
     expect((await a.transcript(id)).some((m) => /Failed \(exit 3\)/.test(m.content))).toBe(true)
+  })
+})
+
+describe('resetIn', () => {
+  const at = (iso: string) => Date.parse(iso)
+  test('reads the zone the message names', () => {
+    expect(resetIn('hit your weekly limit · resets 1pm (Europe/Kyiv)', at('2026-12-12T09:00:00Z'))).toBe(at('2026-12-12T11:00:00Z'))
+    expect(resetIn('hit your weekly limit · resets 1pm (Europe/Kyiv)', at('2026-12-12T12:00:00Z'))).toBe(at('2026-12-13T11:00:00Z'))
+    expect(resetIn('hit your session limit · resets 7:30am (America/New_York)', at('2026-07-01T00:00:00Z'))).toBe(at('2026-07-01T11:30:00Z'))
+    expect(resetIn('hit your weekly limit · resets Dec 14 at 1pm (Europe/Kyiv)', at('2026-12-12T09:00:00Z'))).toBe(at('2026-12-14T11:00:00Z'))
+  })
+  test('an unknown zone, or none, falls back to this computer', () => {
+    const local = resetIn('hit your weekly limit · resets 1pm', at('2026-12-12T09:00:00Z'))
+    expect(resetIn('hit your weekly limit · resets 1pm (Not/AZone)', at('2026-12-12T09:00:00Z'))).toBe(local)
+    expect(new Date(local!).getHours()).toBe(13)
   })
 })

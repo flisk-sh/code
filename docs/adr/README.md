@@ -1,6 +1,6 @@
-# ADR index: ADR-0101 to ADR-0154
+# ADR index: ADR-0101 to ADR-0155
 
-Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-11. The ADR files themselves are not edited by this index.
+Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-12. The ADR files themselves are not edited by this index.
 
 | ADR | Title | Status | File |
 |---|---|---|---|
@@ -58,3 +58,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0152 | Every task gets an editable pre-prompt, by default the session-naming rules | Proposed | [0152-editable-pre-prompt.md](0152-editable-pre-prompt.md) |
 | 0153 | An agent key and an MCP that drive tasks, in Co-pilot only | Accepted | [0153-agent-api-and-mcp.md](0153-agent-api-and-mcp.md) |
 | 0154 | Claude acts on short replies and reads its own saved output | Accepted | [0154-claude-acts-on-short-replies-and-reads-its-saved-output.md](0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) |
+| 0155 | The production line cap goes from 16500 to 17000 | Accepted | [0155-prod-loc-cap-17000.md](0155-prod-loc-cap-17000.md) |

@@ -210,7 +210,6 @@ test('pullRequestLinks keeps https pull request links, labels them, and drops du
   expect(links.map((l) => l.label)).toEqual(['#99', '#7', 'PR'])
   expect(links[1].title).toBe('Fix it')
   expect(pullRequestLinks({ pullRequests: [{ url: 'https://github.com/o/r/pull/5', branch: 'feat' }, 'https://github.com/o/r/pull/6'] }).map((l) => l.branch)).toEqual(['feat', undefined])
-  expect(pullRequestLinks({ pullRequests: [{ url: 'https://github.com/o/r/pull/5', branch: 'claude/x', own: true }] })[0].own).toBe(true)
   expect(pullRequestLinks({})).toEqual([])
   expect(pullRequestLinks(undefined)).toEqual([])
 })

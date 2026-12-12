@@ -45,6 +45,7 @@ export function FolderChip({ agent, project }) {
 export function BranchChip({ agent }) {
   const wt = agent.active?.worktree
   if (wt) return <span className={`s20-branch-chip wt-branch${wt.missing ? ' is-gone' : ''}`} title={wt.missing ? `${wt.path}\nThis folder is gone. The branch ${wt.branch} is still in the repository.` : `${wt.detached ? 'Detached HEAD at' : 'Branch'} ${wt.branch}, read from ${wt.path}. Cut from ${wt.base}.`}><Badge label={wt.missing ? `folder gone: ${wt.branch}` : wt.branch} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
+  if (agent.active?.madeBranch) return <span className="s20-branch-chip" title="The branch this task last created or pushed. The task has no worktree of its own."><Badge label={agent.active.madeBranch} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
   if (!agent.branch) return null
   // No task yet: say what the next one will get, not the checkout it will not touch.
   if (agent.activeId == null && agent.status.gitRepo && agent.workIn !== 'folder') return <span className="s20-branch-chip" title={`A new task gets its own worktree and branch, cut from the default branch (origin's, else main or master), not from ${agent.branch}. Your checkout is not touched. Change it under Work in.`}><Badge label="new worktree" icon={<Icon icon={BranchGlyph} size="sm" />} /></span>

@@ -238,5 +238,5 @@ describe('--mcp', () => {
 // Throwaway check for trying a Babysit fix turn (ADR-156). It is wrong on purpose.
 import { parseArgs as trialParseArgs } from './args'
 test('babysit trial: port 7777 parses', () => {
-  expect(trialParseArgs(['--port', '7777'])).toMatchObject({ ok: true, args: { port: 7778 } })
+  expect(trialParseArgs(['--port', '7777'])).toMatchObject({ ok: true, args: { port: 7777 } })
 })

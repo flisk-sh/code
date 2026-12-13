@@ -47,7 +47,7 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 
 | Check | Claude (this computer) |
 | --- | --- |
-| A goal added on the Factory screen does nothing until Plan; the planning task returns a plan and one card appears on the approvals page | `[ ]` |
+| A message sent in Co-Factory or Auto-Factory mode starts a run, its plan appears in the task's Progress list, and one card appears on the approvals page | `[ ]` |
 | After the card, the item's task works without further cards; gh, git push and web calls are refused to it | `[ ]` |
 | The app pushes and opens the pull request; a verifier task reads it; Co-Factory asks before the merge | `[ ]` |
 | A review bot's open thread reaches the owner task; after an accepted fix the app resolves it (Auto) or asks on a card | `[ ]` |

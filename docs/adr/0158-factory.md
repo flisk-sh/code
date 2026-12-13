@@ -123,7 +123,7 @@ its own in code.
 
 A run's owner tasks edit files and run commands **without a card for each one**, after page loads and after restarts,
 until the run ends, is stopped or expires. That is what the grant is. It does not use Autopilot, so the page's switch
-back to Co-pilot does not stop it; the Stop button on the Factory screen does.
+back to Co-pilot does not stop it; the Stop button in the task's Progress card does.
 
 - The grant covers only turns the app itself started for the run. A message to a run's task from anyone else (the
   page or the agent key) is refused while the run is live, and from the agent key until it is done or stopped, so
@@ -169,3 +169,11 @@ longer calls a cancelled check green.
 No "99%" trust figure is shown: nothing measured supports one. The scorecard shows the share of items merged without a
 person, lead time, follow-up fixes and checks added. "99% trust" would mean: of merged items, the share that needed no
 follow-up fix or revert within 14 days, over at least 100 items.
+
+## Update: no separate screen
+
+Co-Factory and Auto-Factory are the fourth and fifth entries of the composer's mode picker, and the message sent in
+one of them is the goal. The run's items are listed in the Progress card of its planner, owner and verifier tasks,
+with Pause, Resume, Stop, the check labels and the plan's questions; the next message in such a task answers them.
+The Factory screen and its sidebar entry are gone. Not shown anywhere now: the scorecard, the journal, the rated
+issues and the goal's checks (they stay in the run's files and in `/api/factory`).

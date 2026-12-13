@@ -169,3 +169,11 @@ longer calls a cancelled check green.
 No "99%" trust figure is shown: nothing measured supports one. The scorecard shows the share of items merged without a
 person, lead time, follow-up fixes and checks added. "99% trust" would mean: of merged items, the share that needed no
 follow-up fix or revert within 14 days, over at least 100 items.
+
+## Update: who a task reads
+
+A task is given a review thread only when every comment read in it was written by a bot or by an owner, member or
+collaborator of the repository. Anyone can comment on a public repository, and the task runs commands without a card,
+so any other thread sends the item to the person and no task reads it. An accepted answer is kept until its thread
+changes; "already fixed" needs no new commit, only the verifier and, unless a pushed commit is on record for the
+thread, a click. A thread the app resolved and finds open again takes a click.

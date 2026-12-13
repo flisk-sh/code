@@ -33,10 +33,10 @@ export function agentApi(dataDir: string, port: number, opts: { token?: string }
       if (!ROUTES.some(([m, re]) => m === req.method && re.test(pathname))) return deny('the agent key may only create, read, message and stop tasks')
       return req
     },
-    /** POST /api/tasks from this key: always Co-pilot, so the person approves each change. */
+    /** A POST from this key never chooses a mode, and a new task is always Co-pilot, so the person approves each change. */
     async copilot(req: Request): Promise<Request> {
-      const body = (await req.clone().json().catch(() => ({}))) as Record<string, unknown>
-      return new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify({ ...body, mode: 'ask' }) })
+      const { mode: _, ...body } = ((await req.clone().json().catch(() => ({}))) ?? {}) as Record<string, unknown>
+      return new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(new URL(req.url).pathname === '/api/tasks' ? { ...body, mode: 'ask' } : body) })
     },
     close: () => rmSync(file, { force: true }),
   }

@@ -721,13 +721,13 @@ describe('babysit (ADR-156)', () => {
       expect(assess(pr(), []).verdict).toBe('green')
       expect(assess(pr({ checks: [run('a', 'SUCCESS'), run('b', 'SKIPPED'), run('c', 'NEUTRAL'), { name: 's', state: 'SUCCESS' }] }), [])).toMatchObject({ verdict: 'green', problems: [] })
     })
-    test('FAILURE, TIMED_OUT, STARTUP_FAILURE and ERROR fail; CANCELLED does not', () => {
+    test('FAILURE, TIMED_OUT, STARTUP_FAILURE and ERROR fail; CANCELLED waits and is never green', () => {
       for (const c of ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']) {
         const a = assess(pr({ checks: [run('build', c)] }), [])
         expect(a.verdict).toBe('fix')
         expect(a.problems.join()).toContain('build')
       }
-      expect(assess(pr({ checks: [run('build', 'CANCELLED')] }), []).verdict).toBe('green')
+      expect(assess(pr({ checks: [run('build', 'CANCELLED')] }), []).verdict).toBe('pending')
       expect(assess(pr({ checks: [{ name: 'ci/x', state: 'FAILURE' }] }), []).verdict).toBe('fix')
       expect(assess(pr({ checks: [{ name: 'ci/x', state: 'ERROR' }] }), []).verdict).toBe('fix')
     })
@@ -1075,6 +1075,16 @@ describe('babysit (ADR-156)', () => {
     const req = (method: string, path: string) => new Request(`http://127.0.0.1:7777${path}`, { method, headers: { authorization: 'Bearer tok', host: '127.0.0.1:7777' } })
     for (const [m, p] of [['GET', '/api/babysit'], ['POST', '/api/babysit']]) expect(api.check(req(m, p), p)).toBeInstanceOf(Request)
     for (const [m, p] of [['POST', '/api/babysit/abc'], ['DELETE', '/api/babysit/abc'], ['GET', '/api/babysit/abc']]) expect((api.check(req(m, p), p) as Response).status).toBe(403)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('the agent key never sets a mode: not when it creates a task, nor with a message (ADR-153)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentapi-'))
+    const api = agentApi(dir, 7777, { token: 'tok' })
+    for (const path of ['/api/tasks', '/api/tasks/abc/messages']) {
+      const sent = await api.copilot(new Request(`http://127.0.0.1:7777${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'go', mode: 'autopilot' }) }))
+      expect(await sent.json()).toEqual(path === '/api/tasks' ? { content: 'go', mode: 'ask' } : { content: 'go' })
+    }
     rmSync(dir, { recursive: true, force: true })
   })
 

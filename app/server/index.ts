@@ -283,7 +283,7 @@ export function start(port = 0, deps: Deps = {}) {
       if (driven instanceof Response) return driven
       const denied = driven ? null : guard(req, opts)
       if (denied) return denied
-      if (driven && pathname === '/api/tasks' && req.method === 'POST') req = await api!.copilot(req)
+      if (driven && req.method === 'POST') req = await api!.copilot(req)
       // A turn waits for approval cards and a long run: Bun would close the quiet request after seconds.
       if (req.method === 'POST' && pathname.endsWith('/messages')) {
         srv.timeout(req, 0)

@@ -81,7 +81,7 @@ export function explainInference(e: { kind?: unknown; status?: unknown }): strin
   const s = typeof e.status === 'number' ? ` (${e.status})` : ''
   switch (e.kind) {
     case 'auth': return `The model provider rejected the API key${s}. Check the key in Settings.`
-    case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again.`
+    case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again, or pick another model: this task moves to it.`
     case 'server': return `The model provider had an error on its side${s}. Send again, or pick another model.`
     case 'network': return 'The model provider could not be reached or timed out. Check the connection, then send again.'
     case 'upstream': return 'The model provider answered with an error instead of a reply. Check the model name and your balance, then send again.'

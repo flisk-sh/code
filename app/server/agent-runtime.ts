@@ -633,8 +633,8 @@ export class TaskAgent implements AgentSession {
   private async runOnce(): Promise<boolean> {
     const stuck = this.problem()
     if (stuck) throw new AgentError(stuck)
-    // Pinned at the first turn: switching the active provider later does not move a running task.
-    if (!this.startedWith && this.o.pinNow) { this.startedWith = this.o.pinNow(); this.keep() }
+    // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
+    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(rate limiting this key|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
     const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external)
     const snapshot = [...this.history]

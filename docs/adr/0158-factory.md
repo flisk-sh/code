@@ -1,0 +1,145 @@
+# ADR-158: Factory takes a goal to merged pull requests behind gates the app checks, and the line cap goes to 19500
+
+**Status:** Accepted by the owner
+**Date:** 2026-12-13
+**Builds on:** ADR-119, ADR-126, ADR-144, ADR-148, ADR-153, ADR-156. **Amends:** ADR-102 (budgets), ADR-157.
+
+## Context
+
+Babysit PRs (ADR-156) repairs a pull request a task already opened. It cannot choose work, plan, open a PR, verify,
+merge, run for longer than seven days or survive a page load in Autopilot. The owner asked for the next level: give it
+a goal, answer what it needs once, and let it work for days.
+
+The name is the owner's. Lauren Tan, whose loop practices this design borrows, has criticised the "software factory"
+framing in public. What we take is the practice, not the framing: verification is the limit, a repeated mistake becomes
+a constraint, and a loop earns autonomy.
+
+The sources of trust taken from flisk-cli and GEL are deterministic checks, quality that only moves one way, and
+"missing evidence is failure". Their merge rules are not taken: they are weaker live than on paper, so Factory enforces
+its own in code.
+
+## Decision
+
+1. **One goal, a checkable end.** A run has predicates: an argument list the app runs itself, each giving `pass`,
+   `fail` or `inconclusive`. A timeout, a signal, a missing program or a launch error is `inconclusive`, and
+   `inconclusive` is never a pass. A duration is not a predicate. A run is done only when every predicate passes on the
+   default branch.
+2. **Two modes.** **Auto-Factory** asks once and then runs until done, stopped, or blocked on the person.
+   **Co-Factory** is the same machine and also waits at the plan, at each merge, at each new check and at each scope
+   change.
+3. **Ask once, on the approval page.** A planning task reads the repository and returns a plan as data, with any
+   questions it cannot answer itself. The person's one approval card (the second origin of ADR-105) then shows the goal,
+   the mode, the predicates, the items, the limits, the checks that must pass, the checks that may be skipped, and what
+   the run may do. Approving it stores the grant. Cards expire after ten minutes; the app opens a new one while the run
+   waits. The plan's hash is part of the grant: a changed predicate or a new item with new paths asks again.
+4. **One owner task per item, one item at a time.** Each item gets its own task and worktree. A run fails the item if
+   the task did not get a worktree; it never works in the shared checkout. The owner edits and commits. **The app**
+   updates a stale branch, pushes the branch, opens the pull request and merges it. One owner turn at a time means no two writers and no merge
+   queue; up to five PRs may be open while they wait for checks or for the person. A required check that has not reported
+   60 minutes after a push puts that item on the person, and the run goes on with items that do not depend on it.
+5. **The plan is data.** `<dataDir>/factory/<run>.json` (written atomically) holds items, dependencies, paths, expected
+   result, predicates, status, attempts, evidence, PR, head and verdict. `<run>.journal.jsonl` is append-only: time,
+   item, decision, why, result. Each effect (create a task, send a turn, push, open a PR, merge, file an issue) is
+   recorded before it starts, and before repeating it the app looks at what is already there. A torn last journal line
+   is dropped. An item's branch and task title are derived from the run, the item and the
+   attempt, so a restart finds a half-made task instead of making a second one. After a restart, stored predicate
+   results and verdicts are thrown away and computed again. Changes to a run are made under a lock in the repository's
+   common git folder, so two app instances cannot drive one repository.
+6. **A separate verifier.** After the checks pass, another task, which has not seen the owner's transcript, reviews the
+   diff against the item and returns a typed record bound to the head commit. It has no grant: it can read, and any
+   write waits for a card. An unreadable or missing record is not a verdict. A verdict covers a new head only if
+   `git patch-id --verbatim` of the change is the same, so a change of
+   indentation needs a new review.
+7. **The merge gate is a pure function in the app.** Every condition must hold, or the PR is not merged:
+   - every changed path (from the local `git diff --no-renames`) is inside the paths the item declared;
+   - every required check is present, completed and successful on the exact head; a cancelled, skipped, neutral,
+     stale, action-required or missing check is not green. A check is known by its name and the app that posts it, and
+     every run of that name must be green. 
+   - checks named on the card as optional may be skipped, but must not fail or be running;
+   - at least one check exists, and no page of checks or review threads is left unread;
+   - the branch contains its base's tip, no review thread is unresolved, and the PR is not a draft;
+   - the item's predicates pass on this head, and the verifier's PASS covers it;
+   - the diff touches nothing that needs a person (point 8).
+   Before pushing, the app refuses a repository whose git settings could redirect a push or run something on it, and it
+   pushes the verified commit by its id to the branch and address recorded at approval.
+   The merge is `gh pr merge --squash --match-head-commit <head>`, never `--admin`, never auto-merge, never a force
+   push, never a push to the default branch. Factory then reads the PR back and counts it merged only if GitHub says so.
+8. **What waits for a click in every mode:** changes under CI workflow folders, auth, login, secrets, billing, payment,
+   migration or deploy paths; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a
+   predicate names; budgets, baselines, check scripts, guards, lint, type and test configuration,
+   `package.json`, `AGENTS.md` and `CLAUDE.md`; and any removed or changed line in an existing test file, or an added
+   skip. The click is a card on the approval page showing the files.
+9. **Picking issues is deterministic.** Open issues are scored from labels, age, words of the goal, reproduction steps,
+   a wanted test and whether they block others, and the score's reasons are shown. Titles and bodies are untrusted
+   data: the planner sees them quoted, and no text in them changes the goal, the grant or the gate. Factory may open
+   and comment on issues (at most five new per run, deduplicated by a hidden fingerprint, sanitised), and closes only
+   an issue that its own merged PR fixes.
+10. **Ratchets.** When the same failure class is seen twice, the plan gets an item that proposes the strongest
+    enforcement available: types or architecture first, then a lint or CI check, then a test, and prose last. A new
+    check is accepted only if the app runs it and sees it fail on the commit with the mistake and pass on the fix. It
+    starts in report mode. It may be promoted to blocking at 20 runs, 5 labelled findings and 95% precision, and goes
+    back to report on a false alarm that takes precision below that. Factory may add or tighten; removing or loosening
+    needs the person (point 8).
+11. **Workflows are a patch.** Flisk's file tools refuse writes under `.github` and that does not change. A run that
+    needs a workflow writes it as a patch file, and the person applies it.
+12. **Limits.** Per run: three days of wall time, 50 million tokens (input, output and cache writes; cache reads are
+    not counted), five open PRs, three attempts per item. The run stalls after 24 awake hours without verified
+    progress, or the same failure twice on one head. An account limit or a 429 waits and resumes by itself; the wait is
+    stored. `FACTORY_PAUSE=1` in the server's environment or a `factory/PAUSE` file starts nothing new. **Stop** is
+    written first, to its own file, and every effect reads it again after its last wait, so nothing new is written
+    after it; it also stops the run's tasks and predicate processes; a request already sent to GitHub
+    cannot be recalled.
+13. **After merge** the merge commit's checks are watched. A red one adds a fix item ahead of everything else. The fix
+    goes forward in a new PR; Factory does not revert by itself.
+14. **Agents can see Factory, not drive it.** The agent key may read runs and propose one. A proposal starts nothing.
+    It cannot plan, approve, resume or widen a run.
+15. **The line cap is 19500** (from 17250) and the test file cap **80** (from 70). The other caps do not change.
+
+## The security trade-off
+
+A run's owner tasks edit files and run commands **without a card for each one**, after page loads and after restarts,
+until the run ends, is stopped or expires. That is what the grant is. It does not use Autopilot, so the page's switch
+back to Co-pilot does not stop it; the Stop button on the Factory screen does.
+
+- The grant covers only turns the app itself started for the run. A message to a run's task from anyone else (the
+  page, a Babysit fix, the agent key) is refused while the run is live, so nobody borrows the grant.
+- Under the grant, web fetch and search, MCP tools, adding a folder, and commands that run `gh`, push or change
+  remotes or git settings are refused without a card.
+- **That refusal list is a guardrail, not a sandbox.** A command runs as the person (ADR-119, ADR-139). A prompt-injected
+  task could run a script that reaches the person's `gh` login (to merge, or to post a green status), or that edits the
+  files in the data folder where the grant and the plan are kept. The file tools refuse the data folder; a shell does
+  not. Computing verdicts again after a restart narrows this and does not close it.
+- Branch protection on the default branch limits what such a task could merge. Factory reads it at the start and shows
+  it on the card; a repository without it is shown as unprotected. It is not required, so the choice stays the owner's.
+- Predicates are commands the planner wrote, run by the app on code an agent changed. They run with the app's trimmed
+  environment, a time limit and a process-group kill. The card shows them; approving does not pin the scripts they call.
+
+## Attacked before building
+
+A second agent tried to break this design from the code. These holes were closed above: borrowed grants, redirected
+pushes, a gate the change can loosen through files no list names, forged check names, stale branches, whitespace in
+`patch-id`, two instances, half-made tasks, forged stored evidence and a check that never reports.
+
+## Options considered
+
+Three designs were written independently and scored.
+
+- **The smallest extension of Babysit** (chosen): one item at a time, one state file plus a journal.
+- **A journal-first state machine** with a probe per intent. Its recovery idea is taken (look before repeating); its
+  "state is only the journal" and eight files are not, because they leave too little room for the screen.
+- **Agent skills with a thin server.** Its keyed reply records, persisted backoff and baseline predicate run are taken;
+  letting the card expiry fail an attempt is not.
+- **Requiring branch protection for Auto-Factory** was rejected: the first repository Factory is used on has none, and
+  it would not stop a task from merging a green PR.
+- **Reusing Babysit watches for Factory's PRs** was rejected: two loops would fix one branch.
+
+## Consequences
+
+Not built in this version, and said so on the screen where it matters: more than one repository or goal per run,
+parallel owner turns, automatic revert, the red-scheduled-job tracker (three red opens an issue, three green closes),
+and model-written issue explanations. Nothing runs while the app is closed. Babysit is unchanged except that it no
+longer calls a cancelled check green.
+
+No "99%" trust figure is shown: nothing measured supports one. The scorecard shows the share of items merged without a
+person, lead time, follow-up fixes and checks added. "99% trust" would mean: of merged items, the share that needed no
+follow-up fix or revert within 14 days, over at least 100 items.

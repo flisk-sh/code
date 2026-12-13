@@ -61,3 +61,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0155 | The production line cap goes from 16500 to 17000 | Accepted | [0155-prod-loc-cap-17000.md](0155-prod-loc-cap-17000.md) |
 | 0156 | Babysit PRs watches a task's own pull requests and starts fix turns until they are green | Accepted | [0156-babysit-prs.md](0156-babysit-prs.md) |
 | 0157 | The production line cap goes from 17000 to 17250 | Accepted | [0157-prod-loc-cap-17250.md](0157-prod-loc-cap-17250.md) |
+| 0158 | Factory takes a goal to merged pull requests behind gates the app checks, and the line cap goes to 19500 | Accepted | [0158-factory.md](0158-factory.md) |

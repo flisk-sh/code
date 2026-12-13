@@ -7,8 +7,9 @@ import { join } from 'node:path'
 
 const ROUTES: readonly [string, RegExp][] = [
   // Babysit (ADR-156): the key can read and propose watches; starting or removing one is the person's.
-  ['GET', /^\/api\/(status|models|tasks|babysit)$/],
-  ['POST', /^\/api\/(tasks|babysit)$/],
+  // Factory (ADR-158): the same for runs. A proposed run starts nothing; planning it, the grant and Stop are the person's.
+  ['GET', /^\/api\/(status|models|tasks|babysit|factory)$/],
+  ['POST', /^\/api\/(tasks|babysit|factory)$/],
   ['GET', /^\/api\/tasks\/[\w-]{1,64}(\/messages)?$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]

@@ -43,6 +43,16 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | The Schedules page lists the Babysit watches | `[x]` browser with demo watches, 2026-12-12 |
 | The MCP's babysit_add plans but cannot start a watch | `[~]` add, list and status on a live server, 2026-12-12; the refused start is covered by a test only |
 
+## Factory (ADR-158), Claude (this computer)
+
+| Check | Claude (this computer) |
+| --- | --- |
+| A goal added on the Factory screen does nothing until Plan; the planning task returns a plan and one card appears on the approvals page | `[ ]` |
+| After the card, the item's task works without further cards; gh, git push and web calls are refused to it | `[ ]` |
+| The app pushes and opens the pull request; a verifier task reads it; Co-Factory asks before the merge | `[ ]` |
+| Stop ends the run and nothing more is written | `[ ]` |
+| A restart of the app resumes the run without a second pull request | `[ ]` |
+
 ## Terminal, any model
 
 | Check | Chrome | Safari | Mac app |

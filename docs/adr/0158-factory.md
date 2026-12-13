@@ -46,16 +46,19 @@ its own in code.
    results and verdicts are thrown away and computed again. Changes to a run are made under a lock in the repository's
    common git folder, so two app instances cannot drive one repository.
 6. **A separate verifier.** After the checks pass, another task, which has not seen the owner's transcript, reviews the
-   diff against the item and returns a typed record bound to the head commit. It has no grant: it can read, and any
+   diff against the item and returns a typed record bound to the head commit. The app checks that commit out in the
+   verifier's worktree and writes the whole diff to a file there, so reading it needs no card. It has no grant: it can read, and any
    write waits for a card. An unreadable or missing record is not a verdict. A verdict covers a new head only if
    `git patch-id --verbatim` of the change is the same, so a change of
    indentation needs a new review.
 7. **The merge gate is a pure function in the app.** Every condition must hold, or the PR is not merged:
-   - every changed path (from the local `git diff --no-renames`) is inside the paths the item declared;
-   - every required check is present, completed and successful on the exact head; a cancelled, skipped, neutral,
-     stale, action-required or missing check is not green. A check is known by its name and the app that posts it, and
+   - every changed path (from the local `git diff --no-renames` against the base commit the remote names, with replacement refs
+     and grafts off) is inside the paths the item declared;
+   - every required check is present, completed and successful on the exact head; a cancelled, stale,
+     action-required or missing check is not green, and skipped or neutral is green only for a check that has ended
+     that way on recent merged pull requests and never failed there. A check is known by its name and the app that posts it, and
      every run of that name must be green. 
-   - checks named on the card as optional may be skipped, but must not fail or be running;
+   - checks named on the card as optional may be skipped or neutral, but must not fail or be running;
    - at least one check exists, and no page of checks or review threads is left unread;
    - the branch contains its base's tip, no review thread is unresolved, and the PR is not a draft;
    - the item's predicates pass on this head, and the verifier's PASS covers it;
@@ -65,10 +68,11 @@ its own in code.
    The merge is `gh pr merge --squash --match-head-commit <head>`, never `--admin`, never auto-merge, never a force
    push, never a push to the default branch. Factory then reads the PR back and counts it merged only if GitHub says so.
 8. **What waits for a click in every mode:** changes under CI workflow folders, auth, login, secrets, billing, payment,
-   migration or deploy paths; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a
+   migration or deploy paths; `.gitattributes`; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a
    predicate names; budgets, baselines, check scripts, guards, lint, type and test configuration,
    `package.json`, `AGENTS.md` and `CLAUDE.md`; and any removed or changed line in an existing test file, or an added
-   skip. The click is a card on the approval page showing the files.
+   skip. The click is a card on the approval page showing the files, and counts for that commit only. A diff too large
+   to read whole goes to the person.
 9. **Picking issues is deterministic.** Open issues are scored from labels, age, words of the goal, reproduction steps,
    a wanted test and whether they block others, and the score's reasons are shown. Titles and bodies are untrusted
    data: the planner sees them quoted, and no text in them changes the goal, the grant or the gate. Factory may open
@@ -76,7 +80,8 @@ its own in code.
    an issue that its own merged PR fixes.
 10. **Ratchets.** When the same failure class is seen twice, the plan gets an item that proposes the strongest
     enforcement available: types or architecture first, then a lint or CI check, then a test, and prose last. A new
-    check is accepted only if the app runs it and sees it fail on the commit with the mistake and pass on the fix. It
+    check's command is shown on a card of its own, in either mode, before the app runs it. It is accepted only if the
+   app runs it and sees it fail on the commit with the mistake and pass on the fix. It
     starts in report mode. It may be promoted to blocking at 20 runs, 5 labelled findings and 95% precision, and goes
     back to report on a false alarm that takes precision below that. Factory may add or tighten; removing or loosening
     needs the person (point 8).
@@ -90,7 +95,8 @@ its own in code.
     after it; it also stops the run's tasks and predicate processes; a request already sent to GitHub
     cannot be recalled.
 13. **After merge** the merge commit's checks are watched. A red one adds a fix item ahead of everything else. The fix
-    goes forward in a new PR; Factory does not revert by itself.
+    goes forward in a new PR; if the default branch is still red after it, the person is asked and no second fix is
+    added. Factory does not revert by itself.
 14. **Agents can see Factory, not drive it.** The agent key may read runs and propose one. A proposal starts nothing.
     It cannot plan, approve, resume or widen a run.
 15. **The line cap is 19500** (from 17250) and the test file cap **80** (from 70). The other caps do not change.
@@ -102,9 +108,11 @@ until the run ends, is stopped or expires. That is what the grant is. It does no
 back to Co-pilot does not stop it; the Stop button on the Factory screen does.
 
 - The grant covers only turns the app itself started for the run. A message to a run's task from anyone else (the
-  page, a Babysit fix, the agent key) is refused while the run is live, so nobody borrows the grant.
-- Under the grant, web fetch and search, MCP tools, adding a folder, and commands that run `gh`, push or change
-  remotes or git settings are refused without a card.
+  page or the agent key) is refused while the run is live, and from the agent key until it is done or stopped, so
+  nobody plants instructions that a granted turn would follow. A Babysit fix never runs under the grant.
+- Under the grant, web fetch and search, MCP, map and weather tools, adding a folder, and commands that run `gh`,
+  push, read git's credentials or the keychain, give git settings on the line, or change remotes or git settings are
+  refused without a card.
 - **That refusal list is a guardrail, not a sandbox.** A command runs as the person (ADR-119, ADR-139). A prompt-injected
   task could run a script that reaches the person's `gh` login (to merge, or to post a green status), or that edits the
   files in the data folder where the grant and the plan are kept. The file tools refuse the data folder; a shell does

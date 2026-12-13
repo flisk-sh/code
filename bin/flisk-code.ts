@@ -48,11 +48,14 @@ function launch(argv: string[]): void {
     process.exit(EXIT.usage)
   }
   // Restore saved sessions before the server starts. Logs counts only; corrupt files are quarantined.
-  console.log(bootSummary(bootRestore(defaultAppDataDir())))
+  // A second copy for trying a newer version keeps its own tasks, keys and runs here.
+  const dataDir = process.env.FLISK_CODE_DATA_DIR ? resolve(process.env.FLISK_CODE_DATA_DIR) : undefined
+  console.log(bootSummary(bootRestore(dataDir ?? defaultAppDataDir())))
   // start() returns { server, token, url, session }. The bearer token stays in memory. The launch link carries
   // the one-time session token in its fragment, the only place the server expects it.
   const s = start(opts.port, {
     projectRoot,
+    dataDir,
     baseUrl: opts.baseUrl ?? undefined,
     model: opts.model ?? undefined,
     keyPath: opts.keyFile === null ? undefined : resolve(expandHome(opts.keyFile, homedir())),

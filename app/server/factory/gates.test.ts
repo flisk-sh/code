@@ -1,0 +1,141 @@
+import { describe, expect, test } from 'bun:test'
+import { LIMITS, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
+
+const green = { name: 'test', app: 'github-actions', status: 'COMPLETED', conclusion: 'SUCCESS' }
+const facts = (over: Partial<GateFacts> = {}, pr: Partial<GateFacts['pr']> = {}): GateFacts => ({
+  pr: { state: 'OPEN', head: 'h1', draft: false, mergeable: 'MERGEABLE', more: false, checks: [green], threads: [], ...pr },
+  pushed: 'h1', behind: false, required: [{ name: 'test', app: 'github-actions' }], optional: ['mac'], changed: [{ status: 'M', path: 'src/a.ts', removed: 2, skips: 0 }], files: ['src/'],
+  predicates: [{ id: 'p', argv: ['bun', 'test'] }], results: ['pass'], verdict: { head: 'h1', patchId: 'x', pass: true, why: '' }, patchId: 'x', co: false, age: 60_000, ...over,
+})
+
+describe('the merge gate (ADR-158)', () => {
+  test('merges only when every condition holds, and knows a merge already happened', () => {
+    expect(mergeGate(facts()).do).toBe('merge')
+    expect(mergeGate(facts({}, { state: 'MERGED', checks: [] })).do).toBe('merged')
+  })
+
+  const check = (o: object) => ({ checks: [green, { name: 'extra', ...o }] })
+  const blocked: [string, GateFacts, string][] = [
+    ['a failed check', facts({}, check({ status: 'COMPLETED', conclusion: 'FAILURE' })), 'fix'],
+    ['a cancelled check', facts({}, check({ status: 'COMPLETED', conclusion: 'CANCELLED' })), 'wait'],
+    ['a skipped check', facts({}, check({ status: 'COMPLETED', conclusion: 'SKIPPED' })), 'wait'],
+    ['a neutral check', facts({}, check({ status: 'COMPLETED', conclusion: 'NEUTRAL' })), 'wait'],
+    ['a stale check', facts({}, check({ status: 'COMPLETED', conclusion: 'STALE' })), 'wait'],
+    ['an action-required check', facts({}, check({ status: 'COMPLETED', conclusion: 'ACTION_REQUIRED' })), 'wait'],
+    ['a running check', facts({}, check({ status: 'IN_PROGRESS' })), 'wait'],
+    ['a pending status', facts({}, check({ state: 'PENDING' })), 'wait'],
+    ['a running optional check', facts({}, { checks: [green, { name: 'mac', status: 'QUEUED' }] }), 'wait'],
+    ['a failed optional check', facts({}, { checks: [green, { name: 'mac', status: 'COMPLETED', conclusion: 'FAILURE' }] }), 'fix'],
+    ['a required check that never appears', facts({ required: [{ name: 'lint' }] }), 'wait'],
+    ['a required check posted by another app', facts({ required: [{ name: 'test', app: 'other' }] }), 'wait'],
+    ['one silent for an hour', facts({ required: [{ name: 'lint' }], age: 3_600_001 }), 'stuck'],
+    ['no check at all', facts({ required: [] }, { checks: [] }), 'wait'],
+    ['a second page of checks or threads', facts({}, { more: true }), 'wait'],
+    ['an open thread', facts({}, { threads: [{ isResolved: false }] }), 'fix'],
+    ['a conflict', facts({}, { mergeable: 'CONFLICTING' }), 'fix'],
+    ['an unknown mergeability', facts({}, { mergeable: 'UNKNOWN' }), 'wait'],
+    ['a moved base', facts({ behind: true }), 'update'],
+    ['a head the app did not push', facts({ pushed: 'h0' }), 'wait'],
+    ['a closed pull request', facts({}, { state: 'CLOSED' }), 'stuck'],
+    ['a failing predicate', facts({ results: ['fail'] }), 'fix'],
+    ['an undecided predicate', facts({ results: ['inconclusive'] }), 'wait'],
+    ['a predicate not run', facts({ results: [] }), 'wait'],
+    ['no verdict', facts({ verdict: undefined }), 'verify'],
+    ['a verdict for other code', facts({ verdict: { head: 'h0', patchId: 'y', pass: true, why: '' } }), 'verify'],
+    ['a refusing verdict', facts({ verdict: { head: 'h1', patchId: 'x', pass: false, why: 'broken' } }), 'fix'],
+    ['a draft', facts({}, { draft: true }), 'person'],
+    ['Co-Factory', facts({ co: true }), 'person'],
+    ['a changed workflow', facts({ changed: [{ status: 'M', path: '.github/workflows/ci.yml', removed: 1, skips: 0 }], files: ['.github/'] }), 'person'],
+    ['a click for other code', facts({ co: true, clicked: 'old' }), 'person'],
+  ]
+  test.each(blocked)('does not merge with %s', (_, f, want) => expect(mergeGate(f).do).toBe(want as never))
+
+  test('a verdict follows the same patch to a new head, and a click covers only that patch', () => {
+    expect(mergeGate(facts({ verdict: { head: 'h0', patchId: 'x', pass: true, why: '' } })).do).toBe('merge')
+    expect(mergeGate(facts({ co: true, clicked: 'x' })).do).toBe('merge')
+    const ql = (conclusion: string) => mergeGate(facts({ required: [{ name: 'ql' }], optional: ['ql'] }, { checks: [{ name: 'ql', status: 'COMPLETED', conclusion }] })).do
+    expect([ql('NEUTRAL'), ql('SKIPPED'), ql('CANCELLED')]).toEqual(['merge', 'merge', 'wait'])
+    expect(mergeGate(facts({ optional: ['extra'] }, check({ status: 'COMPLETED', conclusion: 'SKIPPED' }))).do).toBe('merge')
+  })
+
+  test.each([
+    'budget/budget.json', 'scripts/check-budget.mjs', 'scripts/scores/baseline.json', 'tsconfig.json', 'package.json', 'bun.lock', '.npmrc', 'bunfig.toml', 'AGENTS.md', 'guards/x/index.mjs',
+    'app/server/auth.ts', 'db/migrations/1.sql', 'deploy/x.sh', 'Dockerfile', 'test/fixtures/a.json', '.claude/settings.json',
+  ])('a change to %s waits for the person even when the item names it', (path) => {
+    expect(needsPerson([{ status: 'M', path, removed: 0, skips: 0 }], [path], [])).toHaveLength(1)
+  })
+
+  test('so do weakened tests, a file a predicate runs, a file outside the item, and an unreadable change', () => {
+    const c = (path: string, o = {}) => needsPerson([{ status: 'M', path, removed: 0, skips: 0, ...o }], ['src/', 'x*.ts'], [{ id: 'p', argv: ['bun', './src/proof.ts'] }])
+    expect(c('src/a.test.ts', { removed: 1 })[0]).toContain('existing test lines')
+    expect(c('src/a.test.ts')).toEqual([])
+    expect(c('src/b.ts', { skips: 1 })[0]).toContain('skipped test')
+    expect(c('src/proof.ts')[0]).toContain('predicate')
+    expect(c('other.ts')[0]).toContain('outside')
+    expect(c('xy.ts')).toEqual([])
+    expect(needsPerson([], [], [])).toHaveLength(1)
+  })
+})
+
+describe('limits, issues, ratchets and records', () => {
+  test('a run stops on time, tokens or a stall', () => {
+    const used = { wallMs: 0, tokens: 0, quietMs: 0 }
+    expect(overLimit(LIMITS, used)).toBeNull()
+    expect(overLimit(LIMITS, { ...used, wallMs: LIMITS.wallMs })).toContain('time limit')
+    expect(overLimit(LIMITS, { ...used, tokens: LIMITS.tokens })).toContain('token cap')
+    expect(overLimit(LIMITS, { ...used, quietMs: LIMITS.stallMs })).toContain('no verified progress')
+  })
+
+  test('issues are ranked by rules, and one that shares nothing with the goal is left out', () => {
+    const issue = (number: number, title: string, labels: string[] = [], body = '') => ({ number, title, body, labels, createdAt: 0 })
+    const got = rateIssues([issue(1, 'Mac dock icon is blurry', ['p0', 'bug']), issue(2, 'engine fails on windows', ['p2', 'bug'], 'steps to reproduce'), issue(3, 'windows path', [])], 'make the browser engine work on Windows', 1e12)
+    expect(got.map((r) => r.number)).toEqual([2, 3])
+    expect(got[0]!.why.join()).toContain('label p2')
+  })
+
+  test('a check blocks at 20 runs, 5 labels and 95%, and goes back on a false alarm', () => {
+    const r = { rule: 'x', runs: 20, real: 5, false: 0, level: 'report' as const }
+    expect(promote(r)).toBe('block')
+    expect(promote({ ...r, runs: 19 })).toBe('report')
+    expect(promote({ ...r, real: 4 })).toBe('report')
+    expect(promote({ ...r, false: 1 })).toBe('report')
+    expect(promote({ ...r, level: 'block', false: 1 })).toBe('report')
+    expect(promote({ ...r, level: 'block', real: 30, false: 1 })).toBe('block')
+  })
+
+  test('only a block with this turn\'s key is an answer', () => {
+    const text = '```factory\n{"key":"a","pass":true}\n```\nand\n```factory\n{"key":"other","pass":false}\n```'
+    expect(reply(text, 'a')).toEqual({ key: 'a', pass: true })
+    expect(reply(text, 'b')).toBeNull()
+    expect(reply('```factory\nnot json\n```', 'a')).toBeNull()
+  })
+
+  test('a plan needs predicates, usable items and dependencies that point back', () => {
+    const item = { id: 'a', title: 'A', files: ['src/'] }
+    const p = { predicates: [{ id: 'g', argv: ['true'] }], items: [item] }
+    expect(planFrom(p)).toMatchObject({ items: [{ id: 'a', deps: [] }] })
+    expect(planFrom({ ...p, predicates: [] })).toContain('predicate')
+    expect(planFrom({ ...p, items: [{ ...item, files: [] }] })).toContain('no usable item')
+    expect(planFrom({ ...p, items: [{ ...item, deps: ['b'] }] })).toContain('depends on b')
+    expect(planFrom({ ...p, items: [item, item] })).toContain('twice')
+    expect(planFrom({ questions: ['which OS?'] })).toMatchObject({ questions: ['which OS?'] })
+  })
+
+  test('an owner task cannot push, run gh, change git settings or reach the web', () => {
+    for (const command of ['git push', 'cd x && git -C y push origin main', 'gh pr merge 1', 'bash -c "gh auth token"', '/opt/homebrew/bin/gh api x', 'git config core.sshCommand x', 'git remote set-url origin y', 'git -c "user.name=A B" push', 'bash -c "git push"', '/usr/bin/git --no-pager push', 'echo x >> .git/config']) {
+      expect(refusedCall('Bash', { command })).not.toBeNull()
+    }
+    for (const tool of ['WebFetch', 'WebSearch', 'mcp__x__y', 'add_folder']) expect(refusedCall(tool, {})).not.toBeNull()
+    for (const command of ['bun test', 'git commit -m "fix the push button"', 'git merge origin/main', 'cat high.txt']) expect(refusedCall('Bash', { command })).toBeNull()
+    expect(refusedCall('run_command', { argv: ['git', 'push'] })).not.toBeNull()
+    for (const command of ['git -C . --git-dir .git push', 'git credential fill', 'echo | git-credential-osxkeychain get', 'git lfs push origin', 'security find-internet-password -w']) expect(refusedCall('Bash', { command })).not.toBeNull()
+    for (const tool of ['maps_find_place', 'weather_now']) expect(refusedCall(tool, {})).not.toBeNull()
+    expect(needsPerson([{ status: 'A', path: 'src/.gitattributes', removed: 0, skips: 0 }], ['src/'], [])[0]).toContain('CI, hooks')
+    for (const command of ['git -c alias.p=push p origin HEAD', 'GIT_CONFIG_COUNT=1 git p', 'security -q find-generic-password -s gh', 'echo x | security -i']) expect(refusedCall('Bash', { command })).not.toBeNull()
+    for (const command of ['git commit -m "fix security headers"', 'grep -rn token src/security', 'bash -c "git status"']) expect(refusedCall('Bash', { command })).toBeNull()
+    const hostile = `git${' -C\t--\t'.repeat(50_000)}x`
+    const from = performance.now()
+    refusedCall('Bash', { command: hostile })
+    expect(performance.now() - from).toBeLessThan(1000)
+  })
+})

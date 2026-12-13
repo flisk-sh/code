@@ -31,10 +31,7 @@ function RunCard({ r, act }) {
     <Card padding={3}>
       <VStack gap={2} hAlign="stretch">
         <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
-          <HStack gap={2} vAlign="center">
-            <Badge label={r.state} />
-            <Text type="label" weight="semibold">{r.goal}</Text>
-          </HStack>
+          <Text type="label" weight="semibold">{r.goal}</Text>
           <HStack gap={2}>
             {r.state === 'proposed' && <Button label="Plan" variant="primary" size="sm" onClick={to('plan')} />}
             {waiting && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
@@ -43,7 +40,10 @@ function RunCard({ r, act }) {
             {!r.stopped && r.state !== 'done' && <Button label="Stop" variant="destructive" size="sm" onClick={to('stop')} />}
           </HStack>
         </HStack>
-        {LINE('', `${r.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · ${r.repo || 'repository not read yet'} · ${r.tokensUsed.toLocaleString()} tokens`)}
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Badge label={r.state} />
+          {LINE('', `${r.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · ${r.repo || 'repository not read yet'} · ${r.tokensUsed.toLocaleString()} tokens`)}
+        </HStack>
         {r.why && LINE(r.state === 'done' ? 'Result' : 'Blocked on', r.why, r.state === 'done' ? 'secondary' : 'error')}
         {waiting && !openApprovals && LINE('', 'Approve on the approvals page (the "approvals:" link in your terminal).')}
         {r.state === 'asking' && (

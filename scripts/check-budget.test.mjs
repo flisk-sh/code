@@ -269,6 +269,10 @@ describe('pre-push plan', () => {
     expect(cmdOf(steps, 'bundles are committed')).toEqual(['git', 'diff', '--exit-code', '--stat', '--', 'app/web'])
   })
 
+  test('a change to a module the bundles import (app/web/*.js, core redact.ts) rebuilds them too', () => {
+    for (const f of ['app/web/model.js', 'packages/core/src/redact.ts']) expect(cmdOf(plan([f], { exists: tree() }), 'bundles are fresh')).toEqual(['bun', 'scripts/build-astryx.mjs'])
+  })
+
   test('a Swift change is typechecked on a Mac and named as skipped elsewhere', () => {
     expect(cmdOf(plan(['mac/FliskCode.swift'], { exists: tree(), platform: 'darwin' }), 'swift')).toEqual(['xcrun', 'swiftc', '-typecheck', 'mac/FliskCode.swift'])
     expect(plan(['mac/FliskCode.swift'], { exists: tree(), platform: 'linux' }).find((s) => s.name === 'swift typecheck').skip).toContain('macOS')

@@ -8,7 +8,9 @@ import { pathToFileURL } from 'node:url'
 
 // Any of these changing can break any test, so the whole suite runs.
 const WIDE = /^(package\.json|bun\.lock|tsconfig\.json|bunfig\.toml|packages\/core\/src\/(session|env|git|paths)\.ts)$/
-const BUNDLE_SRC = /^(app\/astryx\/|scripts\/(build-astryx|prune-css)\.mjs$|app\/web\/(astryx|approvals|terminal)\.(js|css)$)/
+// Everything the bundles are built from: app/astryx, the app/web modules it imports, and core's redact.ts (main went red once
+// on a redact.ts edit that changed the bundle, because only the bundles' own files were listed here).
+const BUNDLE_SRC = /^(app\/astryx\/|scripts\/(build-astryx|prune-css)\.mjs$|app\/web\/[^/]+\.(js|css)$|packages\/core\/src\/redact\.ts$)/
 const SWIFT = /^mac\/.+\.swift$/
 const CODE = /\.(ts|tsx|js|jsx|mjs)$/
 const TEST = /\.test\.(ts|tsx|mjs|js)$/

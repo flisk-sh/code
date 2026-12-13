@@ -27,7 +27,23 @@ async function call(method: string, path: string, body?: unknown): Promise<any> 
 
 const str = (a: Args, k: string) => (typeof a[k] === 'string' && (a[k] as string).trim() ? (a[k] as string) : null)
 const need = (a: Args, k: string) => str(a, k) ?? (() => { throw new Error(`${k} is required`) })()
-// The message POST lasts the whole turn: it is sent and left to run; read_task shows what happens.
+// The message POST lasts the whole turn, so it cannot be awaited to the end. The server refuses at once (409 busy: it has
+// no queue, a task takes one turn at a time) or on a bad id or no key, so a failure inside `grace` ms is thrown, never answered
+// with "Sent". Only a failure after that is left to stderr: the message was taken and the turn ran.
+export async function sendMessage(id: string, content: string, post: typeof call = call, grace = 1500): Promise<string> {
+  const p = post('POST', `/api/tasks/${encodeURIComponent(id)}/messages`, { content })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([p, new Promise<void>((r) => { timer = setTimeout(r, grace) })])
+  } catch (e: any) {
+    const busy = / 409 /.test(e.message) && /busy/.test(e.message)
+    throw new Error(busy ? `Not sent: task ${id} is still working and takes one message at a time. Wait for it (wait_task) or stop it (stop_task), then send again.` : `Not sent: ${e.message}`)
+  } finally {
+    clearTimeout(timer)
+  }
+  p.catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
+  return 'Sent. Follow it with read_task.'
+}
 const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
 const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.ended === 'halted' ? 'halted' : 'idle')
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
@@ -76,7 +92,7 @@ const TOOLS = [
     send(t.id, need(a, 'prompt'))
     return `Created task ${t.id} and sent the prompt. Follow it with read_task.`
   } },
-  { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: async (a: Args) => (send(need(a, 'id'), need(a, 'text')), 'Sent. Follow it with read_task.') },
+  { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: (a: Args) => sendMessage(need(a, 'id'), need(a, 'text')) },
   { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0). Each message is cut to 2000 characters; full: true shows them whole, with their whole printed output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' }, full: { type: 'boolean' } }, required: ['id'] }, run: async (a: Args) => {
     const id = need(a, 'id')
     const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : 0

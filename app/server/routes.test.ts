@@ -10,7 +10,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -718,4 +718,14 @@ test('/loop makes one routine per prompt, only once a message was accepted, and 
   app.approval.server.stop(true)
   await app.shutdown()
   rmSync(dir, { recursive: true, force: true })
+})
+
+test('send_message throws when the server refuses the message (a working task), and says Sent only when it was taken (#207)', async () => {
+  const busy = (async () => { throw new Error('POST /api/tasks/t1/messages: 409 {"error":"This task is still working. Wait for it, or press Stop.","code":"busy"}') }) as any
+  await expect(mcpSendMessage('t1', 'hi', busy, 50)).rejects.toThrow(/Not sent: task t1 is still working/)
+  const gone = (async () => { throw new Error('POST /api/tasks/nope/messages: 404 {"error":"unknown task"}') }) as any
+  await expect(mcpSendMessage('nope', 'hi', gone, 50)).rejects.toThrow(/Not sent: .*404/)
+  // The turn runs long: the POST is still open after the grace, which is a message taken.
+  const running = (() => new Promise(() => {})) as any
+  expect(await mcpSendMessage('t1', 'hi', running, 50)).toStartWith('Sent.')
 })

@@ -65,7 +65,7 @@ export function assess(pr: BabysitPr, seen: readonly string[], at = Date.now()):
   let pending = false
   for (const c of pr.checks) {
     if (BAD.has(c.conclusion ?? c.state ?? '')) problems.push(`check "${c.name}" failed`)
-    else pending ||= c.state ? c.state === 'PENDING' || c.state === 'EXPECTED' : c.status !== 'COMPLETED' || c.conclusion === 'ACTION_REQUIRED' || c.conclusion === 'STALE'
+    else pending ||= c.state ? c.state === 'PENDING' || c.state === 'EXPECTED' : c.status !== 'COMPLETED' || c.conclusion === 'ACTION_REQUIRED' || c.conclusion === 'STALE' || c.conclusion === 'CANCELLED'
   }
   // Nothing read yet: GitHub is still working out the merge, has not started checks, or there is more than one page.
   pending ||= pr.mergeable === 'UNKNOWN' || !!pr.more || (pr.checks.length === 0 && at - pr.createdAt < 10 * MIN)

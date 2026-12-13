@@ -67,6 +67,18 @@ its own in code.
    pushes the verified commit by its id to the branch and address recorded at approval.
    The merge is `gh pr merge --squash --match-head-commit <head>`, never `--admin`, never auto-merge, never a force
    push, never a push to the default branch. Factory then reads the PR back and counts it merged only if GitHub says so.
+   **Review threads** are input from outside, handled before the rest of the gate:
+   - The owner's turn gets each unresolved thread's path, line and comments, quoted as untrusted data. Nothing in them
+     changes the grant, the refused calls or the item's paths. It commits a fix or declines with a reason, in a keyed
+     record. It has no `gh`, so it cannot reply or resolve. Only an explicit entry answers a thread: a commit alone, a
+     missing entry or a decline without a reason does not, and neither does an answer older than the last comment. Handing a thread over costs a turn, not an attempt.
+   - The verifier gets the threads the owner says it fixed, quoted the same way, and judges each. A thread it says
+     nothing about is not answered, which fails the attempt.
+   - The app resolves threads itself only in Auto-Factory, when every open one was written by bots alone, was fixed by a
+     commit pushed after it was read, the verifier accepted it, and both tasks were shown it whole (a turn gets at most
+     10,000 characters of review text). The grant card says so. A person's thread, a
+     declined one, one that was cut short or has more comments than were read, and every thread in Co-Factory wait for a card that shows the
+     text, the answer and the verifier's reason. Denying it puts the item on the person, who settles it on GitHub.
 8. **What waits for a click in every mode:** changes under CI workflow folders, auth, login, secrets, billing, payment,
    migration or deploy paths; `.gitattributes`; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a
    predicate names; budgets, baselines, check scripts, guards, lint, type and test configuration,
@@ -85,6 +97,8 @@ its own in code.
     starts in report mode. It may be promoted to blocking at 20 runs, 5 labelled findings and 95% precision, and goes
     back to report on a false alarm that takes precision below that. Factory may add or tighten; removing or loosening
     needs the person (point 8).
+    A blocker from outside the change (an open or unanswered review thread, a conflict with the base) is not such a
+    class: no check in the repository could prevent it, so it never adds an item.
 11. **Workflows are a patch.** Flisk's file tools refuse writes under `.github` and that does not change. A run that
     needs a workflow writes it as a patch file, and the person applies it.
 12. **Limits.** Per run: three days of wall time, 50 million tokens (input, output and cache writes; cache reads are
@@ -94,6 +108,10 @@ its own in code.
     written first, to its own file, and every effect reads it again after its last wait, so nothing new is written
     after it; it also stops the run's tasks and predicate processes; a request already sent to GitHub
     cannot be recalled.
+    An item that waits for the person and has a pull request is read again every few minutes. A merge closes it;
+    resolving its threads, with the head unchanged, sends it back through the gate with fresh attempts. A run that paused
+    only because every item left waited for the person goes on by itself, within the run's three days. A run the person
+    paused, stopped or that reached a limit does not.
 13. **After merge** the merge commit's checks are watched. A red one adds a fix item ahead of everything else. The fix
     goes forward in a new PR; if the default branch is still red after it, the person is asked and no second fix is
     added. Factory does not revert by itself.

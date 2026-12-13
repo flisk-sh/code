@@ -6,10 +6,16 @@ export interface CheckName { name: string; app?: string }
 export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number }
 export type Result = 'pass' | 'fail' | 'inconclusive'
 export interface Predicate { id: string; argv: string[] }
-export interface Verdict { head: string; patchId: string; pass: boolean; why: string }
+export interface Verdict { head: string; patchId: string; pass: boolean; why: string; /** What it found for each review thread the owner said it fixed. */ threads?: Record<string, { answered: boolean; why: string; /** It was shown the thread whole. */ whole?: boolean }> }
+/** An unresolved or resolved review thread. `key` changes when anything in it does, so an answer covers only what was read. */
+export interface Thread { id: string; key: string; isResolved: boolean; path: string; line: number | null; /** Every comment in it was read and was written by a bot. */ bot: boolean; comments: { author: string; body: string }[] }
+/** The owner's answer to a thread: fixed by a commit, or declined with a reason. `at` is the commit it was asked about. */
+export interface Answer { fixed: boolean; why: string; at: string; /** The owner was shown the thread whole. */ whole: boolean }
 
 export interface GateFacts {
-  pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean }[] }
+  pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean; key?: string; path?: string }[] }
+  /** By thread key. */
+  answers?: Record<string, { fixed: boolean }>
   /** The commit the app pushed. */
   pushed: string
   behind: boolean
@@ -29,7 +35,10 @@ export interface GateFacts {
   age: number
 }
 
-export interface Gate { do: 'merged' | 'merge' | 'wait' | 'update' | 'fix' | 'verify' | 'person' | 'stuck'; why: string }
+export interface Gate { do: 'merged' | 'merge' | 'wait' | 'update' | 'fix' | 'answer' | 'verify' | 'settle' | 'person' | 'stuck'; why: string }
+
+/** Failures that come from outside the change. No check in the repository could make one impossible (no ratchet). */
+export const EXTERNAL: ReadonlySet<string> = new Set(['a review thread is open', 'a review thread is not answered', 'it conflicts with its base'])
 
 export const SILENT_CHECK_MS = 60 * 60_000
 const RED = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'])
@@ -63,7 +72,9 @@ export function mergeGate(f: GateFacts): Gate {
     // Skipped or neutral is fine where that has happened before; cancelled is fine only for a check nothing requires.
     else if (got === 'other' && !(f.optional.includes(c.name) && (/^(SKIPPED|NEUTRAL)$/.test(c.conclusion ?? '') || optional))) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
   }
-  if (pr.threads.some((t) => !t.isResolved)) return no('fix', 'a review thread is open')
+  const open = pr.threads.filter((t) => !t.isResolved)
+  const answer = (t: { key?: string }) => f.answers?.[t.key ?? '']
+  if (open.some((t) => !answer(t))) return no('answer', 'a review thread is open')
   if (f.results.includes('fail')) return no('fix', `predicate ${f.predicates[f.results.indexOf('fail')]?.id} fails`)
   if (f.results.length < f.predicates.length || f.results.includes('inconclusive')) return late('a predicate could not be decided')
   if (waiting.length) return late(waiting[0]!)
@@ -71,8 +82,12 @@ export function mergeGate(f: GateFacts): Gate {
   if (pr.mergeable !== 'MERGEABLE') return late('GitHub has not worked out whether it can merge')
 
   const v = f.verdict
-  if (!v || (v.head !== pr.head && v.patchId !== f.patchId)) return no('verify', 'no verifier verdict covers this commit')
+  const claimed = open.filter((t) => answer(t)!.fixed)
+  if (!v || (v.head !== pr.head && v.patchId !== f.patchId) || claimed.some((t) => !v.threads?.[t.key!])) return no('verify', 'no verifier verdict covers this commit')
+  const unmet = claimed.find((t) => !v.threads![t.key!]!.answered)
+  if (unmet) return no('fix', `a review thread is not answered: ${unmet.path}: ${v.threads![unmet.key!]!.why}`)
   if (!v.pass) return no('fix', `the verifier refused it: ${v.why}`)
+  if (open.length) return no('settle', 'a review thread waits to be resolved')
 
   const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
   if (held.length && f.clicked !== f.patchId) return no('person', held.join('; '))

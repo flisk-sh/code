@@ -357,6 +357,23 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('a task whose model refused for its limit moves to the picked model', async () => {
+    let active = { provider: 'a', model: 'm1' }
+    const used: string[] = []
+    const chatFor = (pin: { provider: string; model: string }): ChatFn => async () => {
+      used.push(pin.model)
+      if (pin.model === 'm1') throw Object.assign(new Error('inference 429'), { name: 'InferenceError', kind: 'rate-limit', status: 429 })
+      return says('ok')
+    }
+    const agent = createAgentRuntime({ chat: scripted([]), chatFor, pinNow: () => active, root: taintRoot, dataDir: mkdtempSync(join(tmpdir(), 'agent-rt-limit-')), approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }).openSession('t-limit', 'ask', goal)
+    agent.append({ role: 'user', content: 'one' })
+    await expect(agent.run()).rejects.toThrow('429')
+    active = { provider: 'b', model: 'm2' }
+    agent.append({ role: 'user', content: 'two' })
+    await agent.run()
+    expect(used).toEqual(['m1', 'm2'])
+  })
+
   test('a failure at step 3 keeps steps 1 and 2, their taint, and the running flag was on disk first', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-fail-'))
     const file = join(dataDir, 'threads', 't-fail.json')

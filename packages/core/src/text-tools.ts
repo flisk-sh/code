@@ -108,9 +108,9 @@ type Chat = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
 // Fallback for models that ignore native tools: also send the text protocol, parse <tool> blocks
 // from the reply. Native tool_calls win when present. The loop still gates every ToolCall.
 export function withTextTools(inner: Chat): Chat {
-  return async ({ messages, tools }) => {
-    if (!tools.length) return inner({ messages, tools })
-    const r = await inner({ messages: [{ role: 'system', content: toolPrompt(tools) }, ...textHistory(messages)], tools })
+  return async ({ messages, tools, ...rest }) => { // rest: the Stop signal and the retry notice
+    if (!tools.length) return inner({ ...rest, messages, tools })
+    const r = await inner({ ...rest, messages: [{ role: 'system', content: toolPrompt(tools) }, ...textHistory(messages)], tools })
     const p = parseTextToolCalls(r.text)
     // A native call wins; a text copy of it is only removed from what the person reads.
     if (r.toolCalls.length) return { ...r, text: hideBroken(p.text) }

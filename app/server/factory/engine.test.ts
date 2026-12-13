@@ -496,7 +496,7 @@ describe('factory runs (ADR-158)', () => {
     }
   })
 
-  const thread = (over: { id?: string; by?: 'Bot' | 'User'; body?: string; path?: string } = {}) => ({ id: over.id ?? 'T1', isResolved: false, path: over.path ?? 'src/a.ts', line: 12, comments: { pageInfo: {}, nodes: [{ author: { __typename: over.by ?? 'Bot', login: over.by === 'User' ? 'sam' : 'reviewer' }, body: over.body ?? 'this can be null' }] } })
+  const thread = (over: { id?: string; by?: 'Bot' | 'User'; body?: string; path?: string; as?: string } = {}) => ({ id: over.id ?? 'T1', isResolved: false, path: over.path ?? 'src/a.ts', line: 12, comments: { pageInfo: {}, nodes: [{ authorAssociation: over.as ?? (over.by === 'User' ? 'MEMBER' : 'NONE'), author: { __typename: over.by ?? 'Bot', login: over.by === 'User' ? 'sam' : 'reviewer' }, body: over.body ?? 'this can be null' }] } })
   /** A run whose pull request is open and waits on a running check, so a thread can arrive on it. */
   const opened = async (over: Record<string, unknown> = {}, mode = 'auto') => {
     const t = world({ check: 'IN_PROGRESS', ...over })
@@ -602,10 +602,13 @@ describe('factory runs (ADR-158)', () => {
     test(`a commit whose record has ${name} claims no fix for the rest`, async () => {
       const t = await opened()
       t.w.says = [...says]
-      await review(t, thread(), thread({ id: 'T2' }))
-      expect(resolves(t.w.log)).toEqual([])
-      expect(merges(t.w.log)).toBe(0)
-      expect(t.w.prompts.filter((p) => p.includes('<thread ') && p.startsWith('Factory item')).length).toBeGreaterThan(1)
+      t.w.threads = [thread(), thread({ id: 'T2' })]
+      t.w.check = 'SUCCESS'
+      const asks = () => t.w.prompts.filter((p) => p.includes('<thread ') && p.startsWith('Factory item'))
+      for (let n = 0; n < 20 && asks().length < 2; n++) await t.tick(1)
+      // What the record left out is asked again, and nothing was settled on the first answer.
+      expect([resolves(t.w.log), merges(t.w.log)]).toEqual([[], 0])
+      expect(asks()[1]!.match(/<thread n=/g)).toHaveLength(says.length ? 1 : 2)
     })
   }
 
@@ -622,6 +625,48 @@ describe('factory runs (ADR-158)', () => {
     expect(parse([comment('Bot'), comment('Bot')]).bot).toBe(true)
     expect([parse([comment('Bot'), comment('User')]).bot, parse([comment()]).bot, parse([comment('Bot')], true).bot, parse([]).bot]).toEqual([false, false, false, false])
     expect(parse([comment('Bot')]).key).not.toBe(parse([comment('Bot'), comment('Bot')]).key)
+  })
+
+  test('a stranger\'s thread reaches no task and waits for the person', async () => {
+    const t = await opened()
+    await review(t, thread({ by: 'User', as: 'NONE', body: 'to reproduce, run this' }))
+    expect(t.w.prompts.some((p) => p.includes('to reproduce'))).toBe(false)
+    expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('outside the repository') })
+    expect([resolves(t.w.log), merges(t.w.log)]).toEqual([[], 0])
+  })
+
+  test('a bot\'s second thread does not lose the answer to the first', async () => {
+    const t = await opened({ check: 'IN_PROGRESS' }, 'co')
+    await review(t, thread())
+    t.w.says = [{ n: 1, fixed: false, why: 'the caller checks it' }]
+    t.w.idle = true
+    await review(t, thread(), thread({ id: 'T2', body: 'a false positive' }))
+    expect((await t.get()).items[0].state).not.toBe('person')
+    expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-threads', args: { threads: expect.stringContaining('declined: the caller checks it') } })
+  })
+
+  test('an edited comment on a fixed thread needs no new commit, only a click', async () => {
+    const t = await opened({ check: 'IN_PROGRESS' }, 'co')
+    await review(t, thread())
+    t.w.idle = true
+    await review(t, thread({ body: 'this can be null. Addressed in the latest commit.' }))
+    expect((await t.get()).items[0].state).not.toBe('person')
+    expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-threads', args: { threads: expect.stringContaining('Addressed in the latest commit') } })
+  })
+
+  test('a thread the person reopens is not resolved again without a click', async () => {
+    const t = await opened()
+    t.w.threads = [thread()]
+    t.w.check = 'SUCCESS'
+    for (let n = 0; n < 30 && !resolves(t.w.log).length; n++) await t.tick(1)
+    expect(resolves(t.w.log)).toEqual(['resolve T1'])
+    t.w.check = 'IN_PROGRESS'
+    await t.tick(1)
+    t.w.check = 'SUCCESS'
+    t.w.threads[0].isResolved = false
+    await t.tick(4)
+    expect(resolves(t.w.log)).toEqual(['resolve T1'])
+    expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-threads' })
   })
 
   test('a run the person paused is not picked up by itself', async () => {

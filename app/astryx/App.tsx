@@ -107,6 +107,8 @@ import {
   XMarkIcon,
   ChartBarIcon,
   StopCircleIcon,
+  WrenchScrewdriverIcon,
+  BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
@@ -124,7 +126,7 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
-import { FactoryPage } from './Factory'
+import { FactoryProgress, useFactory, waitsOn } from './Factory'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -154,6 +156,8 @@ const MODES = [
   { value: 'ask', label: 'Co-pilot', sub: 'Asks before every change and command', icon: HandRaisedIcon },
   { value: 'autopilot', label: 'Autopilot', sub: 'Runs changes and commands without asking', icon: RocketLaunchIcon },
   { value: 'babysit', label: 'Babysit PRs', sub: "Watches this task's PRs and fixes CI, conflicts and review comments until green", icon: CalendarIcon },
+  { value: 'factory-co', label: 'Co-Factory', sub: 'Your message is a goal: it plans, then asks you at each merge', icon: WrenchScrewdriverIcon },
+  { value: 'factory-auto', label: 'Auto-Factory', sub: 'Your message is a goal: it asks once, then merges what passes', icon: BuildingOffice2Icon },
 ]
 const EFFORTS = [
   { value: 'low', label: 'Low' },
@@ -201,7 +205,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onFactory, factory, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
@@ -275,7 +279,6 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onFactory, f
         <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
         <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); onSkills() }} />
         <SideNavItem label="Scheduled" icon={CalendarIcon} href="#" isSelected={scheduled} endContent={routineCount > 0 ? <Text type="supporting" color="secondary">{routineCount}</Text> : undefined} onClick={(e) => { e.preventDefault(); onScheduled() }} />
-        <SideNavItem label="Factory" icon={RocketLaunchIcon} href="#" isSelected={factory} onClick={(e) => { e.preventDefault(); onFactory() }} />
         <SideNavItem label="Usage" icon={ChartBarIcon} href="#" isSelected={usagePage} onClick={(e) => { e.preventDefault(); onUsage() }} />
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
@@ -783,12 +786,14 @@ function usePrettify({ value, setValue, disabled }) {
   return { status, busy, canUndo, run, undo, forget }
 }
 
-function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
+function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
   const pickMode = (v) => {
     babysit.choose(v === 'babysit')
+    factory.choose(v.startsWith('factory-') ? v.slice(8) : null)
+    if (v.startsWith('factory-')) return
     agent.setMode(v === 'babysit' ? 'autopilot' : v)
   }
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
@@ -931,16 +936,19 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
         setFiles([])
         setRefused([])
         prettify.forget()
-        const ok = await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
+        // In a Factory mode the message is the run's goal (or the answer to its question), not a chat turn.
+        const taken = await factory.take(message)
+        if (taken === true) return
+        const ok = taken === null && await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
-        if (!ok && !hadTask && text.trim() !== '') {
+        if (!ok && (!hadTask || taken === false) && text.trim() !== '') {
           setValue((v) => mergeDraft(v, text))
           setFiles(files)
         }
       }}
       placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.starting ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -956,8 +964,9 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
-          <ModePicker value={chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
+          <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
+          {factory.chosen && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {agent.confirming && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
@@ -1203,8 +1212,8 @@ function DocumentView({ doc }) {
   )
 }
 
-function Preview({ agent, view, focus, sub, files, changed, onOpen, onPaste, onReveal }) {
-  if (view === 'details') return <Details agent={agent} onOpen={onOpen} />
+function Preview({ agent, factory, view, focus, sub, files, changed, onOpen, onPaste, onReveal }) {
+  if (view === 'details') return <Details agent={agent} factory={factory} onOpen={onOpen} />
   if (view === 'parallel') return <ParallelView agent={agent} onOpen={onOpen} onReveal={onReveal} />
   if (view === 'changes') return <ChangesView agent={agent} {...changed} />
   if (view === 'files') return <FilesView agent={agent} {...files} />
@@ -1215,7 +1224,7 @@ function Preview({ agent, view, focus, sub, files, changed, onOpen, onPaste, onR
 }
 
 // Exported for the render test (app/web/render.test.ts): the panel with no task selected is project-level only.
-export function Details({ agent, onOpen }) {
+export function Details({ agent, factory, onOpen }) {
   const { git, goal, approvals } = agent
   const [opened, flip] = useOpen(agent.activeId, 'details')
   const open = opened[''] === true
@@ -1262,7 +1271,7 @@ export function Details({ agent, onOpen }) {
           <Divider />
           <VStack gap={1} className="fl-card">
             <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
-            {goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
+            {factory?.run ? <FactoryProgress factory={factory} busy={!agent.lost} /> : goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
             {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
           </VStack>
         </>
@@ -1541,6 +1550,7 @@ export function App() {
   const [page, setPage] = useState(null)
   const babysit = useBabysit(agent, page === 'scheduled')
   const limits = useLimits()
+  const factory = useFactory(agent.activeId, agent.select)
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')
   const shareTask = () => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })
@@ -1665,8 +1675,8 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onFactory={() => setPage('factory')} factory={page === 'factory'} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
-      {page === 'factory' ? <FactoryPage /> : page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Announcer agent={agent} />
@@ -1707,7 +1717,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
@@ -1722,6 +1732,7 @@ export function App() {
                 {agent.status.terminal && shellUsed && <iframe ref={shell} title="Your terminal" src={agent.status.terminal} className="fl-shell" hidden={view !== 'terminal'} />}
                 <Preview
                   agent={agent}
+                  factory={factory}
                   view={view}
                   focus={focus}
                   sub={sub}

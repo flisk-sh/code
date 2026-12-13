@@ -50,6 +50,8 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | A goal added on the Factory screen does nothing until Plan; the planning task returns a plan and one card appears on the approvals page | `[ ]` |
 | After the card, the item's task works without further cards; gh, git push and web calls are refused to it | `[ ]` |
 | The app pushes and opens the pull request; a verifier task reads it; Co-Factory asks before the merge | `[ ]` |
+| A review bot's open thread reaches the owner task; after an accepted fix the app resolves it (Auto) or asks on a card | `[ ]` |
+| An item waiting for you is picked up after you merge its pull request or resolve its threads | `[ ]` |
 | Stop ends the run and nothing more is written | `[ ]` |
 | A restart of the app resumes the run without a second pull request | `[ ]` |
 

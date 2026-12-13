@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { modeOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { cannotTake, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -29,6 +29,17 @@ describe('a Factory run in the plan list', () => {
     expect([routeOf(null, asking), modeOf(null, asking)]).toEqual(['answer', 'auto'])
     expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['goal', 'co'])
     expect([routeOf(null, undefined), modeOf(null, undefined)]).toEqual(['chat', null])
+  })
+  test('takes a goal whole or says why not', () => {
+    expect(cannotTake('chat', 'x'.repeat(9000), true)).toBe('')
+    expect(cannotTake('goal', 'do it', false)).toBe('')
+    expect(cannotTake('goal', 'do it', true)).toContain('text only')
+    expect(cannotTake('answer', 'x'.repeat(2001), false)).toContain('at most 2000')
+  })
+  test('a run without a planner task is found again, and a stopped one asks for nothing', () => {
+    expect(pendingOf([{ id: 'r', state: 'planning' }])).toEqual({ id: 'r', state: 'planning' })
+    expect(pendingOf([{ state: 'planning', planTask: 'p' }, { state: 'proposed' }])).toBeUndefined()
+    expect(waitsOn({ ...run, state: 'stopped', items: [{ id: 'a', card: 'x' }] })).toBe('')
   })
   test('says when the person is needed', () => {
     expect(waitsOn(run)).toBe('')

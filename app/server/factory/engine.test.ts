@@ -30,6 +30,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (argv[0] === 'git') {
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return ok('git@github.com:o/r.git')
+      if (a[0] === 'ls-remote') return ok('tip0\trefs/heads/main')
       if (a[0] === 'rev-list') return ok(String(w.ahead))
       if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n+x`).join('\n'))
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
@@ -436,5 +437,44 @@ describe('factory runs (ADR-158)', () => {
     const run = exec(['sleep', '5'], { cwd: tmpdir(), signal: stop.signal })
     stop.abort()
     expect((await run).code).toBeNull()
+  })
+
+  test('the change is read against the commit the remote names, never a local ref', async () => {
+    const t = world()
+    const git: string[] = []
+    const run = t.deps.exec
+    t.deps.exec = (argv, opts) => { git.push(argv.join(' ')); return run(argv, opts) }
+    await t.started()
+    await finish(t)
+    expect(git.filter((c) => c.includes(' diff ')).every((c) => c.endsWith('tip0...h2'))).toBe(true)
+    expect(git.some((c) => / origin\/main/.test(c))).toBe(false)
+    const env = (await exec(['sh', '-c', 'echo $GIT_NO_REPLACE_OBJECTS $GIT_GRAFT_FILE'], { cwd: tmpdir() })).out.trim()
+    expect(env).toBe('1 /dev/null')
+  })
+
+  test('a check the person refused is never published, also after Resume', async () => {
+    const t = world({ itemPasses: false })
+    const read = t.deps.tasks.read
+    t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || 'CHECK: check rule' } }
+    const id = await t.started()
+    for (let n = 0; n < 12 && !t.w.cards.some((c) => c.tool === 'factory-check'); n++) await t.tick()
+    t.w.approvals[`c${t.w.cards.length}`] = 'denied'
+    await t.tick(3)
+    await t.call(`/api/factory/${id}`, { do: 'resume' })
+    await t.tick(2)
+    expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual([])
+  })
+
+  test('Resume closes a merged fix instead of reading the same red commit again', async () => {
+    const t = world({ main: 'failure' })
+    const id = await t.started()
+    await t.tick(4)
+    await finish(t)
+    await finish(t)
+    const fixes = (await t.get()).scorecard.followUpFixes
+    t.w.main = 'success'
+    await t.call(`/api/factory/${id}`, { do: 'resume' })
+    await finish(t)
+    expect(await t.get()).toMatchObject({ state: 'done', scorecard: { followUpFixes: fixes } })
   })
 })

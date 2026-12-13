@@ -211,10 +211,15 @@ function gitWrites(cmd: string): boolean {
   const reads = (part: string) => [part.match(/"[^"]*"|'[^']*'|[^\s'"]+/g) ?? [], part.split(/[\s'"]+/).filter(Boolean)]
   return cmd.split(/[;&|\n()`]/).flatMap(reads).some((words) => words.some((word, at) => {
     // The programs behind the subcommands, and the keychain git reads its password from.
-    if (/(^|\/)(git-(push|send-pack|credential[\w-]*|lfs)|security)$/.test(word)) return true
+    if (/(^|\/)git-(push|send-pack|credential[\w-]*|lfs)$/.test(word)) return true
+    // The keychain tool, but not a folder or a word that happens to be called security.
+    if (/(^|\/)security$/.test(word) && words.slice(at + 1).some((w) => /^(find-(generic|internet)-password|dump-keychain|unlock-keychain|export)$/.test(w))) return true
     if (word !== 'git' && !word.endsWith('/git')) return false
     let i = at + 1
-    while (words[i]?.startsWith('-')) i += GIT_VALUED.has(words[i]!) ? 2 : 1
+    for (; words[i]?.startsWith('-'); i += GIT_VALUED.has(words[i]!) ? 2 : 1) {
+      // Settings given on the line can rename a push to anything (`-c alias.p=push`).
+      if (words[i] === '-c' || words[i]!.startsWith('--config-env')) return true
+    }
     return GIT_WRITES.has(words[i] ?? '')
   }))
 }
@@ -224,6 +229,6 @@ export function refusedCall(tool: string, args: unknown): string | null {
   if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^(mcp__|maps_|weather_)/.test(tool)) return `${tool} is not part of a Factory run's grant.`
   const a = (args ?? {}) as { command?: unknown; argv?: unknown }
   const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
-  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)/.test(cmd) || gitWrites(cmd)
+  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)|\bGIT_CONFIG/.test(cmd) || gitWrites(cmd)
     ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
 }

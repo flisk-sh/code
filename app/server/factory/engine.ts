@@ -253,7 +253,7 @@ export function createFactory(deps: FactoryDeps) {
       if (got.questions.length) { r.questions = got.questions; return halt(r, 'asking', 'the plan has questions for you') }
       r.questions = []
       r.predicates = got.predicates
-      r.optional = [...new Set([...r.optional, ...got.optional])].filter((n) => !r.required.some((q) => q.name === n))
+      r.optional = [...new Set([...r.optional, ...got.optional.filter((n) => !r.required.some((q) => q.name === n))])]
       // A new plan gets new tasks and branches, also where it reuses an id.
       r.gen = (r.gen ?? 0) + 1
       r.items = got.items.map((i) => ({ ...i, state: 'ready', attempts: 0, turns: 0, failures: [] }))
@@ -312,13 +312,21 @@ export function createFactory(deps: FactoryDeps) {
     await sh(r, ['gh', 'issue', 'create', '--repo', r.repo, '--title', `Factory could not finish: ${i.title}`, '--body', `${i.failures.length} attempts failed (${[...new Set(i.failures.map((f) => f.split('@')[0]))].join(', ').slice(0, 300)}).\n\n<!-- ${mark} -->`], deps.projectRoot, { write: true })
   }
 
+  /** The base's tip as the remote says it. A task can move any local ref, also the one named after the remote's branch. */
+  async function baseTip(r: Run, cwd: string): Promise<string> {
+    const sha = (await must(git(r, cwd, ['ls-remote', r.pushUrl, `refs/heads/${r.base}`]), 'reading the base')).split(/\s/)[0]!
+    if (!sha) throw new Error(`the remote has no ${r.base}`)
+    await must(git(r, cwd, ['fetch', '--no-tags', r.pushUrl, `refs/heads/${r.base}`], { write: true }), 'fetching the base')
+    return sha
+  }
+
   async function start(r: Run, i: Item): Promise<void> {
     if (!i.task) {
-      await must(git(r, deps.projectRoot, ['fetch', 'origin', r.base], { write: true }), 'fetching the base')
+      const tip = await baseTip(r, deps.projectRoot)
       const made = await taskFor(r, `[factory:${r.id}:${r.gen}:${i.id}]`)
       if ('error' in made) return toPerson(r, i, made.error)
       Object.assign(i, { task: made.id, dir: made.dir, branch: made.branch })
-      await must(git(r, made.dir, ['merge', '--ff-only', `origin/${r.base}`], { write: true }), 'updating the new worktree')
+      await must(git(r, made.dir, ['merge', '--ff-only', tip], { write: true }), 'updating the new worktree')
     }
     if (i.turns >= 8) return toPerson(r, i, 'eight turns without a mergeable result')
     i.turns++
@@ -343,7 +351,7 @@ export function createFactory(deps: FactoryDeps) {
       await git(r, dir, ['commit', '-m', `factory: ${i.title}`], { write: true })
     }
     const head = await must(git(r, dir, ['rev-parse', 'HEAD']), 'reading the commit')
-    const ahead = await must(git(r, dir, ['rev-list', '--count', `origin/${r.base}..HEAD`]), 'comparing with the base')
+    const ahead = await must(git(r, dir, ['rev-list', '--count', `${await baseTip(r, dir)}..HEAD`]), 'comparing with the base')
     if (ahead === '0' || head === i.head) return failure(r, i, 'no commit', error ?? 'the turn ended without a new commit', head)
     for (const p of i.predicates) {
       const got = await check(r, p, dir)
@@ -370,7 +378,7 @@ export function createFactory(deps: FactoryDeps) {
     const about = `${i.next}|${i.argv!.join(' ')}`
     const status = i.card && i.cardFor === about ? deps.approve.status(i.card) : 'none'
     if (status === 'pending') return
-    if (status === 'denied') { delete i.card; return toPerson(r, i, 'you did not let the new check run') }
+    if (status === 'denied') { delete i.card; delete i.next; delete i.argv; return toPerson(r, i, 'you did not let the new check run') }
     if (status !== 'approved') {
       if (i.card) deps.approve.cancel(i.card)
       else tell(r, `a new check for ${i.title} waits for your approval`)
@@ -382,7 +390,12 @@ export function createFactory(deps: FactoryDeps) {
     progress(r)
     const before = await checkout(r, i.bad!, 'bad')
     const [onBad, onFix] = [await check(r, { id: 'before', argv: [...i.argv!, before] }, i.dir!), await check(r, { id: 'after', argv: [...i.argv!, i.dir!] }, i.dir!)]
-    if (onBad.result !== 'fail' || onFix.result !== 'pass') return failure(r, i, 'check not proven', `the check must fail on the commit with the mistake (${onBad.result}) and pass now (${onFix.result})`, i.next)
+    if (onBad.result !== 'fail' || onFix.result !== 'pass') {
+      const at = i.next
+      delete i.next
+      delete i.argv
+      return failure(r, i, 'check not proven', `the check must fail on the commit with the mistake (${onBad.result}) and pass now (${onFix.result})`, at)
+    }
     r.ratchets.push({ rule: i.rule!, argv: i.argv!, runs: 0, real: 0, false: 0, level: 'report', hits: [] })
     i.state = 'pushing'
   }
@@ -419,8 +432,8 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   /** null: too large to read whole. */
-  async function changes(r: Run, i: Item): Promise<{ changed: Change[]; patchId: string; diff: string } | null> {
-    const range = `origin/${r.base}...${i.head}`
+  async function changes(r: Run, i: Item, tip: string): Promise<{ changed: Change[]; patchId: string; diff: string } | null> {
+    const range = `${tip}...${i.head}`
     // Plain text with known prefixes: the machine's git settings and a .gitattributes must not hide a removed line.
     const flags = ['-c', 'core.quotePath=false', 'diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', '--text']
     const full = await git(r, i.dir!, [...flags, '--src-prefix=a/', '--dst-prefix=b/', range])
@@ -447,9 +460,9 @@ export function createFactory(deps: FactoryDeps) {
   async function watchPr(r: Run, i: Item): Promise<void> {
     const pr = await view(r, i.pr!)
     if (!pr) return
-    await must(git(r, i.dir!, ['fetch', 'origin', r.base], { write: true }), 'fetching the base')
-    const behind = (await git(r, i.dir!, ['merge-base', '--is-ancestor', `origin/${r.base}`, i.head!])).code !== 0
-    const read = await changes(r, i)
+    const tip = await baseTip(r, i.dir!)
+    const behind = (await git(r, i.dir!, ['merge-base', '--is-ancestor', tip, i.head!])).code !== 0
+    const read = await changes(r, i, tip)
     if (!read) return toPerson(r, i, 'the change is too large to check')
     const { changed, patchId, diff } = read
     const blocking = r.ratchets.filter((x) => x.level === 'block').map((x) => ({ id: x.rule, argv: [...x.argv, i.dir!] }))
@@ -561,8 +574,7 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   async function finish(r: Run): Promise<void> {
-    await must(git(r, deps.projectRoot, ['fetch', 'origin', r.base], { write: true }), 'fetching the base')
-    const dir = await checkout(r, `origin/${r.base}`, 'base')
+    const dir = await checkout(r, await baseTip(r, deps.projectRoot), 'base')
     const got = []
     for (const p of r.predicates) {
       const c = await check(r, p, dir)
@@ -714,7 +726,8 @@ export function createFactory(deps: FactoryDeps) {
         r.state = 'running'
         r.quietMs = 0
         r.notBefore = 0
-        for (const i of r.items) if (i.state === 'person') Object.assign(i, { state: i.next ? 'pushing' : i.pr ? 'checking' : 'ready', attempts: 0, turns: 0, failures: [], pushedAt: now() })
+        // A merged item has nothing left to redo: its red default branch was the person's to settle.
+        for (const i of r.items) if (i.state === 'person') Object.assign(i, { state: i.mergedAt ? 'done' : i.next ? 'pushing' : i.pr ? 'checking' : 'ready', attempts: 0, turns: 0, failures: [], pushedAt: now() })
         journal(r, 'resumed')
       } else if (what === 'label' && typeof body.rule === 'string' && typeof body.real === 'boolean') {
         const x = r.ratchets.find((y) => y.rule === body.rule)

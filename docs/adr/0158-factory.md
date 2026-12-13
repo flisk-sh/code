@@ -52,7 +52,8 @@ its own in code.
    `git patch-id --verbatim` of the change is the same, so a change of
    indentation needs a new review.
 7. **The merge gate is a pure function in the app.** Every condition must hold, or the PR is not merged:
-   - every changed path (from the local `git diff --no-renames`) is inside the paths the item declared;
+   - every changed path (from the local `git diff --no-renames` against the base commit the remote names, with replacement refs
+     and grafts off) is inside the paths the item declared;
    - every required check is present, completed and successful on the exact head; a cancelled, stale,
      action-required or missing check is not green, and skipped or neutral is green only for a check that has ended
      that way on recent merged pull requests and never failed there. A check is known by its name and the app that posts it, and
@@ -110,7 +111,8 @@ back to Co-pilot does not stop it; the Stop button on the Factory screen does.
   page or the agent key) is refused while the run is live, and from the agent key until it is done or stopped, so
   nobody plants instructions that a granted turn would follow. A Babysit fix never runs under the grant.
 - Under the grant, web fetch and search, MCP, map and weather tools, adding a folder, and commands that run `gh`,
-  push, read git's credentials or the keychain, or change remotes or git settings are refused without a card.
+  push, read git's credentials or the keychain, give git settings on the line, or change remotes or git settings are
+  refused without a card.
 - **That refusal list is a guardrail, not a sandbox.** A command runs as the person (ADR-119, ADR-139). A prompt-injected
   task could run a script that reaches the person's `gh` login (to merge, or to post a green status), or that edits the
   files in the data folder where the grant and the plan are kept. The file tools refuse the data folder; a shell does

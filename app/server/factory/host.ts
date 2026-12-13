@@ -10,7 +10,7 @@ const CAP = 2_000_000
 export const exec = (argv: string[], opts: { cwd: string; timeoutMs?: number; input?: string; signal?: AbortSignal }): Promise<Ran> =>
   new Promise((done) => {
     let out = '', err = '', over = false, cut = false
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd, env: { ...childEnv(process.env), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd, env: { ...childEnv(process.env), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
     const kill = () => { try { process.kill(-child.pid!, 'SIGKILL') } catch { child.kill('SIGKILL') } }
     const timer = setTimeout(() => { over = true; kill() }, opts.timeoutMs ?? 60_000)
     if (opts.signal?.aborted) kill()

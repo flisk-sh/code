@@ -131,6 +131,8 @@ describe('limits, issues, ratchets and records', () => {
     for (const command of ['git -C . --git-dir .git push', 'git credential fill', 'echo | git-credential-osxkeychain get', 'git lfs push origin', 'security find-internet-password -w']) expect(refusedCall('Bash', { command })).not.toBeNull()
     for (const tool of ['maps_find_place', 'weather_now']) expect(refusedCall(tool, {})).not.toBeNull()
     expect(needsPerson([{ status: 'A', path: 'src/.gitattributes', removed: 0, skips: 0 }], ['src/'], [])[0]).toContain('CI, hooks')
+    for (const command of ['git -c alias.p=push p origin HEAD', 'GIT_CONFIG_COUNT=1 git p', 'security -q find-generic-password -s gh']) expect(refusedCall('Bash', { command })).not.toBeNull()
+    for (const command of ['git commit -m "fix security headers"', 'grep -rn token src/security', 'bash -c "git status"']) expect(refusedCall('Bash', { command })).toBeNull()
     const hostile = `git${' -C\t--\t'.repeat(50_000)}x`
     const from = performance.now()
     refusedCall('Bash', { command: hostile })

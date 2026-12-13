@@ -188,7 +188,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     // The command line comes from the adapter, the environment from the allow-list.
     const [preflight, main] = jsonl('calls.jsonl')
     expect(preflight.prompt).toBe('preflight')
-    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch']))
+    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch,StructuredOutput']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypassPermissions|acceptEdits|--allowedTools|--bare|--add-dir/)
     expect(main.env.filter((n: string) => /ANTHROPIC|OAUTH/.test(n))).toEqual([])
     expect(readdirSync(join(dataDir, 'claude-agent'))).toEqual([])
@@ -291,7 +291,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('b.txt'))).toBe(true)
     expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).auto)).toEqual([true, true])
     const main = jsonl('calls.jsonl').at(-1)
-    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch']))
+    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch,StructuredOutput']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|--allowedTools/)
     expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
     expect(existsSync(at('m.txt'))).toBe(false)

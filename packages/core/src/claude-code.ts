@@ -165,6 +165,10 @@ const FOLDERS = [
 // The person watches the plan to know what to expect; left to itself the model rarely writes one.
 const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
 
+// Mistakes seen across long tasks: plans left open, git stash (one stash list shared by all worktrees), partial test runs
+// called a pass, sleep loops. Fixed text, so the prompt stays byte-stable. About 60 tokens.
+export const SELF_CHECK = 'Before your final reply, update the to-do list so no step is left open. Never use git stash (all worktrees share one stash list): make a WIP commit. Say exactly which tests ran; a partial run is never "tests pass". For long waits use Monitor or a background command, not sleep loops.'
+
 // Flisk Code links a task to a pull request by the URL the task printed. "PR #860" alone, or a PR opened from
 // another clone, left the task without its PR link and icon.
 export const PR_LINK = 'When you open, update or mention a pull request, write its full link (https://github.com/<owner>/<repo>/pull/<number>) in your reply, never only "#<number>". Flisk Code links the task to the pull request by that URL, so the person can click it.'
@@ -180,7 +184,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${PR_LINK}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${SELF_CHECK}\n${PR_LINK}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PR_LINK}`, '--system-prompt-snapshot', 'off'] : []),

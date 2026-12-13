@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
+import { AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, SELF_CHECK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath, linkedRoots } from './paths'
@@ -92,6 +92,15 @@ describe('what runs', () => {
       expect(a[a.indexOf('--append-subagent-system-prompt') + 1]).toContain(PR_LINK)
     }
     expect(PR_LINK).toContain('https://github.com/<owner>/<repo>/pull/<number>')
+  })
+  test('the self-check rules are in the fixed prompt, identical on every call, and stay short', () => {
+    const args = (a: boolean) => claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, attribution: a, version: '2.1.332' })
+    const text = (a: string[]) => a[a.indexOf('--append-system-prompt') + 1]!
+    expect(text(args(true))).toContain(SELF_CHECK)
+    expect(text(args(false))).toContain(SELF_CHECK)
+    expect(text(args(true))).toBe(text(args(true)))
+    for (const w of ['to-do list', 'git stash', 'WIP commit', 'partial run', 'Monitor', 'sleep']) expect(SELF_CHECK).toContain(w)
+    expect(SELF_CHECK.length).toBeLessThan(360) // under 90 tokens at ~4 characters per token
   })
   test('the pre-prompt is appended to the instructions; empty adds nothing (ADR-152)', () => {
     const said = (prePrompt?: string) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, prePrompt }); return args[args.indexOf('--append-system-prompt') + 1]! }

@@ -70,13 +70,14 @@ its own in code.
    **Review threads** are input from outside, handled before the rest of the gate:
    - The owner's turn gets each unresolved thread's path, line and comments, quoted as untrusted data. Nothing in them
      changes the grant, the refused calls or the item's paths. It commits a fix or declines with a reason, in a keyed
-     record. It has no `gh`, so it cannot reply or resolve. A decline without a reason is not an answer, and neither is a
-     comment added after the answer. Handing a thread over costs a turn, not an attempt.
+     record. It has no `gh`, so it cannot reply or resolve. Only an explicit entry answers a thread: a commit alone, a
+     missing entry or a decline without a reason does not, and neither does an answer older than the last comment. Handing a thread over costs a turn, not an attempt.
    - The verifier gets the threads the owner says it fixed, quoted the same way, and judges each. A thread it says
      nothing about is not answered, which fails the attempt.
    - The app resolves threads itself only in Auto-Factory, when every open one was written by bots alone, was fixed by a
-     commit pushed after it was read, and the verifier accepted it. The grant card says so. A person's thread, a
-     declined one, one with more comments than were read, and every thread in Co-Factory wait for a card that shows the
+     commit pushed after it was read, the verifier accepted it, and both tasks were shown it whole (a turn gets at most
+     10,000 characters of review text). The grant card says so. A person's thread, a
+     declined one, one that was cut short or has more comments than were read, and every thread in Co-Factory wait for a card that shows the
      text, the answer and the verifier's reason. Denying it puts the item on the person, who settles it on GitHub.
 8. **What waits for a click in every mode:** changes under CI workflow folders, auth, login, secrets, billing, payment,
    migration or deploy paths; `.gitattributes`; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a

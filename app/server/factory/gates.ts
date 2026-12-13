@@ -6,11 +6,11 @@ export interface CheckName { name: string; app?: string }
 export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number }
 export type Result = 'pass' | 'fail' | 'inconclusive'
 export interface Predicate { id: string; argv: string[] }
-export interface Verdict { head: string; patchId: string; pass: boolean; why: string; /** What it found for each review thread the owner said it fixed. */ threads?: Record<string, { answered: boolean; why: string }> }
+export interface Verdict { head: string; patchId: string; pass: boolean; why: string; /** What it found for each review thread the owner said it fixed. */ threads?: Record<string, { answered: boolean; why: string; /** It was shown the thread whole. */ whole?: boolean }> }
 /** An unresolved or resolved review thread. `key` changes when anything in it does, so an answer covers only what was read. */
 export interface Thread { id: string; key: string; isResolved: boolean; path: string; line: number | null; /** Every comment in it was read and was written by a bot. */ bot: boolean; comments: { author: string; body: string }[] }
 /** The owner's answer to a thread: fixed by a commit, or declined with a reason. `at` is the commit it was asked about. */
-export interface Answer { fixed: boolean; why: string; at: string }
+export interface Answer { fixed: boolean; why: string; at: string; /** The owner was shown the thread whole. */ whole: boolean }
 
 export interface GateFacts {
   pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean; key?: string; path?: string }[] }

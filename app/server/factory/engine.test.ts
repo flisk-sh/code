@@ -75,7 +75,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
           if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
-          if (w.says && content.includes('<thread ')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), threads: w.says })}\n\`\`\``)
+          if (content.includes('<thread ')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), threads: w.says ?? [...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), fixed: true })) })}\n\`\`\``)
         }
         return {}
       },
@@ -578,6 +578,34 @@ describe('factory runs (ADR-158)', () => {
       t.w.clock += 5 * 60_000
       await finish(t)
       expect(await t.get()).toMatchObject({ state: 'done', items: [{ state: 'done' }] })
+    })
+  }
+
+  test('a thread too long to show whole is never resolved by the app alone', async () => {
+    const t = await opened()
+    await review(t, thread({ body: `${'x'.repeat(12_000)} the last words` }))
+    expect(t.w.prompts.find((p) => p.includes('<thread '))).not.toContain('the last words')
+    expect(resolves(t.w.log)).toEqual([])
+    expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-threads', args: { threads: expect.stringContaining('the last words') } })
+  })
+
+  test('every comment of a longer bot thread that fits reaches both tasks', async () => {
+    const t = await opened()
+    const long = thread()
+    long.comments.nodes = Array.from({ length: 8 }, (_, n) => ({ author: { __typename: 'Bot', login: 'reviewer' }, body: `point ${n} ${'y'.repeat(600)}` }))
+    await review(t, long)
+    for (const start of ['Factory item', 'Factory verification']) expect(t.w.prompts.filter((p) => p.startsWith(start)).at(-1)).toContain('point 0 ')
+    expect(resolves(t.w.log)).toEqual(['resolve T1'])
+  })
+
+  for (const [name, says] of [['no entry at all', []], ['an entry for only one of them', [{ n: 1, fixed: true }]]] as const) {
+    test(`a commit whose record has ${name} claims no fix for the rest`, async () => {
+      const t = await opened()
+      t.w.says = [...says]
+      await review(t, thread(), thread({ id: 'T2' }))
+      expect(resolves(t.w.log)).toEqual([])
+      expect(merges(t.w.log)).toBe(0)
+      expect(t.w.prompts.filter((p) => p.includes('<thread ') && p.startsWith('Factory item')).length).toBeGreaterThan(1)
     })
   }
 

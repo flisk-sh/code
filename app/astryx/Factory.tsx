@@ -8,7 +8,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
-import { runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { modeOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn }
@@ -52,6 +52,8 @@ export function useFactory(taskId, select) {
     act(pending.id, 'stop').then(() => setRefusal(`Factory could not start: ${failed}`))
   }, [planTask, failed, select])
   const run = runOfTask(runs, taskId)
+  // A picked mode is about the task it was picked in.
+  useEffect(() => choose(null), [taskId])
   // A goal another program proposed (factory_propose) waits here until the person has it planned.
   const proposed = runs.find((r) => r.state === 'proposed' && r.id !== started)
   const planProposed = async () => {
@@ -60,8 +62,9 @@ export function useFactory(taskId, select) {
   }
   /** True when Factory took the message. */
   const take = async (text) => {
-    if (run?.state === 'asking') return act(run.id, 'answer', { text })
-    if (!chosen) return null
+    const route = routeOf(chosen, run)
+    if (route === 'answer') return act(run.id, 'answer', { text })
+    if (route === 'chat') return null
     setRefusal('')
     try {
       const made = await call('/api/factory', { goal: text, mode: chosen })
@@ -72,7 +75,7 @@ export function useFactory(taskId, select) {
       return true
     } catch (err) { setError(describeError(err)); return false }
   }
-  return { run, runs, chosen, choose, take, act, proposed, planProposed, error: refusal || error, starting: !!started }
+  return { run, runs, mode: modeOf(chosen, run), chosen, choose, take, act, proposed, planProposed, error: refusal || error, starting: !!started }
 }
 
 export function FactoryProgress({ factory, busy }) {

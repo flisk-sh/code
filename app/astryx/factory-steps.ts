@@ -21,3 +21,9 @@ export const waitsOn = (run) =>
     : run.state === 'asking' ? 'Factory has a question. Your next message answers it.'
       : run.items.some((i) => i.card) ? 'Factory waits for you on the approvals page.'
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
+
+/** Where the next message goes. A mode the person just picked wins over a run's waiting question. */
+export const routeOf = (chosen, run) => (chosen ? 'goal' : run?.state === 'asking' ? 'answer' : 'chat')
+
+/** The Factory mode the picker names, so it never names one the message will not go to. */
+export const modeOf = (chosen, run) => chosen ?? (routeOf(chosen, run) === 'answer' ? run.mode : null)

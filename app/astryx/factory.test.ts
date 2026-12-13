@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { modeOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -21,6 +21,14 @@ describe('a Factory run in the plan list', () => {
       ['C · working', false, true],
       ['D', false, false],
     ])
+  })
+  test('the picker names the mode the message will go to', () => {
+    const asking = { ...run, state: 'asking', mode: 'auto' }
+    const running = { ...run, mode: 'auto' }
+    expect([routeOf(null, running), modeOf(null, running)]).toEqual(['chat', null])
+    expect([routeOf(null, asking), modeOf(null, asking)]).toEqual(['answer', 'auto'])
+    expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['goal', 'co'])
+    expect([routeOf(null, undefined), modeOf(null, undefined)]).toEqual(['chat', null])
   })
   test('says when the person is needed', () => {
     expect(waitsOn(run)).toBe('')

@@ -8,7 +8,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
-import { modeOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { cannotTake, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn }
@@ -40,17 +40,20 @@ export function useFactory(taskId, select) {
     try { await call(`/api/factory/${id}`, { do: what, ...extra }); await load(); return true } catch (err) { setError(describeError(err)); return false }
   }, [load])
   // The planner's task is made on the app's next pass; the new run's thread opens as soon as it exists.
-  const pending = runs.find((r) => r.id === started)
-  const planTask = pending?.planTask
-  // A run that stopped before its planner could start has no thread to say why in: say it here and end it.
-  const last = pending?.journal?.at(-1)
-  const failed = !pending || planTask ? '' : last?.what === 'error' ? last.why : ['proposed', 'planning'].includes(pending.state) ? '' : pending.why
+  const mine = runs.find((r) => r.id === started)
+  const planTask = mine?.planTask
+  // A run that halted before its planner could start has no thread to say why in: say it here and end it.
+  const failed = !mine || planTask || ['proposed', 'planning'].includes(mine.state) ? '' : mine.why
   useEffect(() => {
     if (!planTask && !failed) return
     setStarted(null)
     if (planTask) return select(planTask)
-    act(pending.id, 'stop').then(() => setRefusal(`Factory could not start: ${failed}`))
+    act(mine.id, 'stop').then(() => setRefusal(`Factory could not start "${mine.goal}": ${failed}`))
   }, [planTask, failed, select])
+  // A failed read is retried by the app, so it is shown and the run is left to go on.
+  const pending = pendingOf(runs)
+  const last = pending?.journal?.at(-1)
+  const retrying = last?.what === 'error' ? `Factory could not write the plan yet, and will retry: ${last.why}` : ''
   const run = runOfTask(runs, taskId)
   // A picked mode is about the task it was picked in.
   useEffect(() => choose(null), [taskId])
@@ -75,7 +78,12 @@ export function useFactory(taskId, select) {
       return true
     } catch (err) { setError(describeError(err)); return false }
   }
-  return { run, runs, mode: modeOf(chosen, run), chosen, choose, take, act, proposed, planProposed, error: refusal || error, starting: !!started }
+  const cannot = (message, attached) => {
+    const why = cannotTake(routeOf(chosen, run), message, attached)
+    setRefusal(why)
+    return why
+  }
+  return { run, mode: modeOf(chosen, run), chosen, choose, take, cannot, act, proposed, planProposed, pending, error: refusal || error || retrying }
 }
 
 export function FactoryProgress({ factory, busy }) {
@@ -85,7 +93,7 @@ export function FactoryProgress({ factory, busy }) {
   return (
     <VStack gap={1} hAlign="stretch">
       <Text type="supporting" color="secondary">{run.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · {run.state} · {run.items.filter((i) => i.state === 'done').length} of {run.items.length} merged</Text>
-      {run.items.length ? <Checklist items={stepsOf(run)} busy={busy && run.state === 'running'} /> : <Text color="secondary">Writing the plan.</Text>}
+      {run.items.length ? <Checklist items={stepsOf(run)} busy={busy && run.state === 'running'} /> : <Text color="secondary">{run.state === 'planning' ? 'Writing the plan.' : 'No plan yet.'}</Text>}
       {run.state === 'asking' && run.questions.map((q) => <Text key={q}>{q}</Text>)}
       {waitsOn(run) && <Text type="supporting">{waitsOn(run)}</Text>}
       {run.why && run.state !== 'paused' && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}

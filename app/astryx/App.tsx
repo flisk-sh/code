@@ -933,6 +933,10 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           setValue((v) => mergeDraft(v, text))
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
+        if (factory.cannot(message, files.length > 0)) {
+          await null
+          return setValue((v) => mergeDraft(v, text))
+        }
         setFiles([])
         setRefused([])
         prettify.forget()
@@ -948,7 +952,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
         }
       }}
       placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.starting ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -966,6 +970,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
+          {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={() => factory.act(factory.pending.id, 'stop')} />}
           {factory.chosen && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}

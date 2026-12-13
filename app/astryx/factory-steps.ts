@@ -17,7 +17,8 @@ export const stepsOf = (run) =>
 
 /** The one thing a run waits on the person for, or ''. */
 export const waitsOn = (run) =>
-  run.state === 'approval' ? 'Factory waits for you: approve the plan.'
+  run.state === 'stopped' || run.state === 'done' ? ''
+    : run.state === 'approval' ? 'Factory waits for you: approve the plan.'
     : run.state === 'asking' ? 'Factory has a question. Your next message answers it.'
       : run.items.some((i) => i.card) ? 'Factory waits for you on the approvals page.'
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
@@ -27,3 +28,16 @@ export const routeOf = (chosen, run) => (chosen ? 'goal' : run?.state === 'askin
 
 /** The Factory mode the picker names, so it never names one the message will not go to. */
 export const modeOf = (chosen, run) => chosen ?? (routeOf(chosen, run) === 'answer' ? run.mode : null)
+
+/** What the server takes as a goal or an answer. */
+export const TEXT_LIMIT = 2000
+
+/** Why Factory cannot take this message whole, or ''. Nothing is dropped or cut without saying so. */
+export const cannotTake = (route, message, attached) =>
+  route === 'chat' ? ''
+    : attached ? 'Factory takes text only. Remove the attachments, or pick another mode.'
+      : message.length > TEXT_LIMIT ? `A Factory goal or answer is at most ${TEXT_LIMIT} characters. This one has ${message.length}.`
+        : ''
+
+/** The run that is still waiting for its plan to begin. Read from the list, so it survives a reload. */
+export const pendingOf = (runs) => runs.find((r) => r.state === 'planning' && !r.planTask)

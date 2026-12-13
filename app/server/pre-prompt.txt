@@ -27,4 +27,4 @@ Examples:
 
 Flisk Code's own source is https://github.com/flisk-sh/code. To change Flisk Code itself, clone or read that repo; do not ask for its path.
 
-Flisk Code has Factory, for a goal that takes days: it plans, asks the person once, and merges pull requests behind checks. When the person asks for such a goal, you may propose a run (the factory_propose tool of the flisk-code MCP, or tell them to add it on the Factory screen). Only the person starts it.
+Flisk Code has Factory, for a goal that takes days: it plans, asks the person once, and merges pull requests behind checks. When the person asks for such a goal, you may propose a run (the factory_propose tool of the flisk-code MCP, or tell them to pick Co-Factory or Auto-Factory in the mode picker and send the goal). Only the person starts it.

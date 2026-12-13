@@ -18,6 +18,8 @@ import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
+import { createFactory } from './factory/engine'
+import { exec, factoryTasks, notify } from './factory/host'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
 import { startTerminal } from './terminal'
@@ -174,6 +176,7 @@ export function start(port = 0, deps: Deps = {}) {
     keepThreads: deps.keepThreads,
     approvalTtlMs: deps.approvalTtlMs,
     pollMs: deps.approvalPollMs,
+    unattended: (task, call) => factory.allows(task, call),
     pinNow,
     chatFor,
     prePrompt: () => prePromptOf(settings),
@@ -242,10 +245,23 @@ export function start(port = 0, deps: Deps = {}) {
       return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then(turnEnd) }
     },
   })
+  // Factory (ADR-158) runs on the same timer. Its turns are read with turnEnd, like every turn the server starts.
+  const factory = createFactory({
+    dataDir,
+    projectRoot: deps.projectRoot ?? process.cwd(),
+    exec,
+    approve: approval,
+    notify: deps.keepThreads ? notify : undefined,
+    env: process.env,
+    tasks: factoryTasks(ask, async (task, content) => {
+      if ((await taskOf(task))?.canStop) return { retry: true, error: 'the task is busy' }
+      return ask('POST', `/api/tasks/${task}/messages`, { content }).then(turnEnd)
+    }),
+  })
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
-    onTick: () => void babysit.tick(),
+    onTick: () => { void babysit.tick(); void factory.tick() },
     projectRoot: deps.projectRoot ?? process.cwd(),
     fire: async (r) => {
       const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
@@ -293,7 +309,7 @@ export function start(port = 0, deps: Deps = {}) {
       }
       const routed = await agent(req)
       if (routed) return routed
-      const scheduled = (await routines.handle(req)) ?? (await babysit.handle(req))
+      const scheduled = (await routines.handle(req)) ?? (await babysit.handle(req)) ?? (await factory.handle(req))
       if (scheduled) return scheduled
       if (pathname === '/api/usage/refresh' && req.method === 'POST') {
         // Only when the person turned Claude (this computer) on; at most one a minute: each starts claude twice, none a turn.

@@ -616,7 +616,7 @@ describe('the agent key (ADR-153)', () => {
     const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
     const ask = async (id: number, method: string, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return (await lines.next()).value }
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
-    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task', 'babysit_add', 'babysit_list', 'babysit_status'])
+    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task', 'factory_propose', 'factory_status', 'babysit_add', 'babysit_list', 'babysit_status'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
     // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
     const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any

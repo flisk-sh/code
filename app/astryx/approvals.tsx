@@ -40,6 +40,8 @@ export function visible(raw) {
 const SPECIAL = {
   autopilot: ['Turn on Autopilot?', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.', ['Turn on Autopilot', 'Keep Co-pilot']],
   ai: ['Turn on Claude (this computer)?', 'Your own Claude Code, with its own sign-in, works in this project. What it reads goes to Anthropic under your account. It asks before changes and commands, except in Autopilot. Commands are not sandboxed. For the owner of this computer only. It stays on after restarts until you turn it off in Settings.', ['Turn on Claude', 'Keep it off']],
+  'factory-grant': ['Let this Factory run work on its own?', 'For up to 3 days its tasks edit files and run commands without asking you, and the app pushes and merges pull requests that pass its gate. Commands are not sandboxed. Stop on the Factory screen ends it.', ['Start the run', 'Do not start']],
+  'factory-merge': ['Merge this pull request?', 'Factory does not merge it without you.', ['Merge', 'Do not merge']],
   folder: ['Let this task work in another folder?', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.', ['Allow this folder', 'Do not allow']],
 }
 const RISK = [
@@ -63,7 +65,7 @@ const toolTitle = (tool) => {
 export function view(a) {
   const { tool, args, autopilot, aiLogin } = a.payload ?? {}
   const x = args && typeof args === 'object' ? args : {}
-  const special = SPECIAL[autopilot === true ? 'autopilot' : aiLogin ? 'ai' : tool === 'add_folder' ? 'folder' : '']
+  const special = SPECIAL[autopilot === true ? 'autopilot' : aiLogin ? 'ai' : tool === 'add_folder' ? 'folder' : tool]
   const blocks = []
   const noted = (label, v) => (v.notes.length > 0 ? [['warn', `${label}: ${v.notes.join('; ')}`]] : [])
   if (/^(maps|weather)_/.test(tool)) blocks.push(['warn', `Sends the values below over the internet to ${tool.startsWith('maps') ? 'maps.flisk.si' : 'open-meteo.com'}.`])

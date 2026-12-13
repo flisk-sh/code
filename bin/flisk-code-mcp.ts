@@ -86,6 +86,8 @@ export function babysitBody(a: Args): Record<string, unknown> {
 }
 export const watchDetail = (w: any) => `${watchLine(w)}\nplanned ${(Array.isArray(w.plan) ? w.plan : []).map(hm).join(', ') || 'none'}`
 
+export const runLines = (r: any) => [`${r.id}  ${r.mode}  ${r.state}  ${r.goal}${r.why ? `  — ${r.why}` : ''}`, ...(r.predicates ?? []).map((p: any) => `  done when (${r.results?.[p.id] ?? 'not checked'}): ${p.argv.join(' ')}`), ...(r.items ?? []).map((i: any) => `  ${i.state}  ${i.title}${i.url ? `  ${i.url}` : ''}`)].join('\n')
+
 const TOOLS = [
   { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
     const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
@@ -123,6 +125,11 @@ const TOOLS = [
     return `project ${s.project}, model ${s.model}\n${(tasks as any[]).map(line).join('\n') || 'no tasks'}`
   } },
   { name: 'stop_task', description: 'Stop the running turn of a Flisk Code task.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await call('POST', `/api/tasks/${need(a, 'id')}/stop`, {})) },
+  { name: 'factory_propose', description: 'Propose a Factory run: a goal Flisk Code works towards for days, planning, opening and merging pull requests behind its checks. It only proposes: the person presses Plan and approves it in Flisk Code.', inputSchema: { type: 'object', properties: { goal: { type: 'string' }, mode: { type: 'string', enum: ['auto', 'co'] } }, required: ['goal'] }, run: async (a: Args) => {
+    const r = await call('POST', '/api/factory', { goal: need(a, 'goal'), ...(a.mode === undefined ? {} : { mode: a.mode }) })
+    return `Proposed run ${r.id}. Nothing has started: the person presses Plan on the Factory screen.`
+  } },
+  { name: 'factory_status', description: 'The Factory runs of this project: goal, state, what blocks it, predicates and items.', inputSchema: { type: 'object', properties: {} }, run: async () => (((await call('GET', '/api/factory')).runs ?? []) as any[]).map(runLines).join('\n\n') || 'no runs' },
   { name: 'babysit_add', description: 'Propose watching the open pull requests of a Flisk Code task (or the given urls) for 1, 3 or 7 days. It only plans: the person presses Start on each in Flisk Code.', inputSchema: { type: 'object', properties: { task: { type: 'string' }, urls: { type: 'array', items: { type: 'string' } }, days: { type: 'number', enum: [1, 3, 7] } }, required: ['task'] }, run: async (a: Args) => {
     const { watches = [] } = await call('POST', '/api/babysit', babysitBody(a))
     if (!watches.length) return `Task ${need(a, 'task')} has no open pull requests to propose.`

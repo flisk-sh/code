@@ -106,6 +106,8 @@ export interface RuntimeOpts {
   approvals: ApprovalPort
   approvalTtlMs?: number
   pollMs?: number
+  /** A Factory run's grant (ADR-158): allow without a card, refuse with a reason, or null to leave it to the card. */
+  unattended?: (taskId: string, call: { name: string; args: unknown }) => 'allow' | { note: string } | null
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
@@ -893,6 +895,8 @@ export class TaskAgent implements AgentSession {
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
     // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
     const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'
+    const granted = this.o.unattended?.(this.id, call)
+    if (granted) return gone?.aborted ? false : granted === 'allow' ? 'auto' : { note: granted.note, system: true }
     if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }

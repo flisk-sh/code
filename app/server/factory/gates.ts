@@ -1,0 +1,210 @@
+// Factory's decisions (ADR-158), all pure: what may be merged, what waits for the person, when a run stops, which issue
+// is next, when a new check may block, and what a task's reply says. Nothing here reads a file, a clock or a network.
+
+export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
+export interface CheckName { name: string; app?: string }
+export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number }
+export type Result = 'pass' | 'fail' | 'inconclusive'
+export interface Predicate { id: string; argv: string[] }
+export interface Verdict { head: string; patchId: string; pass: boolean; why: string }
+
+export interface GateFacts {
+  pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean }[] }
+  /** The commit the app pushed. */
+  pushed: string
+  behind: boolean
+  required: CheckName[]
+  optional: string[]
+  changed: Change[]
+  /** The paths the item declared it would touch. */
+  files: string[]
+  predicates: Predicate[]
+  results: Result[]
+  verdict?: Verdict
+  patchId: string
+  /** The patch-id the person approved on a card. */
+  clicked?: string
+  co: boolean
+  /** Milliseconds since the head was pushed. */
+  age: number
+}
+
+export interface Gate { do: 'merged' | 'merge' | 'wait' | 'update' | 'fix' | 'verify' | 'person' | 'stuck'; why: string }
+
+export const SILENT_CHECK_MS = 60 * 60_000
+const RED = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'])
+
+const outcome = (c: Check): 'green' | 'red' | 'running' | 'other' => {
+  const done = c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)
+  if (done === 'SUCCESS') return 'green'
+  if (RED.has(done ?? '')) return 'red'
+  return done === undefined || done === 'PENDING' || done === 'EXPECTED' ? 'running' : 'other'
+}
+
+/** Every condition of ADR-158 point 7. Failures first; the person is asked only when nothing else is left. */
+export function mergeGate(f: GateFacts): Gate {
+  const no = (act: Gate['do'], why: string): Gate => ({ do: act, why })
+  const late = (why: string) => no(f.age > SILENT_CHECK_MS ? 'stuck' : 'wait', why)
+  const { pr } = f
+  if (pr.state === 'MERGED') return no('merged', 'merged')
+  if (pr.state === 'CLOSED') return no('stuck', 'the pull request was closed without a merge')
+  if (pr.head !== f.pushed) return late('the pull request is not at the commit Factory pushed')
+  if (pr.mergeable === 'CONFLICTING') return no('fix', 'it conflicts with its base')
+
+  const waiting: string[] = []
+  if (pr.more) waiting.push('not every check and review thread could be read')
+  if (!pr.checks.length) waiting.push('no check has reported')
+  for (const r of f.required) if (!pr.checks.some((c) => c.name === r.name && (!r.app || c.app === r.app))) waiting.push(`required check "${r.name}" has not reported`)
+  for (const c of pr.checks) {
+    const got = outcome(c)
+    const optional = f.optional.includes(c.name) && !f.required.some((r) => r.name === c.name)
+    if (got === 'red') return no('fix', `check "${c.name}" failed`)
+    if (got === 'running') waiting.push(`check "${c.name}" is running`)
+    else if (got === 'other' && !optional) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
+  }
+  if (pr.threads.some((t) => !t.isResolved)) return no('fix', 'a review thread is open')
+  if (f.results.includes('fail')) return no('fix', `predicate ${f.predicates[f.results.indexOf('fail')]?.id} fails`)
+  if (f.results.length < f.predicates.length || f.results.includes('inconclusive')) return late('a predicate could not be decided')
+  if (waiting.length) return late(waiting[0]!)
+  if (f.behind) return no('update', 'the base moved')
+  if (pr.mergeable !== 'MERGEABLE') return late('GitHub has not worked out whether it can merge')
+
+  const v = f.verdict
+  if (!v || (v.head !== pr.head && v.patchId !== f.patchId)) return no('verify', 'no verifier verdict covers this commit')
+  if (!v.pass) return no('fix', `the verifier refused it: ${v.why}`)
+
+  const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
+  if (held.length && f.clicked !== f.patchId) return no('person', held.join('; '))
+  return no('merge', 'every check is green')
+}
+
+const PROTECTED: readonly [RegExp, string][] = [
+  [/(^|\/)\.github\/|(^|\/)\.(claude|githooks|husky)\/|(^|\/)\.mcp\.json$/, 'CI, hooks or agent settings'],
+  [/(^|\/)(auth|login|secrets?|billing|payments?|migrations?|deploy)[^/]*(\/|\.[^/]*$)|(^|\/)(Dockerfile[^/]*|wrangler\.(toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
+  [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
+  [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Package\.resolved)$/, 'a lockfile'],
+  [/(^|\/)(__snapshots__|fixtures|test-?helpers?)\/|\.snap$/, 'test fixtures or snapshots'],
+]
+const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__)\/|Tests?\.swift$/
+
+export function inPaths(path: string, files: readonly string[]): boolean {
+  return files.some((f) => path === f || path.startsWith(f.replace(/\/?$/, '/')) || (f.includes('*') && new RegExp(`^${f.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*\*\/?|\*/g, (m) => (m === '*' ? '[^/]*' : '.*'))}$`).test(path)))
+}
+
+/** Why a change may not merge without a click (ADR-158 points 7 and 8). */
+export function needsPerson(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[]): string[] {
+  const out: string[] = []
+  const named = new Set(predicates.flatMap((p) => p.argv.map((a) => a.replace(/^\.\//, ''))))
+  if (!changed.length) out.push('the change could not be read')
+  for (const c of changed) {
+    const hit = PROTECTED.find(([re]) => re.test(c.path))
+    if (hit) out.push(`${c.path} is ${hit[1]}`)
+    else if (named.has(c.path)) out.push(`${c.path} is run by a predicate`)
+    else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} removes or changes existing test lines`)
+    else if (c.skips > 0) out.push(`${c.path} adds a skipped test`)
+    else if (!inPaths(c.path, files)) out.push(`${c.path} is outside the item's paths`)
+  }
+  return out.slice(0, 8)
+}
+
+export interface Limits { wallMs: number; tokens: number; openPrs: number; attempts: number; stallMs: number }
+export const LIMITS: Limits = { wallMs: 3 * 86_400_000, tokens: 50_000_000, openPrs: 5, attempts: 3, stallMs: 24 * 3_600_000 }
+
+/** Why a run must stop, or null. `quiet` is awake time since the last verified progress. */
+export function overLimit(l: Limits, used: { wallMs: number; tokens: number; quietMs: number }): string | null {
+  if (used.wallMs >= l.wallMs) return `the time limit of ${Math.round(l.wallMs / 86_400_000)} days is reached`
+  if (used.tokens >= l.tokens) return `the token cap of ${l.tokens.toLocaleString('en-US')} is reached`
+  return used.quietMs >= l.stallMs ? `no verified progress for ${Math.round(l.stallMs / 3_600_000)} hours` : null
+}
+
+export interface Issue { number: number; title: string; body: string; labels: string[]; createdAt: number }
+export interface Rated { number: number; title: string; score: number; why: string[] }
+
+/** Deterministic: the same issues, goal and time give the same order. An issue that shares no word with the goal is left out. */
+export function rateIssues(issues: readonly Issue[], goal: string, now: number): Rated[] {
+  const words = [...new Set(goal.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])].filter((w) => !['make', 'work', 'with', 'that', 'this', 'from', 'flisk', 'should'].includes(w))
+  return issues.map((i) => {
+    const why: string[] = []
+    let score = 0
+    const add = (n: number, reason: string) => { score += n; why.push(`${reason} +${n}`) }
+    const text = `${i.title}\n${i.body}`.toLowerCase()
+    const hits = words.filter((w) => text.includes(w.replace(/s$/, '')))
+    if (hits.length) add(10 * Math.min(hits.length, 4), `mentions ${hits.slice(0, 4).join(', ')}`)
+    const labels = i.labels.join(' ').toLowerCase()
+    const p = /\bp([0-3])\b/.exec(labels)
+    if (p) add((4 - Number(p[1])) * 5, `label p${p[1]}`)
+    if (/\bbug\b/.test(labels)) add(5, 'bug')
+    if (/steps to reproduce|repro/.test(text)) add(4, 'has a reproduction')
+    if (/needs a test|add a test/.test(text)) add(3, 'names a test')
+    if (/\bblocks #\d+/.test(text)) add(6, 'blocks another')
+    const weeks = Math.min(4, Math.floor((now - i.createdAt) / (7 * 86_400_000)))
+    if (weeks > 0) add(weeks, 'age')
+    return { number: i.number, title: i.title.slice(0, 200), score: hits.length ? score : 0, why }
+  }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score || a.number - b.number)
+}
+
+export interface Ratchet { rule: string; runs: number; real: number; false: number; level: 'report' | 'block' }
+
+/** GEL's thresholds: block at 20 runs, 5 labelled findings and 95% precision; back to report when a false alarm takes it under. */
+export function promote(r: Ratchet): 'report' | 'block' {
+  const labelled = r.real + r.false
+  const precise = labelled > 0 && r.real / labelled >= 0.95
+  if (r.level === 'block') return r.false > 0 && !precise ? 'report' : 'block'
+  return r.runs >= 20 && labelled >= 5 && precise ? 'block' : 'report'
+}
+
+/** The last ```factory fenced block that carries this turn's key, as an object; anything else is no answer. */
+export function reply(text: string, key: string): Record<string, unknown> | null {
+  const blocks = [...text.matchAll(/```factory[ \t]*\n([\s\S]*?)\n```/g)].reverse()
+  for (const b of blocks) {
+    try {
+      const v = JSON.parse(b[1]!) as Record<string, unknown>
+      if (v && typeof v === 'object' && v.key === key) return v
+    } catch { /* not this one */ }
+  }
+  return null
+}
+
+export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number }
+export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; optional: string[] }
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const list = <T,>(v: unknown, max: number, one: (x: unknown) => T | null): T[] => (Array.isArray(v) ? v.slice(0, max).map(one).filter((x): x is T => x !== null) : [])
+const predicate = (v: unknown): Predicate | null => {
+  const o = (v ?? {}) as Record<string, unknown>
+  const argv = list(o.argv, 30, (a) => (typeof a === 'string' && a.length <= 500 ? a : null))
+  return str(o.id, 60) && argv.length && argv.length === (o.argv as unknown[]).length ? { id: str(o.id, 60), argv } : null
+}
+
+/** A plan from a planning turn's record, or why it cannot be used. */
+export function planFrom(v: Record<string, unknown>): Plan | string {
+  const items = list(v.items, 30, (x): PlanItem | null => {
+    const o = (x ?? {}) as Record<string, unknown>
+    const id = str(o.id, 40).replace(/[^\w-]/g, '-')
+    const files = list(o.files, 30, (f) => str(f, 200) || null)
+    if (!id || !str(o.title, 120) || !files.length) return null
+    return { id, title: str(o.title, 120), what: str(o.what, 3000), deps: list(o.deps, 10, (d) => str(d, 40) || null), files, predicates: list(o.predicates, 8, predicate), ...(Number.isInteger(o.issue) ? { issue: o.issue as number } : {}) }
+  })
+  const plan = { predicates: list(v.predicates, 12, predicate), items, questions: list(v.questions, 8, (q) => str(q, 500) || null), optional: list(v.optional, 10, (n) => str(n, 120) || null) }
+  if (plan.questions.length) return plan
+  if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
+  if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'
+  const ids = new Set<string>()
+  // Dependencies only point backwards, so there is no cycle to find.
+  for (const i of items) {
+    if (ids.has(i.id)) return `item id ${i.id} is used twice`
+    const missing = i.deps.find((d) => !ids.has(d))
+    if (missing) return `item ${i.id} depends on ${missing}, which does not come before it`
+    ids.add(i.id)
+  }
+  return plan
+}
+
+/** Commands an owner task never runs under a grant. A guardrail, not a sandbox (ADR-158). */
+export function refusedCall(tool: string, args: unknown): string | null {
+  if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^mcp__/.test(tool)) return `${tool} is not part of a Factory run's grant.`
+  const a = (args ?? {}) as { command?: unknown; argv?: unknown }
+  const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
+  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(push|remote|config|update-ref|send-pack)\b|\.git\/(config|hooks)/.test(cmd)
+    ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
+}

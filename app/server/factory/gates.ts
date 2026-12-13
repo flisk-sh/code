@@ -213,7 +213,7 @@ function gitWrites(cmd: string): boolean {
     // The programs behind the subcommands, and the keychain git reads its password from.
     if (/(^|\/)git-(push|send-pack|credential[\w-]*|lfs)$/.test(word)) return true
     // The keychain tool, but not a folder or a word that happens to be called security.
-    if (/(^|\/)security$/.test(word) && words.slice(at + 1).some((w) => /^(find-(generic|internet)-password|dump-keychain|unlock-keychain|export)$/.test(w))) return true
+    if (/(^|\/)security$/.test(word) && words.slice(at + 1).some((w) => /^(-i|find-(generic|internet)-password|dump-keychain|unlock-keychain|export)$/.test(w))) return true
     if (word !== 'git' && !word.endsWith('/git')) return false
     let i = at + 1
     for (; words[i]?.startsWith('-'); i += GIT_VALUED.has(words[i]!) ? 2 : 1) {

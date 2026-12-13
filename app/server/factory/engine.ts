@@ -359,18 +359,17 @@ export function createFactory(deps: FactoryDeps) {
       if (got.result === 'fail') return failure(r, i, `predicate ${p.id}`, `\`${p.argv.join(' ')}\` fails:\n${got.out}`, head)
       if (got.result === 'inconclusive') return toPerson(r, i, `predicate ${p.id} could not be run: ${got.out.slice(-200)}`)
     }
-    i.next = head
     if (i.rule) {
       const argv = /^CHECK: (.+)$/m.exec(text)?.[1]?.trim().split(/\s+/)
       if (!argv || !i.bad) return failure(r, i, 'no check', 'no CHECK: line, or no commit with the mistake to prove it on', head)
       const refused = refusedCall('Bash', { argv })
       if (refused) return failure(r, i, 'no check', refused, head)
       // The app itself would run this, so the person sees it first, whatever the mode.
-      i.argv = argv
-      i.state = 'proving'
+      // Only a commit that can still be proven or published is kept: a refused line must leave nothing to push.
+      Object.assign(i, { next: head, argv, state: 'proving' })
       return
     }
-    i.state = 'pushing'
+    Object.assign(i, { next: head, state: 'pushing' })
     await push(r, i)
   }
 

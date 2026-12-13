@@ -477,4 +477,17 @@ describe('factory runs (ADR-158)', () => {
     await finish(t)
     expect(await t.get()).toMatchObject({ state: 'done', scorecard: { followUpFixes: fixes } })
   })
+
+  test('a ratchet item without a runnable check publishes nothing, also after Resume', async () => {
+    for (const line of ['', 'CHECK: gh pr merge 5']) {
+      const t = world({ itemPasses: false })
+      const read = t.deps.tasks.read
+      t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || line } }
+      const id = await t.started()
+      await t.tick(12)
+      await t.call(`/api/factory/${id}`, { do: 'resume' })
+      await t.tick(2)
+      expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual([])
+    }
+  })
 })

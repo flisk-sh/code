@@ -1,0 +1,30 @@
+import { describe, expect, test } from 'bun:test'
+import { runOfTask, stepsOf, waitsOn } from './factory-steps'
+
+const run = { state: 'running', planTask: 'p', items: [
+  { id: 'a', title: 'A', state: 'done', pr: 1 },
+  { id: 'b', title: 'B', state: 'person', why: 'a review thread is open', task: 't', reviewTask: 'v' },
+  { id: 'c', title: 'C', state: 'owning' },
+  { id: 'd', title: 'D', state: 'ready' },
+] }
+
+describe('a Factory run in the plan list', () => {
+  test('belongs to its planner, owner and verifier tasks only', () => {
+    for (const id of ['p', 't', 'v']) expect(runOfTask([run], id)).toBe(run as never)
+    expect(runOfTask([run], 'other')).toBeUndefined()
+    expect(runOfTask([run], null)).toBeUndefined()
+  })
+  test('one step per item, saying what it waits for', () => {
+    expect(stepsOf(run).map((s) => [s.label, s.done, s.active])).toEqual([
+      ['A · #1', true, false],
+      ['B · needs you: a review thread is open', false, false],
+      ['C · working', false, true],
+      ['D', false, false],
+    ])
+  })
+  test('says when the person is needed', () => {
+    expect(waitsOn(run)).toBe('')
+    expect(waitsOn({ ...run, state: 'approval' })).toContain('approve the plan')
+    expect(waitsOn({ ...run, items: [{ id: 'a', card: 'x' }] })).toContain('approvals page')
+  })
+})

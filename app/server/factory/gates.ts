@@ -60,7 +60,8 @@ export function mergeGate(f: GateFacts): Gate {
     const optional = f.optional.includes(c.name) && !f.required.some((r) => r.name === c.name)
     if (got === 'red') return no('fix', `check "${c.name}" failed`)
     if (got === 'running') waiting.push(`check "${c.name}" is running`)
-    else if (got === 'other' && !optional) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
+    // Skipped or neutral is fine where that has happened before; cancelled is fine only for a check nothing requires.
+    else if (got === 'other' && !(f.optional.includes(c.name) && (/^(SKIPPED|NEUTRAL)$/.test(c.conclusion ?? '') || optional))) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
   }
   if (pr.threads.some((t) => !t.isResolved)) return no('fix', 'a review thread is open')
   if (f.results.includes('fail')) return no('fix', `predicate ${f.predicates[f.results.indexOf('fail')]?.id} fails`)
@@ -79,7 +80,7 @@ export function mergeGate(f: GateFacts): Gate {
 }
 
 const PROTECTED: readonly [RegExp, string][] = [
-  [/(^|\/)\.github\/|(^|\/)\.(claude|githooks|husky)\/|(^|\/)\.mcp\.json$/, 'CI, hooks or agent settings'],
+  [/(^|\/)\.github\/|(^|\/)\.(claude|githooks|husky)\/|(^|\/)\.(mcp\.json|gitattributes)$/, 'CI, hooks or agent settings'],
   [/(^|\/)(auth|login|secrets?|billing|payments?|migrations?|deploy)[^/]*(\/|\.[^/]*$)|(^|\/)(Dockerfile[^/]*|wrangler\.(toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
   [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
   [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Package\.resolved)$/, 'a lockfile'],
@@ -200,23 +201,27 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   return plan
 }
 
-const GIT_WRITES = new Set(['push', 'remote', 'config', 'update-ref', 'send-pack'])
+const GIT_WRITES = new Set(['push', 'remote', 'config', 'update-ref', 'send-pack', 'credential', 'lfs'])
+/** Git options whose value is the next word. */
+const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--config-env'])
 
 /** Whether a git in this command line has one of those as its subcommand. Word by word, so no input can make it slow. */
 function gitWrites(cmd: string): boolean {
   // Read twice: quoted text as one word (`git -c "a=b c" push`), and quotes as spaces (`bash -c "git push"`).
   const reads = (part: string) => [part.match(/"[^"]*"|'[^']*'|[^\s'"]+/g) ?? [], part.split(/[\s'"]+/).filter(Boolean)]
   return cmd.split(/[;&|\n()`]/).flatMap(reads).some((words) => words.some((word, at) => {
+    // The programs behind the subcommands, and the keychain git reads its password from.
+    if (/(^|\/)(git-(push|send-pack|credential[\w-]*|lfs)|security)$/.test(word)) return true
     if (word !== 'git' && !word.endsWith('/git')) return false
     let i = at + 1
-    while (words[i]?.startsWith('-')) i += words[i] === '-c' || words[i] === '-C' ? 2 : 1
+    while (words[i]?.startsWith('-')) i += GIT_VALUED.has(words[i]!) ? 2 : 1
     return GIT_WRITES.has(words[i] ?? '')
   }))
 }
 
 /** Commands an owner task never runs under a grant. A guardrail, not a sandbox (ADR-158). */
 export function refusedCall(tool: string, args: unknown): string | null {
-  if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^mcp__/.test(tool)) return `${tool} is not part of a Factory run's grant.`
+  if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^(mcp__|maps_|weather_)/.test(tool)) return `${tool} is not part of a Factory run's grant.`
   const a = (args ?? {}) as { command?: unknown; argv?: unknown }
   const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
   return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)/.test(cmd) || gitWrites(cmd)

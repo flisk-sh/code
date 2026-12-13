@@ -53,6 +53,8 @@ describe('the merge gate (ADR-158)', () => {
   test('a verdict follows the same patch to a new head, and a click covers only that patch', () => {
     expect(mergeGate(facts({ verdict: { head: 'h0', patchId: 'x', pass: true, why: '' } })).do).toBe('merge')
     expect(mergeGate(facts({ co: true, clicked: 'x' })).do).toBe('merge')
+    const ql = (conclusion: string) => mergeGate(facts({ required: [{ name: 'ql' }], optional: ['ql'] }, { checks: [{ name: 'ql', status: 'COMPLETED', conclusion }] })).do
+    expect([ql('NEUTRAL'), ql('SKIPPED'), ql('CANCELLED')]).toEqual(['merge', 'merge', 'wait'])
     expect(mergeGate(facts({ optional: ['extra'] }, check({ status: 'COMPLETED', conclusion: 'SKIPPED' }))).do).toBe('merge')
   })
 
@@ -126,6 +128,9 @@ describe('limits, issues, ratchets and records', () => {
     for (const tool of ['WebFetch', 'WebSearch', 'mcp__x__y', 'add_folder']) expect(refusedCall(tool, {})).not.toBeNull()
     for (const command of ['bun test', 'git commit -m "fix the push button"', 'git merge origin/main', 'cat high.txt']) expect(refusedCall('Bash', { command })).toBeNull()
     expect(refusedCall('run_command', { argv: ['git', 'push'] })).not.toBeNull()
+    for (const command of ['git -C . --git-dir .git push', 'git credential fill', 'echo | git-credential-osxkeychain get', 'git lfs push origin', 'security find-internet-password -w']) expect(refusedCall('Bash', { command })).not.toBeNull()
+    for (const tool of ['maps_find_place', 'weather_now']) expect(refusedCall(tool, {})).not.toBeNull()
+    expect(needsPerson([{ status: 'A', path: 'src/.gitattributes', removed: 0, skips: 0 }], ['src/'], [])[0]).toContain('CI, hooks')
     const hostile = `git${' -C\t--\t'.repeat(50_000)}x`
     const from = performance.now()
     refusedCall('Bash', { command: hostile })

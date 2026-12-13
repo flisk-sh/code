@@ -7,18 +7,20 @@ import type { FactoryDeps, Ran } from './engine'
 const CAP = 2_000_000
 
 /** One program, no shell, in its own process group so a time limit takes its children with it. */
-export const exec = (argv: string[], opts: { cwd: string; timeoutMs?: number; input?: string }): Promise<Ran> =>
+export const exec = (argv: string[], opts: { cwd: string; timeoutMs?: number; input?: string; signal?: AbortSignal }): Promise<Ran> =>
   new Promise((done) => {
-    let out = '', err = '', over = false
+    let out = '', err = '', over = false, cut = false
     const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd, env: { ...childEnv(process.env), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
     const kill = () => { try { process.kill(-child.pid!, 'SIGKILL') } catch { child.kill('SIGKILL') } }
     const timer = setTimeout(() => { over = true; kill() }, opts.timeoutMs ?? 60_000)
-    child.stdout.on('data', (d) => { if (out.length < CAP) out += d })
+    if (opts.signal?.aborted) kill()
+    opts.signal?.addEventListener('abort', () => { over = true; kill() }, { once: true })
+    child.stdout.on('data', (d) => { if (out.length < CAP) out += d; else cut = true })
     child.stderr.on('data', (d) => { if (err.length < CAP) err += d })
     child.stdin.on('error', () => {})
     child.stdin.end(opts.input ?? '')
     child.on('error', (e) => { clearTimeout(timer); done({ code: null, out, err: e.message }) })
-    child.on('close', (code) => { clearTimeout(timer); done({ code: over ? null : code, out, err }) })
+    child.on('close', (code) => { clearTimeout(timer); done({ code: over ? null : code, out, err, ...(cut ? { cut } : {}) }) })
   })
 
 type Ask = (method: string, path: string, body?: unknown) => Promise<{ ok: boolean; body: any }>

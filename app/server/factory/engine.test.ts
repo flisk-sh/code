@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFactory, type FactoryDeps, type Ran } from './engine'
@@ -18,7 +18,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, ...over,
+    approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -31,7 +31,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return ok('git@github.com:o/r.git')
       if (a[0] === 'rev-list') return ok(String(w.ahead))
-      if (a[0] === 'diff') return ok(a.includes('--name-status') ? w.changed.map((f) => `M\t${f}`).join('\n') : w.changed.map((f) => `diff --git a/${f} b/${f}\n+x`).join('\n'))
+      if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n+x`).join('\n'))
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
@@ -40,7 +40,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     }
     if (line.startsWith('repo view')) return ok('{"defaultBranchRef":{"name":"main"}}')
     if (line.startsWith('pr list') && a.includes('merged')) return ok('[{"number":1}]')
-    if (line.startsWith('pr list')) return ok(w.pr ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
+    if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
+    if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
     if (line.startsWith('pr create')) { w.log.push('pr create'); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
     if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
@@ -69,7 +70,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         if (fail) return fail
         if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }] }] })}\n\`\`\``)
         else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it"}\n\`\`\``)
-        else { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
+        else if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
         return {}
       },
       read: async (id) => ({ text: replies.get(id) ?? '', tokens: w.tokens, busy: false }),
@@ -292,5 +293,148 @@ describe('factory runs (ADR-158)', () => {
     expect((await exec(['sleep', '5'], { cwd: tmpdir(), timeoutMs: 100 })).code).toBeNull()
     expect((await exec(['no-such-program-x'], { cwd: tmpdir() })).code).toBeNull()
     expect((await exec(['cat'], { cwd: tmpdir(), input: 'hi' })).out).toBe('hi')
+  })
+
+  test('a click on the card for an earlier commit merges nothing', async () => {
+    const t = world()
+    await t.started('co')
+    await t.tick(6)
+    const old = `c${t.w.cards.length}`
+    t.w.check = 'FAILURE'
+    await t.tick(2)
+    t.w.check = 'SUCCESS'
+    t.w.approvals[old] = 'approved'
+    await t.tick(4)
+    expect(merges(t.w.log)).toBe(0)
+    expect(t.w.cards.at(-1).tool).toBe('factory-merge')
+  })
+
+  test('a file whose lines the diff does not show is not merged by itself', async () => {
+    const t = world({ unlisted: true, changed: ['src/a.ts'] })
+    await t.started()
+    await t.tick(6)
+    expect(merges(t.w.log)).toBe(0)
+    expect(t.w.cards.at(-1).args.why).toContain('odd.test.ts')
+  })
+
+  test('the verifier gets the change checked out and the diff in a file it can read', async () => {
+    const t = world()
+    const git: string[] = []
+    const run = t.deps.exec
+    t.deps.exec = (argv, opts) => { git.push(argv.join(' ')); return run(argv, opts) }
+    await t.started()
+    await t.tick(4)
+    expect(t.w.prompts.find((x) => x.startsWith('Factory verification'))).toContain('.factory-change.diff')
+    expect(readFileSync(join(t.deps.projectRoot, '.factory-change.diff'), 'utf8')).toContain('diff --git a/src/a.ts')
+    expect(git.some((c) => c.endsWith('checkout --detach h2'))).toBe(true)
+    expect(git.find((c) => c.includes('--src-prefix'))).toContain('--no-ext-diff --no-textconv --no-color --text')
+  })
+
+  test('planning again ships new work under new tasks, never the merged pull request of the last plan', async () => {
+    const t = world({ goalPasses: false })
+    const id = await t.started()
+    await finish(t)
+    expect((await t.get()).state).toBe('asking')
+    await t.call(`/api/factory/${id}`, { do: 'answer', text: 'try again' })
+    await t.tick()
+    t.approve()
+    t.w.goalPasses = true
+    await finish(t)
+    expect(t.w.made.filter((m) => m.includes(':2:one]'))).toHaveLength(1)
+    expect(t.w.log.filter((l) => l === 'pr create')).toHaveLength(2)
+    expect((await t.get()).state).toBe('done')
+  })
+
+  test('Pause during an owner turn pushes nothing and costs no attempt', async () => {
+    const t = world()
+    const id = await t.started()
+    let release = () => {}
+    const send = t.deps.tasks.send
+    t.deps.tasks.send = async (task, content) => { await new Promise<void>((ok) => { release = ok }); return send(task, content) }
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
+    await t.call(`/api/factory/${id}`, { do: 'resume' })
+    t.w.clock += 30_000
+    await t.factory().tick()
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
+    const before = t.w.log.length
+    release()
+    await t.tick(3)
+    expect(t.w.log).toHaveLength(before)
+    expect((await t.get()).items[0].attempts).toBe(0)
+  })
+
+  test('a check written by a task is not run before the person has seen it, and never if it pushes or uses gh', async () => {
+    for (const [line, asked] of [['CHECK: gh pr merge 5 --admin', false], ['CHECK: check rule', true]] as const) {
+      const t = world({ itemPasses: false })
+      const read = t.deps.tasks.read
+      t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || line } }
+      const ran: string[] = []
+      const run = t.deps.exec
+      t.deps.exec = (argv, opts) => { ran.push(argv.join(' ')); return run(argv, opts) }
+      await t.started()
+      await t.tick(10)
+      expect(t.w.cards.some((c) => c.tool === 'factory-check')).toBe(asked)
+      expect(ran.some((c) => c.startsWith('gh pr merge 5') || c.startsWith('check rule'))).toBe(false)
+    }
+  })
+
+  test('a red fix goes to the person instead of chaining another fix, and keeps the grant', async () => {
+    const t = world({ main: 'failure' })
+    await t.started()
+    await t.tick(4)
+    await finish(t)
+    await finish(t)
+    const r = await t.get()
+    expect(r.items.filter((i: any) => i.fix)).toHaveLength(1)
+    expect(r.items.find((i: any) => i.fix)).toMatchObject({ state: 'person', why: expect.stringContaining('still fails') })
+    expect(merges(t.w.log)).toBe(2)
+    expect(t.w.cards).toHaveLength(1)
+  })
+
+  test('a limit on the verifier turn is waited out', async () => {
+    const t = world()
+    await t.started()
+    t.w.sends.push({}, { retry: true, error: 'limit' })
+    await t.tick(3)
+    t.w.clock += 5 * 3_600_000
+    await finish(t)
+    expect(merges(t.w.log)).toBe(1)
+  })
+
+  test('a pull request that could not be opened is opened again without another owner turn', async () => {
+    const t = world({ failCreate: true })
+    await t.started()
+    await t.tick(3)
+    t.w.clock += 3_600_000
+    await finish(t)
+    expect(merges(t.w.log)).toBe(1)
+    expect(t.w.prompts.filter((x) => x.startsWith('Factory item'))).toHaveLength(1)
+  })
+
+  test('turns without a commit propose no check that nothing could prove', async () => {
+    const t = world({ idle: true })
+    await t.started()
+    await t.tick(10)
+    const r = await t.get()
+    expect(r.items).toHaveLength(1)
+    expect(r.items[0].state).toBe('person')
+  })
+
+  test('nobody else writes to the task of a live run', async () => {
+    const t = world()
+    const id = await t.started()
+    await t.tick()
+    expect(t.factory().holds('t2', false)).toBe(true)
+    expect(t.factory().holds('other', true)).toBe(false)
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
+    expect([t.factory().holds('t2', false), t.factory().holds('t2', true)]).toEqual([false, true])
+  })
+
+  test('output past the limit is marked, and an aborted command has no exit code', async () => {
+    expect((await exec(['head', '-c', '3000000', '/dev/zero'], { cwd: tmpdir() })).cut).toBe(true)
+    const stop = new AbortController()
+    const run = exec(['sleep', '5'], { cwd: tmpdir(), signal: stop.signal })
+    stop.abort()
+    expect((await run).code).toBeNull()
   })
 })

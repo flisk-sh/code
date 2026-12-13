@@ -200,11 +200,25 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   return plan
 }
 
+const GIT_WRITES = new Set(['push', 'remote', 'config', 'update-ref', 'send-pack'])
+
+/** Whether a git in this command line has one of those as its subcommand. Word by word, so no input can make it slow. */
+function gitWrites(cmd: string): boolean {
+  // Read twice: quoted text as one word (`git -c "a=b c" push`), and quotes as spaces (`bash -c "git push"`).
+  const reads = (part: string) => [part.match(/"[^"]*"|'[^']*'|[^\s'"]+/g) ?? [], part.split(/[\s'"]+/).filter(Boolean)]
+  return cmd.split(/[;&|\n()`]/).flatMap(reads).some((words) => words.some((word, at) => {
+    if (word !== 'git' && !word.endsWith('/git')) return false
+    let i = at + 1
+    while (words[i]?.startsWith('-')) i += words[i] === '-c' || words[i] === '-C' ? 2 : 1
+    return GIT_WRITES.has(words[i] ?? '')
+  }))
+}
+
 /** Commands an owner task never runs under a grant. A guardrail, not a sandbox (ADR-158). */
 export function refusedCall(tool: string, args: unknown): string | null {
   if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^mcp__/.test(tool)) return `${tool} is not part of a Factory run's grant.`
   const a = (args ?? {}) as { command?: unknown; argv?: unknown }
   const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
-  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\bgit(\s+(-[cC]\s+\S+|--?[\w-]+(=\S+)?))*\s+(push|remote|config|update-ref|send-pack)\b|\.git\/(config|hooks)/.test(cmd)
+  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)/.test(cmd) || gitWrites(cmd)
     ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
 }

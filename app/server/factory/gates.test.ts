@@ -120,11 +120,15 @@ describe('limits, issues, ratchets and records', () => {
   })
 
   test('an owner task cannot push, run gh, change git settings or reach the web', () => {
-    for (const command of ['git push', 'cd x && git -C y push origin main', 'gh pr merge 1', 'bash -c "gh auth token"', '/opt/homebrew/bin/gh api x', 'git config core.sshCommand x', 'git remote set-url origin y', 'echo x >> .git/config']) {
+    for (const command of ['git push', 'cd x && git -C y push origin main', 'gh pr merge 1', 'bash -c "gh auth token"', '/opt/homebrew/bin/gh api x', 'git config core.sshCommand x', 'git remote set-url origin y', 'git -c "user.name=A B" push', 'bash -c "git push"', '/usr/bin/git --no-pager push', 'echo x >> .git/config']) {
       expect(refusedCall('Bash', { command })).not.toBeNull()
     }
     for (const tool of ['WebFetch', 'WebSearch', 'mcp__x__y', 'add_folder']) expect(refusedCall(tool, {})).not.toBeNull()
     for (const command of ['bun test', 'git commit -m "fix the push button"', 'git merge origin/main', 'cat high.txt']) expect(refusedCall('Bash', { command })).toBeNull()
     expect(refusedCall('run_command', { argv: ['git', 'push'] })).not.toBeNull()
+    const hostile = `git${' -C\t--\t'.repeat(50_000)}x`
+    const from = performance.now()
+    refusedCall('Bash', { command: hostile })
+    expect(performance.now() - from).toBeLessThan(1000)
   })
 })

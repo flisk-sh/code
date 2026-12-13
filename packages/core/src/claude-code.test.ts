@@ -104,7 +104,9 @@ describe('what runs', () => {
     expect(checkInit(init)).toBeNull()
     expect(checkInit({ ...init, tools: ['NotebookEdit'] })).toContain('NotebookEdit')
     expect(checkInit({ ...init, tools: [...AGENT_TOOLS.filter((t) => t !== 'Agent'), 'Task'] })).toBeNull()
-    for (const t of ['Monitor', 'TaskStop', 'WebFetch', 'WebSearch']) expect(AGENT_TOOLS).toContain(t)
+    for (const t of ['Monitor', 'TaskStop', 'WebFetch', 'WebSearch', 'StructuredOutput']) expect(AGENT_TOOLS).toContain(t)
+    // A workflow agent that must return structured output calls this tool; it is neither denied nor carded.
+    expect(checkInit({ ...init, tools: [...AGENT_TOOLS, 'Task'] })).toBeNull()
     expect(checkInit({})).not.toBeNull()
   })
   test('every deny rule names a path the file tools treat as secret (or git metadata)', () => {
@@ -167,6 +169,9 @@ describe('the verdict on a call', () => {
     for (const p of ['/etc/x.js', '/etc/hosts', '../x.js', join(root, 'link.js'), join(root, '.git/w.js'), join(root, 'missing.js'), root, ' w.js', '~/w.js', '', 5]) expect([p, v(p).kind]).toEqual([p, 'deny'])
     expect(kind('Workflow', { scriptPath: join(root, 'w.js'), script: 'return 1' })).toBe('deny')
     expect(kind('Workflow', { scriptPath: join(root, 'w.js'), name: 'x' })).toBe('deny')
+  })
+  test('StructuredOutput is allowed without a card, whatever its schema asks for', () => {
+    expect(decide('StructuredOutput', { findings: [{ title: 'x' }], anything: 1 }, w)).toMatchObject({ kind: 'allow' })
   })
   test('background work: Bash, Monitor and Agent are judged as in the foreground; TaskStop; web tools card', () => {
     const same = (command: string, where = w) => {

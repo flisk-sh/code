@@ -51,7 +51,7 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true
 }
 
-export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow', 'Monitor', 'TaskStop', 'WebFetch', 'WebSearch']
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow', 'Monitor', 'TaskStop', 'WebFetch', 'WebSearch', 'StructuredOutput']
 
 /** What `system/init` calls the permission mode: Manual arrives as "default". */
 export const INIT_MODE = 'default'
@@ -346,7 +346,8 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     if (sent.length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters)`)
     return { kind: 'card', target: tool.slice(5), args: { arguments: sent } }
   }
-  const allowedKeys = Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
+  // StructuredOutput returns a workflow agent's data to its caller; its arguments follow the caller's schema, so any key passes.
+  const allowedKeys = tool === 'StructuredOutput' ? Object.keys(input) : Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
   if (!allowedKeys || !AGENT_TOOLS.includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed`)
   const extra = Object.keys(input).filter((k) => !allowedKeys.includes(k))
   if (extra.length > 0) return deny(`unsupported argument: ${extra.join(', ').slice(0, 120)}`)
@@ -355,7 +356,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     if (notPlain(text(key) ?? '')) return deny(`${key} must be a plain path: no leading "~" and no space around it`)
   }
   // The to-do list lives inside Claude Code and changes nothing in the project.
-  if (tool === 'TodoWrite') return { kind: 'allow', target: 'to-do list' }
+  if (tool === 'TodoWrite' || tool === 'StructuredOutput') return { kind: 'allow', target: tool === 'TodoWrite' ? 'to-do list' : 'structured output' }
   // Starting a subagent changes nothing. Every tool it calls is judged here like any other (ADR-130).
   if (tool === 'Agent') {
     return { kind: 'allow', target: String(input.description ?? 'subagent').slice(0, 200) }

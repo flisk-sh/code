@@ -2,7 +2,7 @@
 // Factory (ADR-158) lives in the composer and the task's plan list: Co-Factory and Auto-Factory are two more modes,
 // the message is the goal, and the run's items are the steps. This only draws what /api/factory says; the grant and
 // every merge click happen on the approvals page.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
@@ -39,15 +39,19 @@ export function useFactory(taskId, select) {
   const act = useCallback(async (id, what, extra) => {
     try { await call(`/api/factory/${id}`, { do: what, ...extra }); await load(); return true } catch (err) { setError(describeError(err)); return false }
   }, [load])
+  const at = useRef(taskId)
+  at.current = taskId
   // The planner's task is made on the app's next pass; the new run's thread opens as soon as it exists.
   const mine = runs.find((r) => r.id === started)
   const planTask = mine?.planTask
   // A run that halted before its planner could start has no thread to say why in: say it here and end it.
-  const failed = !mine || planTask || ['proposed', 'planning'].includes(mine.state) ? '' : mine.why
+  const failed = !mine || planTask || ['proposed', 'planning', 'stopped'].includes(mine.state) ? '' : mine.why
+  // The thread opens only for a person still where they sent the goal: a late retry must not pull them away.
+  const from = useRef()
   useEffect(() => {
     if (!planTask && !failed) return
     setStarted(null)
-    if (planTask) return select(planTask)
+    if (planTask) return from.current === at.current ? select(planTask) : undefined
     act(mine.id, 'stop').then(() => setRefusal(`Factory could not start "${mine.goal}": ${failed}`))
   }, [planTask, failed, select])
   // A failed read is retried by the app, so it is shown and the run is left to go on.
@@ -61,7 +65,7 @@ export function useFactory(taskId, select) {
   const proposed = runs.find((r) => r.state === 'proposed' && r.id !== started)
   const planProposed = async () => {
     setRefusal('')
-    if (await act(proposed.id, 'plan')) { choose(null); setStarted(proposed.id) }
+    if (await act(proposed.id, 'plan')) { choose(null); from.current = taskId; setStarted(proposed.id) }
   }
   /** True when Factory took the message. */
   const take = async (text) => {
@@ -73,6 +77,7 @@ export function useFactory(taskId, select) {
       const made = await call('/api/factory', { goal: text, mode: chosen })
       await call(`/api/factory/${made.id}`, { do: 'plan' })
       choose(null)
+      from.current = taskId
       setStarted(made.id)
       await load()
       return true

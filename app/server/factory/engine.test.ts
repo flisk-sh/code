@@ -40,7 +40,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'push') w.log.push(line)
       return ok()
     }
-    if (line.startsWith('repo view')) return ok('{"defaultBranchRef":{"name":"main"}}')
+    if (line.startsWith('repo view')) { await w.onView?.(); return ok('{"defaultBranchRef":{"name":"main"}}') }
     if (line.startsWith('pr list') && a.includes('merged')) return ok('[{"number":1}]')
     if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
     if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
@@ -667,6 +667,16 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(4)
     expect(resolves(t.w.log)).toEqual(['resolve T1'])
     expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-threads' })
+  })
+
+  test('Stop pressed while the repository is read stays stopped', async () => {
+    const t = world({})
+    const id = (await t.call('/api/factory', { goal: 'do it', mode: 'auto' })).body.id
+    t.w.onView = () => t.call(`/api/factory/${id}`, { do: 'stop' })
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick(2)
+    const run = (await t.call('/api/factory')).body.runs[0]
+    expect(run).toMatchObject({ state: 'stopped', why: 'you pressed Stop' })
   })
 
   test('a run the person paused is not picked up by itself', async () => {

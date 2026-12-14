@@ -45,7 +45,7 @@ export async function sendMessage(id: string, content: string, post: typeof call
   return 'Sent. Follow it with read_task.'
 }
 const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
-const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.failure ? `stopped: ${t.failure}` : t.ended === 'halted' ? 'halted' : 'idle')
+const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.failure ? `stopped: ${t.failure}` : t.ended === 'halted' ? 'halted' : t.outcome ? `idle, goal ${t.outcome.state}${t.outcome.note ? `: ${t.outcome.note}` : ''}` : 'idle')
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || readableTitle(t.goal?.text)).replace(/\s+/g, ' ')}${prs(t) ? `  PR ${prs(t)}` : ''}`

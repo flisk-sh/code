@@ -2,6 +2,7 @@
 // Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
+import type { Outcome } from './threads'
 import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
@@ -45,10 +46,10 @@ export interface AgentSession {
   /** The goal as the routes moved it, so it is saved with the task. */
   setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { lastStop?: string; failure?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  meta?(): { lastStop?: string; failure?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
   /** Saves why the last turn failed with the thread; undefined clears it (ADR-160). */
   setFailure?(why: string | undefined): void
-  setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
+  setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void
   /** A saved picture of one of this task's messages (ADR-141). */
   image?(id: string): { bytes: Uint8Array; mediaType: string } | null
   /** Deletes what was saved of the task. */
@@ -216,6 +217,12 @@ export function failureOf(err: unknown): string {
     return `Claude limit used up${at ? `, resets ${at.slice(0, 40)}` : ''}`
   }
   return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
+}
+
+// The turn's last "GOAL: done|not done|needs owner - why" line (ADR-164). null: it has none.
+function outcomeOf(reply: string): Outcome | null {
+  const line = [...reply.matchAll(/^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/gim)].at(-1)
+  return line ? { state: line[1]!.toLowerCase() as Outcome['state'], note: (line[2] ?? '').trim().slice(0, MAX_TITLE_CHARS) } : null
 }
 
 function describeError(err: unknown): string {
@@ -391,6 +398,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const replies = task.session.messages.slice(transcriptBefore).filter((m) => m.role === 'assistant' && !m.parent).map((m) => m.content).join('\n')
       nameFromReply(task, replies)
       scheduleFromReply(replies)
+      // Every turn that ran replaces the outcome, so an old "done" never outlives it.
+      const outcome = outcomeOf(replies)
+      if (task.session.messages.length > transcriptBefore && (outcome || task.session.meta?.().outcome)) task.session.setMeta?.({ outcome })
     }
     return json(sum(task), 201)
   }

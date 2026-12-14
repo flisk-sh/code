@@ -35,7 +35,7 @@ export const TEXT_LIMIT = 2000
 /** Why Factory cannot take this message whole, or ''. Nothing is dropped or cut without saying so. */
 export const cannotTake = (route, message, attached) =>
   route === 'chat' ? ''
-    : attached ? 'Factory takes text only. Remove the attachments, or pick another mode.'
+    : attached ? `Factory takes text only. Remove the attachments${route === 'goal' ? ', or pick another mode' : ''}.`
       : message.length > TEXT_LIMIT ? `A Factory goal or answer is at most ${TEXT_LIMIT} characters. This one has ${message.length}.`
         : ''
 

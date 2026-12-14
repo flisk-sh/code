@@ -263,6 +263,8 @@ export function createFactory(deps: FactoryDeps) {
     const rated = rateIssues(issues, r.goal, now()).slice(0, 8)
     r.issues = rated.map((i) => `#${i.number} score ${i.score} (${i.why.join(', ')}): ${i.title}`)
     const made = await taskFor(r, `[factory:${r.id}:plan]`)
+    // Stop can arrive while the repository is read: it stays the last word.
+    if (stopped(r)) return
     if ('error' in made) return halt(r, 'asking', made.error)
     r.planTask = made.id
     const key = randomBytes(8).toString('hex')

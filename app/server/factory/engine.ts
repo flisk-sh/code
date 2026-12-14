@@ -425,6 +425,11 @@ export function createFactory(deps: FactoryDeps) {
       await must(git(r, made.dir, ['merge', '--ff-only', tip], { write: true }), 'updating the new worktree')
     }
     if (i.turns >= 8) return toPerson(r, i, 'eight turns without a mergeable result')
+    // A task cannot fetch, so a conflict is settled with the base the app fetched for it. Fetched before the turn is
+    // counted: a fetch that fails costs no turn.
+    const base = i.turns > 0 && i.why?.includes('conflicts with its base')
+      ? `\n\nThe app fetched the newest ${r.base} into this worktree. Run \`git merge --no-edit ${await baseTip(r, i.dir!)}\`, resolve every conflict keeping what both sides meant, run the item's checks and commit the merge. Do not stop with the merge unfinished.`
+      : ''
     i.turns++
     i.state = 'owning'
     // Asked: what a task may read and has no accepted answer yet.
@@ -436,10 +441,6 @@ export function createFactory(deps: FactoryDeps) {
       'Fix each one and commit, or decline it with a reason. You cannot reply to or resolve a thread: the app or the person does that.',
       `End with exactly this block, one entry per thread; "fixed": false declines it and needs "why":\n\`\`\`factory\n{"key":"${asked.key}","threads":[{"n":1,"fixed":true,"why":""}]}\n\`\`\``,
     ].join('\n\n') : ''
-    // A task cannot fetch, so a conflict is settled with the base the app fetched for it.
-    const base = i.turns > 1 && i.why?.includes('conflicts with its base')
-      ? `\n\nThe app fetched the newest ${r.base} into this worktree. Run \`git merge ${await baseTip(r, i.dir!)}\`, resolve every conflict keeping what both sides meant, run the item's checks and commit the merge.`
-      : ''
     const prompt = i.turns === 1
       ? [
           `Factory item "${i.title}" of the goal: ${r.goal}`,

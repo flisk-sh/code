@@ -775,7 +775,7 @@ describe('factory runs (ADR-158)', () => {
     await t.started()
     await t.tick(8)
     const retry = t.w.prompts.find((p) => p.startsWith('Factory item') && p.includes('conflicts with its base'))!
-    expect(retry).toContain('git merge tip0')
+    expect(retry).toContain('git merge --no-edit tip0')
     // The commit named is the one fetched, even if the branch moved in between.
     expect(fetched).toContain('tip0')
   })

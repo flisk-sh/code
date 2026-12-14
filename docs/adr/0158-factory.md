@@ -190,3 +190,9 @@ issues and the goal's checks (they stay in the run's files and in `/api/factory`
 
 None for an open or unanswered review thread, a conflict with the base, or an item's own predicate: the predicate is
 already the check, and failing it means the work is not done. A restart drops unfinished check items of these kinds.
+
+## Update: a check that cannot run
+
+A script check that does not parse fails before the work, as a good check must, and fails for ever after. A plan with
+one is refused and planned again, with the reason. An approved plan found to have one is planned again once no turn or
+pull request is in flight; merged items stay, and the new plan takes a new approval. Twice at most.

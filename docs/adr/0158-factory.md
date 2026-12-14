@@ -185,3 +185,8 @@ one of them is the goal. The run's items are listed in the Progress card of its 
 with Pause, Resume, Stop, the check labels and the plan's questions; the next message in such a task answers them.
 The Factory screen and its sidebar entry are gone. Not shown anywhere now: the scorecard, the journal, the rated
 issues and the goal's checks (they stay in the run's files and in `/api/factory`).
+
+## Update: which failures propose a check
+
+None for an open or unanswered review thread, a conflict with the base, or an item's own predicate: the predicate is
+already the check, and failing it means the work is not done. A restart drops unfinished check items of these kinds.

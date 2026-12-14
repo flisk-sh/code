@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFactory, parsePr, type FactoryDeps, type Ran } from './engine'
@@ -222,15 +222,34 @@ describe('factory runs (ADR-158)', () => {
     expect((await s.get()).why).toMatch(/no verified progress|waiting for you/)
   })
 
-  test('the same failure twice stops the item, files one issue and proposes a check', async () => {
+  test('the same failure twice stops the item, files one issue and proposes no check for its own predicate', async () => {
     const t = world({ itemPasses: false })
     await t.started()
     await t.tick(8)
     const r = await t.get()
     expect(r.items[0]).toMatchObject({ state: 'person', attempts: 3 })
-    expect(r.items.filter((i: any) => i.rule)).toHaveLength(1)
+    expect(r.items.filter((i: any) => i.rule)).toHaveLength(0)
     expect(t.w.log.filter((l) => l === 'issue create')).toHaveLength(1)
     expect(pushes(t.w.log)).toBe(0)
+  })
+
+  test('a check that stays red on GitHub proposes a check', async () => {
+    const t = world({ check: 'FAILURE' })
+    await t.started()
+    await t.tick(20)
+    expect((await t.get()).items.filter((i: any) => i.rule)).toHaveLength(1)
+  })
+
+  test('a restart drops unfinished checks that could never have been proven', async () => {
+    const t = world({ check: 'IN_PROGRESS' })
+    const id = await t.started()
+    await t.tick(2)
+    const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    for (const [n, rule] of ['a review thread is open', 'predicate no-sh', 'test is red'].entries()) saved.items.push({ id: `ratchet-${n + 1}`, title: rule, what: rule, deps: [], files: [], predicates: [], state: 'proving', attempts: 0, turns: 0, failures: [], rule, card: 'old', bad: 'x' })
+    writeFileSync(file, JSON.stringify(saved))
+    t.restart()
+    expect((await t.get()).items.filter((i: any) => i.rule).map((i: any) => i.rule)).toEqual(['test is red'])
   })
 
   test('a red default branch adds a fix item ahead of the rest', async () => {
@@ -371,7 +390,7 @@ describe('factory runs (ADR-158)', () => {
 
   test('a check written by a task is not run before the person has seen it, and never if it pushes or uses gh', async () => {
     for (const [line, asked] of [['CHECK: gh pr merge 5 --admin', false], ['CHECK: check rule', true]] as const) {
-      const t = world({ itemPasses: false })
+      const t = world({ check: 'FAILURE' })
       const read = t.deps.tasks.read
       t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || line } }
       const ran: string[] = []
@@ -458,7 +477,7 @@ describe('factory runs (ADR-158)', () => {
   })
 
   test('a check the person refused is never published, also after Resume', async () => {
-    const t = world({ itemPasses: false })
+    const t = world({ check: 'FAILURE' })
     const read = t.deps.tasks.read
     t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || 'CHECK: check rule' } }
     const id = await t.started()
@@ -467,7 +486,8 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(3)
     await t.call(`/api/factory/${id}`, { do: 'resume' })
     await t.tick(2)
-    expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual([])
+    // The pull request is the item's own: the check item opens none.
+    expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual(['pr create'])
   })
 
   test('Resume closes a merged fix instead of reading the same red commit again', async () => {
@@ -485,14 +505,15 @@ describe('factory runs (ADR-158)', () => {
 
   test('a ratchet item without a runnable check publishes nothing, also after Resume', async () => {
     for (const line of ['', 'CHECK: gh pr merge 5']) {
-      const t = world({ itemPasses: false })
+      const t = world({ check: 'FAILURE' })
       const read = t.deps.tasks.read
       t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || line } }
       const id = await t.started()
       await t.tick(12)
       await t.call(`/api/factory/${id}`, { do: 'resume' })
       await t.tick(2)
-      expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual([])
+      // The pull request is the item's own: the check item opens none.
+    expect(t.w.log.filter((l) => l === 'pr create' || l.startsWith('pr merge'))).toEqual(['pr create'])
     }
   })
 

@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
-import { EXTERNAL, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { noRatchet, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 export type ItemState = 'ready' | 'owning' | 'proving' | 'pushing' | 'checking' | 'verifying' | 'watching' | 'done' | 'person'
 export interface Item extends PlanItem {
@@ -129,6 +129,8 @@ export function createFactory(deps: FactoryDeps) {
       // Stored passes and verdicts are not evidence after a restart: a shell could have written them.
       for (const i of r.items) { delete i.verdict; if (i.state === 'verifying') i.state = 'checking' }
       r.results = {}
+      // Checks an earlier version proposed for what is no mistake: nobody can prove one, so the run cannot finish.
+      r.items = r.items.filter((i) => !i.rule || !noRatchet(i.rule) || i.state === 'done' || !!i.pr)
       runs.set(r.id, r)
     }
   } catch { /* none yet */ }
@@ -318,13 +320,13 @@ export function createFactory(deps: FactoryDeps) {
     i.attempts++
     journal(r, 'failed', why, i)
     // Twice in one run: stop fixing instances and ask for something that makes the class impossible.
-    const first = EXTERNAL.has(cls) ? undefined : r.classes[cls]
+    const first = noRatchet(cls) ? undefined : r.classes[cls]
     if (first && !i.rule && !r.items.some((x) => x.rule === cls)) {
       r.items.push({ id: `ratchet-${r.items.length}`, title: `Make "${cls}" impossible`, what: why, deps: [], files: ['scripts/factory-checks/'], predicates: [], state: 'ready', attempts: 0, turns: 0, failures: [], rule: cls, bad: first })
       journal(r, 'ratchet proposed', cls)
     }
     // Only a commit with the mistake can prove a check, so a failure without one asks for none.
-    if (at && !EXTERNAL.has(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
+    if (at && !noRatchet(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
     if (again || i.attempts >= LIMITS.attempts) return toPerson(r, i, again ? `the same failure twice on one commit: ${why}` : `${LIMITS.attempts} attempts used: ${why}`)
     i.why = why
     i.state = 'owning'

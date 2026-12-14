@@ -24,7 +24,7 @@ import { Session, WAITING, type Message, type PendingApproval, type ToolCall as 
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
-import { removeWorktree, trusted, view, type Worktree } from './worktrees'
+import { removeWorktree, restoreWorktree, trusted, view, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
@@ -481,6 +481,10 @@ export class TaskAgent implements AgentSession {
   // Why this task cannot run in its folder, if it cannot.
   private problem(): string | undefined {
     if (this.lost) return this.lost
+    if (this.wt && !existsSync(this.wt.path)) {
+      if (this.noRestore?.gone) return `The worktree folder of this task is gone (${this.wt.path}) and its branch ${this.wt.branch} is gone too, so there is nothing to restore. Delete this task.`
+      if (this.noRestore) return `The worktree folder of this task is gone (${this.wt.path}) and could not be restored: ${this.noRestore.reason}`
+    }
     if (this.wt && !existsSync(this.wt.path)) return `The worktree folder of this task is gone (${this.wt.path}). Its branch ${this.wt.branch} is still in the repository: git worktree add can bring the folder back, or delete this task.`
   }
 
@@ -632,7 +636,17 @@ export class TaskAgent implements AgentSession {
     }
   }
 
+  // The folder is gone but the branch may not be: `git worktree add` brings it back, and the turn runs (ADR-160).
+  private noRestore?: { gone: boolean; reason: string }
+  private async restoreFolder(): Promise<void> {
+    const wt = this.wt
+    if (!wt || this.lost || existsSync(wt.path)) return
+    this.noRestore = (await restoreWorktree(this.o.root, wt)) ?? undefined
+    if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
+  }
+
   private async runOnce(): Promise<boolean> {
+    await this.restoreFolder()
     const stuck = this.problem()
     if (stuck) throw new AgentError(stuck)
     // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.

@@ -108,7 +108,7 @@ export function start(port = 0, deps: Deps = {}) {
       console.error('could not save the Claude choice; it lasts until Flisk Code is restarted')
     }
   }
-  // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-159).
+  // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-161).
   const autopilotPath = join(dataDir, 'autopilot')
   const autopilotKept = (() => { try { return readFileSync(autopilotPath, 'utf8').trim() === 'on' } catch { return false } })()
   const rememberAutopilot = () => {

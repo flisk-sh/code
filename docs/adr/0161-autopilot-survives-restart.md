@@ -1,4 +1,4 @@
-# ADR-159: Autopilot and each task's mode survive a restart or crash
+# ADR-161: Autopilot and each task's mode survive a restart or crash
 
 **Status:** Accepted by the owner
 **Date:** 2026-12-14

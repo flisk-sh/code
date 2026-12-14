@@ -370,7 +370,9 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-156](docs/adr/0156-babysit-prs.md) Babysit PRs watches a task's own pull requests and starts fix turns until they are green (accepted)
 - [ADR-157](docs/adr/0157-prod-loc-cap-17250.md) The production line cap goes from 17000 to 17250 (accepted)
 - [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500 (accepted)
-- [ADR-159](docs/adr/0159-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
+- [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
+- [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
+- [ADR-161](docs/adr/0161-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
 
 </details>
 

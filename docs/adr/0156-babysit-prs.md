@@ -23,8 +23,8 @@ The owner asked for a mode after Autopilot that does this from a timer, like rou
    - merged or closed: the watch ends ("merged", "closed");
    - a failed check (`FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE`, `ERROR`, `CANCELLED` is not counted), a merge conflict, or an unresolved and not outdated review thread: a fix turn, unless that same problem on that same head commit was already handed to a fix turn, which makes it "needs you" (the watch keeps checking, so a new push can be fixed again);
    - checks still running, `mergeable` still `UNKNOWN`, more checks or threads than one page holds, or no checks yet on a PR younger than 10 minutes, and nothing to act on: wait (backoff);
-   - every check passed (or there are none), no conflict, no open thread: "green", and the watch ends;
-   - after 5 fix turns on one watch: "needs you", and no more fix turns (it still ends on merged, closed or green);
+   - every check passed (or there are none), no conflict, no open thread: "green". Green does not end the watch: the base branch moves and checks rerun, so a green PR is checked again every 60 minutes (one gh call) until it is merged, closed or past the time limit, and a problem found then gets a fix turn like any other;
+   - after 5 fix turns on one watch: "needs you", and no more fix turns (it still ends on merged or closed);
    - past the time limit, counted from when the watch started: the watch ends ("time limit");
    - the task is gone: the watch ends ("task gone").
    A message the task refuses because it is busy is tried again 3 minutes later and is not counted as a fix turn.

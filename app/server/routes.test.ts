@@ -687,6 +687,8 @@ test('a planned or fixing watch is not called ended; status prefers the live, ne
 test('list_tasks names a task as the sidebar does and says when its turn did not finish', () => {
   const text = 'https://github.com/flisk-sh/code/actions/runs/123456789012/job/98765432101234567890 failed again, find out why it did'
   expect(mcpLine({ id: 't', goal: { text }, ended: 'halted' })).toBe(`t  halted  ${readableTitle(text)}`)
+  // A turn that failed for the machine is not idle: the agent API says why (ADR-160).
+  expect(mcpLine({ id: 't', goal: { text }, ended: 'halted', failure: 'disk full' })).toBe(`t  stopped: disk full  ${readableTitle(text)}`)
 })
 
 test('/loop makes one routine per prompt, only once a message was accepted, and the thread shows what was typed', async () => {
@@ -729,3 +731,37 @@ test('send_message throws when the server refuses the message (a working task), 
   const running = (() => new Promise(() => {})) as any
   expect(await mcpSendMessage('t1', 'hi', running, 50)).toStartWith('Sent.')
 })
+
+// End to end for #207: a real server with a turn in flight, and the real MCP code path (no mocked POST).
+test('send_message to a task whose turn is running throws "Not sent" and the message is not in the transcript (#207)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-e2e-'))
+  saveKey(join(dir, 'key'), 'fi-secret123456')
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const slowFetch = (async () => { await gate; return Response.json({ model: 'm', choices: [{ message: { content: 'done' } }] }) }) as unknown as typeof fetch
+  const p = start(0, { keyPath: join(dir, 'key'), fetch: slowFetch, dataDir: dir, agentApi: true })
+  const key = JSON.parse(readFileSync(join(dir, 'agent-api.json'), 'utf8')) as { url: string; token: string }
+  const api = (path: string, method = 'GET', body?: unknown) => fetch(p.url + path, { method, headers: { authorization: `Bearer ${key.token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  try {
+    const made = await (await api('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
+    const first = api(`/api/tasks/${made.id}/messages`, 'POST', { content: 'first' })
+    for (let i = 0; i < 50 && !((await (await api(`/api/tasks/${made.id}`)).json()) as any).working; i++) await Bun.sleep(50)
+    expect(((await (await api(`/api/tasks/${made.id}`)).json()) as any).working).toBe(true)
+    // The MCP's own `call` reads the key file named at import time (the person's real one), so the POST goes to this server by hand.
+    const post = (async (method: string, path: string, body?: unknown) => {
+      const res = await api(path, method, body)
+      const text = await res.text()
+      if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 300)}`)
+      return text ? JSON.parse(text) : {}
+    }) as any
+    await expect(mcpSendMessage(made.id, 'second', post)).rejects.toThrow(/Not sent: task .* is still working/)
+    const rows = ((await (await api(`/api/tasks/${made.id}/messages`)).json()) as any).messages.map((m: any) => m.content)
+    expect(rows).toContain('first')
+    expect(rows).not.toContain('second')
+    release()
+    await first
+  } finally {
+    release()
+    await p.shutdown()
+  }
+}, 20_000)

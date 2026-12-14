@@ -97,6 +97,17 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
 }
 
+/** Brings back the folder of a worktree that is gone, on its own branch (ADR-160). Null: it is back. Else why not:
+ *  'branch-gone' when the branch is gone too, or git's own reason. The branch name is checked as in `createWorktree`. */
+export async function restoreWorktree(repo: string, wt: Worktree): Promise<null | { gone: boolean; reason: string }> {
+  if (!BRANCH.test(wt.branch)) return { gone: false, reason: 'its branch name is not one Flisk Code makes' }
+  // The record of the vanished folder would make git refuse the same branch.
+  await git(repo, 'worktree', 'prune')
+  if (!(await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}^{commit}`)).ok) return { gone: true, reason: 'the branch is not in the repository' }
+  const r = await git(repo, 'worktree', 'add', '--', wt.path, wt.branch)
+  return r.ok ? null : { gone: false, reason: r.reason.slice(0, 300) }
+}
+
 /** The worktree as a saved thread names it, or null when it is not one this app could have made for THIS project (its
  *  own .claude/worktrees or its hash folder, not another project's): a thread file can be edited, and its path becomes
  *  the folder every tool works in. A folder that is gone is still returned; see `view`. */

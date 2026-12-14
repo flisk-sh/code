@@ -357,7 +357,7 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
-  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-159)', async () => {
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-161)', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
     const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
     const rt = createAgentRuntime(opts)
@@ -1047,7 +1047,25 @@ describe('task worktrees', () => {
     expect(back!.session.meta().worktree).toMatchObject({ missing: true })
     expect(back!.session.worktreeError()).toMatch(/worktree folder of this task is gone/)
     back!.session.append({ role: 'user', content: 'more' })
-    await expect(back!.session.run()).rejects.toThrow(/worktree folder of this task is gone/)
+    // The branch is still there: the folder is brought back and the turn runs (ADR-160).
+    await back!.session.run()
+    expect(existsSync(wt.path)).toBe(true)
+    expect(back!.session.worktreeError()).toBeUndefined()
+    expect(back!.session.messages.some((m) => m.role === 'tool' && /restored/i.test(m.content))).toBe(true)
+  })
+
+  test('a folder that is gone and a branch that is gone too fails the turn with that reason (ADR-160)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'gone both')
+    const rt = runtime(repo, dataDir)
+    rt.openSession('t1', 'ask', goal, wt).append({ role: 'user', content: 'go' })
+    rmSync(wt.path, { recursive: true })
+    sh(repo, 'worktree', 'prune')
+    sh(repo, 'branch', '-D', wt.branch)
+    const [back] = runtime(repo, dataDir).restore()
+    back!.session.append({ role: 'user', content: 'more' })
+    await expect(back!.session.run()).rejects.toThrow(/branch .* is gone too/)
+    expect(existsSync(wt.path)).toBe(false)
   })
 
   test('removing a worktree refuses uncommitted work unless forced, keeps the branch, and never removes the main checkout', async () => {

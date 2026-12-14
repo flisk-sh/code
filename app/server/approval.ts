@@ -14,7 +14,7 @@ export interface ApprovalOpts {
   port: number; secret: string; now?: () => number; ttlMs?: number
   /** Claude (this computer) was left on by the person, and what to do when they turn it on here (ADR-125). */
   aiLogin?: boolean; onAiLogin?: () => void
-  /** Autopilot was left confirmed by the person, and what to do when they confirm it here (ADR-159). */
+  /** Autopilot was left confirmed by the person, and what to do when they confirm it here (ADR-161). */
   autopilot?: boolean; onAutopilot?: () => void
 }
 interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; note?: string; always?: boolean }
@@ -124,7 +124,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (status(id) === 'pending') records.get(id)!.state = 'expired'
   }
 
-  // Settings the main origin may only ask for: Autopilot (ADR-126, remembered by ADR-159) and Claude (this
+  // Settings the main origin may only ask for: Autopilot (ADR-126, remembered by ADR-161) and Claude (this
   // computer) (ADR-125, which the caller remembers). Only an approval of that card, made here, turns one on.
   const asked: ((id: string) => void)[] = []
   function oneSwitch(payload: object, on = false, turnedOn?: () => void) {

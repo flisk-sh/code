@@ -30,7 +30,7 @@ export interface Thread {
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }
   /** The provider and model this task started with. A later switch of the active provider does not change it. */
   pin?: { provider: string; model: string }
-  /** Autopilot, when the person left the task in it. Absent: Co-pilot (ADR-159). */
+  /** Autopilot, when the person left the task in it. Absent: Co-pilot (ADR-161). */
   mode?: 'ask' | 'autopilot'
   /** The task's own git worktree (ADR-146). Absent: it works in the project folder. */
   worktree?: { path: string; branch: string; base: string; shared?: boolean }

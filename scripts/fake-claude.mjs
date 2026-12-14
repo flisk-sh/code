@@ -55,7 +55,9 @@ async function hook(event, body) {
   }
 }
 
-const submitted = config.noHooks ? {} : await hook('UserPromptSubmit', { prompt })
+// noHooksOnCall: n leaves the hooks out of the n-th program start (1-based, the preflight counts) and no other.
+const nth = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').length
+const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
 emit({
   type: 'system', subtype: 'init', cwd: process.cwd(), session_id: session, tools: flag('--tools').split(','), mcp_servers: [],
   permissionMode: mode, apiKeySource: 'none', plugins: [{ name: 'x', path: 'builtin', source: 'x@builtin' }], ...config.init,

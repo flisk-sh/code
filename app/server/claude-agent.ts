@@ -681,9 +681,17 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (t.signal.aborted) return stopped()
       // Every further round needs another folder allowed by the person. What ran counts for the whole turn.
       const done = { ran: false, acted: false }
+      // The round that resumes the session with the new folder can start without its hooks (the log shows it right after
+      // "Allowed folder"). Claude Code stops it before the prompt reaches the model, so one more start is safe (ADR-160).
+      let again = true
       for (let turn = t; ; turn = { ...t, images: undefined, prompt: reopened(t.folders) }) {
-        const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
-        if (answer !== null) return answer
+        try {
+          const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
+          if (answer !== null) return answer
+        } catch (e) {
+          if (turn === t || !again || !(e instanceof AgentError) || e.hint !== `${NO_HOOKS}.`) throw e
+          again = false
+        }
       }
     } catch (e) {
       // Closed before anything ran: say it was closed, not that it failed.

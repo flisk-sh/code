@@ -39,6 +39,8 @@ export interface Gate { do: 'merged' | 'merge' | 'wait' | 'update' | 'fix' | 'an
 
 /** Failures that come from outside the change. No check in the repository could make one impossible (no ratchet). */
 export const EXTERNAL: ReadonlySet<string> = new Set(['a review thread is open', 'a review thread is not answered', 'it conflicts with its base'])
+/** An item's own predicate is already the check that caught it: failing it means the work is not done. */
+export const noRatchet = (cls: string): boolean => EXTERNAL.has(cls) || cls.startsWith('predicate ')
 
 export const SILENT_CHECK_MS = 60 * 60_000
 const RED = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'])

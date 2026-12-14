@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
-import { EXTERNAL, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { noRatchet, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 export type ItemState = 'ready' | 'owning' | 'proving' | 'pushing' | 'checking' | 'verifying' | 'watching' | 'done' | 'person'
 export interface Item extends PlanItem {
@@ -43,7 +43,7 @@ export interface Run {
   createdAt: number; startedAt?: number; doneAt?: number
   quietMs: number; tickedAt: number; notBefore: number; waits: number
   tokens: Record<string, number>; filed: number; followUps: number
-  classes: Record<string, string>; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
+  classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
 }
 
 export interface Ran { /** null: no exit code (timeout, signal, could not start). */ code: number | null; out: string; err: string; cut?: boolean }
@@ -129,6 +129,12 @@ export function createFactory(deps: FactoryDeps) {
       // Stored passes and verdicts are not evidence after a restart: a shell could have written them.
       for (const i of r.items) { delete i.verdict; if (i.state === 'verifying') i.state = 'checking' }
       r.results = {}
+      // Checks an earlier version proposed for what is no mistake: nobody can prove one, so the run cannot finish.
+      const had = r.items.length
+      r.seq ??= had
+      r.items = r.items.filter((i) => !i.rule || !noRatchet(i.rule) || i.state === 'done' || !!i.pr)
+      // Nothing would pick up a run that waited only for what was just dropped.
+      if (r.items.length < had && r.state === 'paused' && r.why === 'every item left is waiting for you' && r.items.every((i) => i.state === 'done')) r.state = 'running'
       runs.set(r.id, r)
     }
   } catch { /* none yet */ }
@@ -311,6 +317,12 @@ export function createFactory(deps: FactoryDeps) {
 
   // ---- items ----
 
+  const nextId = (r: Run, kind: 'ratchet' | 'fix') => {
+    const n = Math.max(r.seq ?? 0, r.items.length)
+    r.seq = n + 1
+    return `${kind}-${n}`
+  }
+
   const failure = async (r: Run, i: Item, cls: string, why: string, at = i.head ?? ''): Promise<void> => {
     const key = `${cls}@${at}`
     const again = i.failures.includes(key)
@@ -318,13 +330,13 @@ export function createFactory(deps: FactoryDeps) {
     i.attempts++
     journal(r, 'failed', why, i)
     // Twice in one run: stop fixing instances and ask for something that makes the class impossible.
-    const first = EXTERNAL.has(cls) ? undefined : r.classes[cls]
+    const first = noRatchet(cls) ? undefined : r.classes[cls]
     if (first && !i.rule && !r.items.some((x) => x.rule === cls)) {
-      r.items.push({ id: `ratchet-${r.items.length}`, title: `Make "${cls}" impossible`, what: why, deps: [], files: ['scripts/factory-checks/'], predicates: [], state: 'ready', attempts: 0, turns: 0, failures: [], rule: cls, bad: first })
+      r.items.push({ id: nextId(r, 'ratchet'), title: `Make "${cls}" impossible`, what: why, deps: [], files: ['scripts/factory-checks/'], predicates: [], state: 'ready', attempts: 0, turns: 0, failures: [], rule: cls, bad: first })
       journal(r, 'ratchet proposed', cls)
     }
     // Only a commit with the mistake can prove a check, so a failure without one asks for none.
-    if (at && !EXTERNAL.has(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
+    if (at && !noRatchet(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
     if (again || i.attempts >= LIMITS.attempts) return toPerson(r, i, again ? `the same failure twice on one commit: ${why}` : `${LIMITS.attempts} attempts used: ${why}`)
     i.why = why
     i.state = 'owning'
@@ -707,7 +719,7 @@ export function createFactory(deps: FactoryDeps) {
     }
     if (bad) {
       r.followUps++
-      r.items.unshift({ id: `fix-${r.items.length}`, title: `Fix "${bad.name}" on ${r.base} after ${i.title}`, what: `The check "${bad.name}" fails on ${r.base} at ${i.mergeSha}, after pull request ${i.url}. Find why and fix it forward.`, deps: [], files: i.files, predicates: i.predicates, state: 'ready', attempts: 0, turns: 0, failures: [], fix: true })
+      r.items.unshift({ id: nextId(r, 'fix'), title: `Fix "${bad.name}" on ${r.base} after ${i.title}`, what: `The check "${bad.name}" fails on ${r.base} at ${i.mergeSha}, after pull request ${i.url}. Find why and fix it forward.`, deps: [], files: i.files, predicates: i.predicates, state: 'ready', attempts: 0, turns: 0, failures: [], fix: true })
       journal(r, 'red after merge', bad.name, i)
       tell(r, `${r.base} is red after ${i.title}`)
     } else if (age < 3 * 60_000 || (age < 60 * 60_000 && got.check_runs.some((c) => c.status !== 'completed'))) return

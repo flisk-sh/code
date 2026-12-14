@@ -16,14 +16,14 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    checks: [] as string[][], pictures: [] as string[], head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
+    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
     threads: [] as any[], says: null as null | object[], answered: true, ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
-  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: 'MERGEABLE', mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
+  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
     if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses : w.itemPasses) ? ok() : no()
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
@@ -765,6 +765,19 @@ describe('factory runs (ADR-158)', () => {
     expect(t.w.pictures).toEqual(['shot.png'])
     expect((await t.call('/api/factory', { goal: 'x', images: [{ ...shot, mediaType: 'text/html' }] })).status).toBe(400)
     expect(JSON.stringify((await t.call('/api/factory')).body)).not.toContain('iVBOR')
+  })
+
+  test('a conflict with the base gets the base fetched into the task, and the task is told which commit to merge', async () => {
+    const t = world({ mergeable: 'CONFLICTING' })
+    const fetched: string[] = []
+    const run = t.deps.exec
+    t.deps.exec = (argv, opts) => { if (argv.includes('fetch')) fetched.push(argv.at(-1)!); return run(argv, opts) }
+    await t.started()
+    await t.tick(8)
+    const retry = t.w.prompts.find((p) => p.startsWith('Factory item') && p.includes('conflicts with its base'))!
+    expect(retry).toContain('git merge --no-edit tip0')
+    // The commit named is the one fetched, even if the branch moved in between.
+    expect(fetched).toContain('tip0')
   })
 
   test('a run the person paused is not picked up by itself', async () => {

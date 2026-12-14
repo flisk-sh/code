@@ -6,7 +6,7 @@
 // Like 2.1.332 under --restricted, file tools work only in the working folder and --add-dir folders, whatever a hook
 // says. When Flisk Code says it is reopening the session, the rest of the script waits for the resumed run.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { dirname, join, sep } from 'node:path'
 
 const dir = process.env.FAKE_CLAUDE_DIR
@@ -63,12 +63,14 @@ const init = () => emit({
 })
 // endsOnStart: the first n starts after --version and auth end without printing anything.
 if (nth <= (config.endsOnStart ?? 0)) process.exit(1)
+if (config.silentOnStart) await new Promise(() => setInterval(() => undefined, 1000))
 // orphanNotice: recorded 2.1.332. A resumed session whose background commands were ended with it first reports them,
 // as a turn of its own with no model call, before the prompt hook of the new prompt runs.
+// {inits, turns} breaks that order on purpose.
 if (config.orphanNotice && args.includes('--resume')) {
   emit({ type: 'system', subtype: 'task_notification', session_id: session, status: 'stopped', summary: "Background shell command didn't finish before the previous session ended" })
-  init()
-  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '' })
+  for (let i = 0; i < (config.orphanNotice.inits ?? 1); i++) init()
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: config.orphanNotice.turns ?? 0, result: '' })
   await Bun.sleep(200)
 }
 const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
@@ -106,7 +108,7 @@ let n = 0
 let last = 'done'
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
-  if (step.linger || step.after) continue
+  if (step.linger || step.after || step.child || step.helper) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.sleep) {
     await Bun.sleep(step.sleep)
@@ -164,4 +166,7 @@ for (const step of script.filter((s) => s.after)) {
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
 }
+// Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
+// Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
+for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
 if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

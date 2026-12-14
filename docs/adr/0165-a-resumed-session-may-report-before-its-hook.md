@@ -25,11 +25,13 @@ Flisk Code stopped the run at the first `system/init`, because no hook had calle
 ## Decision
 
 1. In a resumed run, after a `system/task_notification` and before the hook, one `system/init` (still checked for tools,
-   MCP servers, mode and plugins) and one `result` with `num_turns: 0` are passed over. Nothing else is: an answer, a
-   tool call or a second `init` before the hook stops the run, as does an `init` with no notice before it. The preflight
+   MCP servers, mode and plugins) and one `result` with `num_turns: 0` are passed over, in that order. An answer, a
+   tool call, a second `init` or a `result` with turns before the hook stops the run, as does an `init` with no notice
+   before it. Other `system` events carry nothing and are ignored. The preflight
    is a new session and stays as strict as before.
 2. A preflight that ends or goes silent before it reports its tools or answers says nothing about hooks. It is started
-   once more (nothing was sent to the model), and a second miss says "ended before it started" with the exit code.
+   once more (nothing was sent to the model), and a second miss says "ended before it started" with the exit code, or
+   "went silent before it started".
 3. The message names managed settings only when a managed settings file exists on this computer, and gives its path.
 
 The one retry of ADR-160 for the round after "Allowed folder" stays. That round was failing for the reason above.

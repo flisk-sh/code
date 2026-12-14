@@ -64,4 +64,5 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0158 | Factory takes a goal to merged pull requests behind gates the app checks, and the line cap goes to 19500 | Accepted | [0158-factory.md](0158-factory.md) |
 | 0159 | The workflow cap goes from 1 to 2 | Accepted | [0159-workflow-cap-2.md](0159-workflow-cap-2.md) |
 | 0160 | A turn that failed for the machine is "stopped", not "idle", and a gone worktree folder comes back | Proposed | [0160-a-failed-turn-is-stopped-not-idle.md](0160-a-failed-turn-is-stopped-not-idle.md) |
+| 0161 | A task whose own background command is still running is not ended after the follow-up window | Proposed | [0161-a-task-with-its-own-background-command-is-not-ended.md](0161-a-task-with-its-own-background-command-is-not-ended.md) |
 | 0165 | A resumed session may report a lost background command before its prompt hook | Proposed | [0165-a-resumed-session-may-report-before-its-hook.md](0165-a-resumed-session-may-report-before-its-hook.md) |

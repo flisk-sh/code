@@ -388,6 +388,29 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.transcript(id)).map((m) => m.content)).not.toContain('two')
   })
 
+  test('only one init and one empty result are passed over before the hook (ADR-165)', async () => {
+    for (const orphanNotice of [{ inits: 2 }, { turns: 1 }]) {
+      configure({})
+      const a = app()
+      const id = await a.task()
+      expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+      configure({ orphanNotice })
+      const res = await a.send(id, [{ text: 'two' }])
+      expect(res.status).toBe(502)
+      expect(((await res.json()) as { error: string }).error).toContain('did not load the approval hooks')
+    }
+  })
+
+  test('a program that stays silent is started once more, then named as not started', async () => {
+    configure({ silentOnStart: true })
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, preflightMs: 3000 } })
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain('went silent before it started')
+    expect(error).not.toContain('hooks')
+    expect(jsonl('calls.jsonl')).toHaveLength(2)
+  })
+
   test('a program that ends before it starts is started once more', async () => {
     // Starts are counted in calls.jsonl: only the first one ends.
     configure({ endsOnStart: 1 })
@@ -545,6 +568,40 @@ describe.skipIf(!posix)('a coding turn', () => {
     const said = await a.transcript(id)
     expect(said.at(-2)!.content).toBe('It runs.')
     expect(said.at(-1)!.content).toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
+  const waits = async (limits: { timeoutMs?: number; capMs?: number }, left: Record<string, number>) => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500, ...limits } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const started = Date.now()
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'It runs.' }, { linger: true, ...left }] as Step[])
+    const ms = Date.now() - started
+    const body = (await res.json()) as { ended?: string }
+    const task = ((await (await a.api('/api/tasks')).json()) as any).tasks[0]
+    return { ms, ended: body.ended, said: (await a.transcript(id)).at(-1)!.content, lastStop: task.lastStop, failure: task.failure }
+  }
+
+  test('a background command that is still running keeps the wait going past the follow-up window and the silence limit', async () => {
+    const r = await waits({ timeoutMs: 2_000 }, { child: 4 })
+    expect(r.ended).toBe('ok')
+    expect(r.ms).toBeGreaterThanOrEqual(4_000)
+    expect(r.lastStop).toBeUndefined()
+  }, 90_000)
+
+  test('a server Claude Code keeps beside itself is not a command to wait for', async () => {
+    const r = await waits({ capMs: 8_000 }, { helper: 30 })
+    expect(r.ended).toBe('ok')
+    expect(r.ms).toBeLessThan(8_000)
+    expect(r.said).toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
+  test('the longest turn time cuts a wait short and the task is shown as stopped, with the reason', async () => {
+    const r = await waits({ capMs: 3_000 }, { child: 20 })
+    expect(r.ended).toBe('halted')
+    expect(r.said).toContain('background command was still running')
+    expect(r.lastStop).toBe('timeout-cap')
+    expect(r.failure).toBe('turn time limit reached')
   }, 90_000)
 
   test('a message stopped before Claude got it goes with the next one', async () => {

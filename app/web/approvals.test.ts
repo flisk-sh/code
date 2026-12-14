@@ -82,7 +82,7 @@ describe('approval card', () => {
   test('the cards for Autopilot, Claude (this computer) and another folder keep their texts and buttons', () => {
     const auto = card('p', { tool: 'Bash', autopilot: true, args: {} })
     expect(words(auto)).toContain('Turn on Autopilot?')
-    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.')
+    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot.')
     expect(view(auto)).toMatchObject({ labels: ['Turn on Autopilot', 'Keep Co-pilot'], note: false })
     const claude = view(card('c', { aiLogin: true, args: {} }))
     expect(claude).toMatchObject({ title: 'Turn on Claude (this computer)?', labels: ['Turn on Claude', 'Keep it off'], note: false })

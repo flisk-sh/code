@@ -357,6 +357,22 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-163)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
+    const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const rt = createAgentRuntime(opts)
+    const one = rt.openSession('t-auto', 'ask', goal)
+    one.append({ role: 'user', content: 'hi' })
+    one.setMode('autopilot')
+    const two = rt.openSession('t-ask', 'ask', goal)
+    two.append({ role: 'user', content: 'hi' })
+    two.setMode('autopilot')
+    two.setMode('ask')
+    const modes = Object.fromEntries(createAgentRuntime(opts).restore().map((t) => [t.id, t.session.session.mode]))
+    expect(modes).toEqual({ 't-auto': 'autopilot', 't-ask': 'ask' })
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
   test('a task whose model refused for its limit moves to the picked model', async () => {
     let active = { provider: 'a', model: 'm1' }
     const used: string[] = []
@@ -666,7 +682,7 @@ test('a thread comes back after a restart and resumes the same Claude session (A
   const [back] = second.restore()
   expect(back!.goal.text).toBe('big job')
   expect(back!.session.messages.map((m) => m.content)).toEqual(['go', 'done'])
-  expect(back!.session.session.mode).toBe('ask')
+  expect(back!.session.session.mode).toBe('autopilot')
   back!.session.append({ role: 'user', content: 'more' })
   await second.runTurn('t1')
   expect(seen[1]).toEqual({ id: seen[0]!.id, started: true })

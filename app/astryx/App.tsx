@@ -127,6 +127,7 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, useFactory, waitsOn } from './Factory'
+import { daysShown } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -392,7 +393,7 @@ function ModePicker({ value, onChange, days, onDays }) {
     }>
       {(trigger) => <Button label={`Mode: ${mode.label}`} title={`Mode: ${mode.label}`} variant="ghost" size="sm" className={`fl-mode-btn fl-mode-${mode.value}`} icon={<Icon icon={mode.icon} size="sm" />} {...trigger}>{mode.label}</Button>}
     </Popover>
-    {onDays && <span className={value === 'babysit' ? 'fl-days is-shown' : 'fl-days'}><Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} /></span>}
+    {onDays && daysShown(value) && <span className="fl-days is-shown"><Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} /></span>}
     </span>
   )
 }
@@ -933,7 +934,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           setValue((v) => mergeDraft(v, text))
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
-        if (factory.cannot(message, files.length > 0)) {
+        if (factory.cannot(message)) {
           await null
           return setValue((v) => mergeDraft(v, text))
         }
@@ -941,7 +942,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
         setRefused([])
         prettify.forget()
         // In a Factory mode the message is the run's goal (or the answer to its question), not a chat turn.
-        const taken = await factory.take(message)
+        const taken = await factory.take(message, imagesOf(files))
         if (taken === true) return
         const ok = taken === null && await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through

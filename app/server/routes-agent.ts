@@ -354,6 +354,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     try {
       const finished = deps.runTurn ? await deps.runTurn(task.id) : true
       task.ended = finished === false || task.stopped ? 'halted' : 'ok'
+      // Cut at the cap, which does not throw: still not "idle" (ADR-161).
+      if (task.session.meta?.().lastStop === 'timeout-cap') task.failure = 'turn time limit reached'
     } catch (err) {
       task.ended = 'halted'
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.

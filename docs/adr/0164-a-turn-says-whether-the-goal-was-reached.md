@@ -14,7 +14,7 @@ Most tokens of a task are context re-read at each step, so whatever the model is
 
 1. The default pre-prompt asks, in one sentence, for a last line `GOAL: done|not done|needs owner - <why, one line>`
    at the end of each turn that finishes work.
-2. After a turn the server reads that line from the turn's last reply and saves `outcome: { state, note }` with the
+2. After a turn the server reads the last such line in the turn's replies and saves `outcome: { state, note }` with the
    thread. Each turn that ran replaces it; a turn without the line clears it, so an old "done" never outlives new work.
    A turn cut off by a restart of the app has none.
 3. The task summary carries `outcome`. The task list shows "Goal done", "Not done" or "Needs you" (the note is in the

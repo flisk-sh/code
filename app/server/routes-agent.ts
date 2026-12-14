@@ -215,7 +215,7 @@ export function failureOf(err: unknown): string {
   return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
 }
 
-// The reply's last "GOAL: done|not done|needs owner - why" line (ADR-164). null: it has none.
+// The turn's last "GOAL: done|not done|needs owner - why" line (ADR-164). null: it has none.
 function outcomeOf(reply: string): Outcome | null {
   const line = [...reply.matchAll(/^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/gim)].at(-1)
   return line ? { state: line[1]!.toLowerCase() as Outcome['state'], note: (line[2] ?? '').trim().slice(0, MAX_TITLE_CHARS) } : null
@@ -389,8 +389,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       nameFromReply(task, replies)
       scheduleFromReply(replies)
       // Every turn that ran replaces the outcome, so an old "done" never outlives it.
-      const last = task.session.messages.slice(transcriptBefore).findLast((m) => m.role === 'assistant' && !m.parent)
-      const outcome = outcomeOf(last?.content ?? '')
+      const outcome = outcomeOf(replies)
       if (task.session.messages.length > transcriptBefore && (outcome || task.session.meta?.().outcome)) task.session.setMeta?.({ outcome })
     }
     return json(sum(task), 201)

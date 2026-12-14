@@ -1204,7 +1204,7 @@ describe('what a restart and a resend keep', () => {
   })
 })
 
-test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-161)', async () => {
+test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-163)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
   const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
   const prompts: string[] = []
@@ -1236,7 +1236,7 @@ test('an expired approval card leaves the task waiting for the person, says what
   rmSync(dataDir, { recursive: true, force: true })
 })
 
-describe('an expired approval card on the built-in loop (ADR-161)', () => {
+describe('an expired approval card on the built-in loop (ADR-163)', () => {
   const goal = () => ({ text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null })
   const call = { id: 'c1', name: 'Bash', args: { command: 'git push' } }
   const open = (dataDir: string, turns: (approve: () => Promise<unknown>, stop: () => void) => Promise<void>, card: 'expired' | 'pending' = 'expired') => {

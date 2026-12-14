@@ -216,7 +216,7 @@ export class TaskAgent implements AgentSession {
   private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
-  /** The step whose approval card expired, until the person's next message asks it again (ADR-161). */
+  /** The step whose approval card expired, until the person's next message asks it again (ADR-163). */
   private unasked?: string
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
@@ -652,7 +652,7 @@ export class TaskAgent implements AgentSession {
     if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
   }
 
-  // The message after an expired approval card asks that step again (ADR-161). A turn that throws keeps it for the retry.
+  // The message after an expired approval card asks that step again (ADR-163). A turn that throws keeps it for the retry.
   private async runOnce(): Promise<boolean> {
     const asked = this.unasked
     this.unasked = undefined

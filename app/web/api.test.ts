@@ -473,7 +473,7 @@ describe('a page that lost its server, and a freshly loaded page', () => {
   })
 })
 
-test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-161)', () => {
+test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-163)', () => {
   const task = toTask({ id: 't', working: false, waiting: true, asked: 'Bash: ls', goal: { text: 'x', state: 'running' } })
   expect(sidebarTasks([task])[0]).toMatchObject({ waiting: true, stateLabel: 'Waiting for you: Bash: ls' })
   expect(goalCard({ text: 'x', state: 'running' }, task.state, [], '', task.asked)?.stateLabel).toBe('Waiting for you: Bash: ls')

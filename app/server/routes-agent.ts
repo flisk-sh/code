@@ -34,7 +34,7 @@ export interface AgentSession {
   /** Drops transcript entries after `length`; used only when there was no key to send with. */
   truncate?(length: number): void
   pending(): readonly PendingApproval[]
-  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-161). */
+  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-163). */
   expiredAsk?(): string | undefined
   /** True while a turn that can be stopped is running. */
   busy?(): boolean

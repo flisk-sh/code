@@ -26,7 +26,7 @@ export interface Thread {
   pinned?: boolean
   /** Content from outside the project reached this task (ADR-132). */
   outside?: boolean
-  /** The step whose approval card expired and was not asked again yet (ADR-161). */
+  /** The step whose approval card expired and was not asked again yet (ADR-163). */
   unasked?: string
   /** Tokens this task has spent, as its providers reported them. Absent in older files. */
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }

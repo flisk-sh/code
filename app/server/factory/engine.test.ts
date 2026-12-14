@@ -246,10 +246,33 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(2)
     const file = join(t.deps.dataDir, 'factory', `${id}.json`)
     const saved = JSON.parse(readFileSync(file, 'utf8'))
-    for (const [n, rule] of ['a review thread is open', 'predicate no-sh', 'test is red'].entries()) saved.items.push({ id: `ratchet-${n + 1}`, title: rule, what: rule, deps: [], files: [], predicates: [], state: 'proving', attempts: 0, turns: 0, failures: [], rule, card: 'old', bad: 'x' })
+    for (const [n, rule] of ['a review thread is open', 'predicate no-sh', 'another mistake'].entries()) saved.items.push({ id: `ratchet-${n + 1}`, title: rule, what: rule, deps: [], files: [], predicates: [], state: n === 2 ? 'done' : 'proving', attempts: 0, turns: 0, failures: [], rule, card: 'old', bad: 'x' })
     writeFileSync(file, JSON.stringify(saved))
     t.restart()
-    expect((await t.get()).items.filter((i: any) => i.rule).map((i: any) => i.rule)).toEqual(['test is red'])
+    expect((await t.get()).items.filter((i: any) => i.rule).map((i: any) => i.rule)).toEqual(['another mistake'])
+    // A later check or fix takes a new number: a reused one would reopen the dropped item's task and branch.
+    t.w.check = 'FAILURE'
+    await t.tick(20)
+    const ids = (await t.get()).items.map((i: any) => i.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids).not.toContain('ratchet-1')
+    expect(ids).not.toContain('ratchet-2')
+    expect(ids.length).toBeGreaterThan(2)
+  })
+
+  test('a paused run whose only open items are dropped finishes after a restart', async () => {
+    const t = world({ check: 'IN_PROGRESS' })
+    const id = await t.started()
+    await t.tick(2)
+    const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    saved.items = saved.items.map((i: any) => ({ ...i, state: 'done' }))
+    saved.items.push({ id: 'ratchet-1', title: 'x', what: 'x', deps: [], files: [], predicates: [], state: 'person', attempts: 3, turns: 0, failures: [], rule: 'predicate x', bad: 'x' })
+    Object.assign(saved, { state: 'paused', why: 'every item left is waiting for you' })
+    writeFileSync(file, JSON.stringify(saved))
+    t.restart()
+    await finish(t)
+    expect((await t.get()).state).toBe('done')
   })
 
   test('a red default branch adds a fix item ahead of the rest', async () => {

@@ -32,11 +32,13 @@ export const modeOf = (chosen, run) => chosen ?? (routeOf(chosen, run) === 'answ
 /** What the server takes as a goal or an answer. */
 export const TEXT_LIMIT = 2000
 
-/** Why Factory cannot take this message whole, or ''. Nothing is dropped or cut without saying so. */
-export const cannotTake = (route, message, attached) =>
+/** Only Babysit keeps watching for a length the person picks; Factory's runs have their own fixed limit. */
+export const daysShown = (mode) => mode === 'babysit'
+
+/** Why Factory cannot take this message whole, or ''. Nothing is dropped or cut without saying so. Images go with it. */
+export const cannotTake = (route, message) =>
   route === 'chat' ? ''
-    : attached ? `Factory takes text only. Remove the attachments${route === 'goal' ? ', or pick another mode' : ''}.`
-      : message.length > TEXT_LIMIT ? `A Factory goal or answer is at most ${TEXT_LIMIT} characters. This one has ${message.length}.`
+    : message.length > TEXT_LIMIT ? `A Factory goal or answer is at most ${TEXT_LIMIT} characters. This one has ${message.length}.`
         : ''
 
 /** The run that is still waiting for its plan to begin. Read from the list, so it survives a reload. */

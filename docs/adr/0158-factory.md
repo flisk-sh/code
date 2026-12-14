@@ -190,3 +190,15 @@ issues and the goal's checks (they stay in the run's files and in `/api/factory`
 
 None for an open or unanswered review thread, a conflict with the base, or an item's own predicate: the predicate is
 already the check, and failing it means the work is not done. A restart drops unfinished check items of these kinds.
+
+## Update: an item's own new test
+
+A file a predicate runs needs a click only when it existed before the item. A new file inside the item's paths, run by
+a predicate of the approved plan, is the item's own test: the verifier judges it with the rest, and Auto-Factory
+merges it without a click. Changing an existing test or check still waits for the person.
+
+## Update: a check that cannot run
+
+A script check that does not parse fails before the work, as a good check must, and fails for ever after. A plan with
+one is refused and planned again, with the reason. An approved plan found to have one is planned again once no turn or
+pull request is in flight; merged items stay, and the new plan takes a new approval. Twice at most.

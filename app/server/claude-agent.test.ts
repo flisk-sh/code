@@ -603,6 +603,21 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--add-dir')
   })
 
+  test('hooks missing on the round that reopens the session after Allowed folder: one retry, then it finishes (ADR-160)', async () => {
+    const other = repo()
+    configure({ noHooksOnCall: 3 })
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('ask')
+    const turn = a.send(id, steps(other))
+    await a.decide(await a.nextCard(), '/approve')
+    for (let i = 0; i < 2; i++) await a.decide(await a.nextCard(), '/approve')
+    expect((await turn).status).toBe(201)
+    // preflight, first run, reopen without hooks (stopped before any prompt reached the model), reopen again
+    expect(jsonl('calls.jsonl')).toHaveLength(4)
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
+  })
+
   test('Autopilot allows another folder without a card, and still refuses its secret file (ADR-148)', async () => {
     const other = repo()
     const a = app()

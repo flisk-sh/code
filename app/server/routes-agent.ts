@@ -128,6 +128,8 @@ interface TaskRecord {
   ended?: 'ok' | 'halted'
   /** The person pressed Stop on the turn that is running. */
   stopped?: boolean
+  /** Why the last turn failed for a reason outside the work (ADR-160). Cleared when the next turn starts. */
+  failure?: string
   goal: Goal
   readonly session: AgentSession
   /** Why the task has no worktree of its own although one was asked for; it works in the shared project folder. */
@@ -198,6 +200,20 @@ function parseEffort(v: unknown): Effort | undefined {
 
 const MAX_TITLE_CHARS = 200
 
+/** A few words for why a failed turn stopped, shown beside "Stopped" in the task list and by list_tasks (ADR-160). */
+export function failureOf(err: unknown): string {
+  const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown } | null
+  const text = String(e?.hint ?? e?.message ?? '')
+  if (e?.code === 'ENOSPC' || /\bENOSPC\b|no space left on device/i.test(text)) return 'disk full'
+  if (/worktree folder of this task is gone/.test(text)) return 'worktree folder gone'
+  if (/did not load the approval hooks/.test(text)) return 'approval hooks not loaded'
+  if (/\b(?:hit|reached) your .{0,24}limit\b|limit is used up/.test(text)) {
+    const at = text.match(/\bresets (?:at )?(.+?)(?:\.(?:\s|$)|$)/)?.[1]
+    return `Claude limit used up${at ? `, resets ${at.slice(0, 40)}` : ''}`
+  }
+  return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
+}
+
 function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
@@ -206,7 +222,7 @@ function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?:
   const madeBranch = taskGit(t.session.messages).branches.at(-1)
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -334,6 +350,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (task.goal.state === 'idle') setGoal(task, deps.goal.start(task.goal))
     task.turns++
     task.stopped = false
+    task.failure = undefined
     try {
       const finished = deps.runTurn ? await deps.runTurn(task.id) : true
       task.ended = finished === false || task.stopped ? 'halted' : 'ok'
@@ -342,14 +359,18 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.
       setGoal(task, goalBefore)
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
+      // Not "idle": nothing finished, and the person has to know to come back (ADR-160).
+      task.failure = failureOf(err)
       // No key saved: say what to do, instead of the generic retry message.
       if ((err as { code?: unknown }).code === 'no-key') {
         // Nothing ran, and the text goes back to the composer.
         task.session.truncate?.(transcriptBefore)
+        task.failure = undefined
         looped?.undo()
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
+      if (task.failure === 'disk full') return json({ error: 'The disk is full, so the turn could not run. Free some space, then send your message again.', code: 'disk-full' }, 502)
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
       if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(task.session.meta?.().lastStop === 'limit' ? { kind: 'rate-limit' } : {}) } }, 502)
       const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined

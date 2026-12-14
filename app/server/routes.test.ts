@@ -687,6 +687,8 @@ test('a planned or fixing watch is not called ended; status prefers the live, ne
 test('list_tasks names a task as the sidebar does and says when its turn did not finish', () => {
   const text = 'https://github.com/flisk-sh/code/actions/runs/123456789012/job/98765432101234567890 failed again, find out why it did'
   expect(mcpLine({ id: 't', goal: { text }, ended: 'halted' })).toBe(`t  halted  ${readableTitle(text)}`)
+  // A turn that failed for the machine is not idle: the agent API says why (ADR-160).
+  expect(mcpLine({ id: 't', goal: { text }, ended: 'halted', failure: 'disk full' })).toBe(`t  stopped: disk full  ${readableTitle(text)}`)
 })
 
 test('/loop makes one routine per prompt, only once a message was accepted, and the thread shows what was typed', async () => {

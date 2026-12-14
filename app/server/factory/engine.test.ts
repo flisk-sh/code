@@ -16,7 +16,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    pictures: [] as string[], head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
+    checks: [] as string[][], pictures: [] as string[], head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
     threads: [] as any[], says: null as null | object[], answered: true, ...over,
@@ -72,7 +72,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         w.prompts.push(content)
         const fail = w.sends.shift()
         if (fail) return fail
-        if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }] }] })}\n\`\`\``)
+        if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
         else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
           if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
@@ -259,6 +259,38 @@ describe('factory runs (ADR-158)', () => {
     expect(ids).not.toContain('ratchet-1')
     expect(ids).not.toContain('ratchet-2')
     expect(ids.length).toBeGreaterThan(2)
+  })
+
+  const BROKEN = ['bun', '-e', "process.exit(require('fs').existsSync('x')?1:0"]
+
+  test('a plan with a check that cannot be parsed is planned again, told why, before the person sees it', async () => {
+    const t = world({ checks: [BROKEN] })
+    const { id } = (await t.call('/api/factory', { goal: 'do it', mode: 'auto' })).body
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick(6)
+    const plans = t.w.prompts.filter((p) => p.startsWith('Factory planning'))
+    expect(plans).toHaveLength(2)
+    expect(plans[1]).toContain('cannot run')
+    expect(t.w.cards.filter((c) => c.tool === 'factory-grant')).toHaveLength(1)
+  })
+
+  test('an approved plan with such a check is planned again by itself, keeps what is done and asks again', async () => {
+    const t = world({ check: 'IN_PROGRESS' })
+    const id = await t.started()
+    await t.tick(2)
+    const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    const item = { deps: [], files: ['src/'], attempts: 0, turns: 0, failures: [] }
+    saved.items = [{ ...item, id: 'old', title: 'Old', what: 'merged', predicates: [], state: 'done' }, { ...item, id: 'bad', title: 'Bad', what: 'x', predicates: [{ id: 'p', argv: BROKEN }], state: 'person' }]
+    Object.assign(saved, { state: 'paused', why: 'every item left is waiting for you' })
+    writeFileSync(file, JSON.stringify(saved))
+    t.restart()
+    await t.tick(6)
+    const r = await t.get()
+    expect(r).toMatchObject({ state: 'approval' })
+    expect(r.items.map((i: any) => i.id)).toEqual(['old', 'one'])
+    expect(t.w.prompts.filter((p) => p.startsWith('Factory planning')).at(-1)).toContain('old (Old)')
+    expect(t.w.cards.filter((c) => c.tool === 'factory-grant')).toHaveLength(2)
   })
 
   test('a paused run whose only open items are dropped finishes after a restart', async () => {

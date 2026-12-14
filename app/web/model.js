@@ -81,7 +81,7 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         id: String(t.id),
         title: readableTitle(t.title || t.goal?.text) || 'Untitled task',
         state,
-        stateLabel: t.asked && !t.working ? `Waiting for you: ${t.asked}` : state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : TASK_LABEL[state],
+        stateLabel: t.asked && !t.working && !t.failure ? `Waiting for you: ${t.asked}` : state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : TASK_LABEL[state],
         active: t.id === activeId,
         working: t.working === true,
         ...(t.failure ? { failure: String(t.failure) } : {}),
@@ -387,7 +387,7 @@ export function goalCard(goal, taskState = null, asks = [], failure = '', asked 
   const settled = goal.state === 'running' && taskState === 'idle'
   // A turn that failed for the machine (disk full, folder gone, limit) is not idle: say why (ADR-160).
   // A step nobody answered for is waiting, whatever the goal says (ADR-163).
-  const known = asked ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : goal.state === 'running' && taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : goal.state === 'running' && taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''

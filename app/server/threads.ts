@@ -22,6 +22,8 @@ export interface Thread {
   /** The name the person gave it. */
   title?: string
   archived?: boolean
+  /** Why the last turn stopped for a reason outside the work (ADR-160). Cleared by the next turn. */
+  failure?: string
   /** Kept at the top of the task list. */
   pinned?: boolean
   /** Content from outside the project reached this task (ADR-132). */
@@ -85,7 +87,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
         messages.push({ role: 'assistant', content: `${INTERRUPTED} Send a message to continue.` })
       }
-      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, unasked: typeof t.unasked === 'string' ? t.unasked : undefined, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, failure: typeof t.failure === 'string' && t.failure ? t.failure.slice(0, 120) : undefined, pinned: t.pinned === true, outside: t.outside === true, unasked: typeof t.unasked === 'string' ? t.unasked : undefined, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {
       // The name only: a parse error can quote the content.
       console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)

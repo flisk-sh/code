@@ -15,7 +15,8 @@ was listed as "idle", like a task that finished, so the step was lost without an
    characters, keys redacted) in the thread file, so it is still there after a restart. A card that expired because the
    person pressed Stop is not stored.
 2. **It shows as waiting.** `GET /api/tasks` and `/api/tasks/:id` carry `waiting: true` and `asked` while no turn runs.
-   The task list, the goal card and `list_tasks` show "waiting for you" with the step.
+   The task list, the goal card and `list_tasks` show "waiting for you" with the step. A later turn that fails
+   shows as stopped with its reason (ADR-160); the step stays stored.
 3. **The next message asks again.** The turn gets a note that the step was not run and should be asked again unless the
    message says otherwise. The note is sent once. A turn that throws keeps the step for the retry.
 4. **Expired cards stay dead.** Nothing approves an expired card (it still answers 410). The answer is a message.

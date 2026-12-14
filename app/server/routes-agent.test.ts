@@ -1436,6 +1436,34 @@ describe('/loop and the suggested session title', () => {
   })
 })
 
+describe('the GOAL line a turn ends with is the task outcome (ADR-164)', () => {
+  test('is kept from the reply, shown in the task summary, and replaced or cleared by the next turn', async () => {
+    let outcome: unknown
+    let reply = 'Fixed two files.\n\nGOAL: not done - the parser test still fails'
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: reply }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ archived: false, ...(outcome ? { outcome } : {}) }), setMeta: (m: { outcome?: unknown }) => { if ('outcome' in m) outcome = m.outcome ?? undefined } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    expect((await (await call('/api/tasks')).json()).tasks[0].outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    reply = 'Done.\n**GOAL: needs owner** - approve the merge'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'next' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'needs owner', note: 'approve the merge' })
+    reply = 'GOAL: done'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'done', note: '' })
+    reply = 'No outcome line, and goal: maybe is not one.\nGOAL: maybe'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'last' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toBeUndefined()
+  })
+})
+
 describe('what a skill repeats lands on Scheduled', () => {
   test('a Schedule line in a reply is handed on, and a routine for the same prompt is made once', async () => {
     const seen: string[] = []

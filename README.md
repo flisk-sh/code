@@ -372,6 +372,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500 (accepted)
 - [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
 - [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
+- [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome (proposed)
 
 </details>
 

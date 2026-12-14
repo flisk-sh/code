@@ -35,7 +35,8 @@ million tokens; their transcripts add up to about 96 million.
 
 - Totals and usage rows already saved stay inflated; nothing rewrites them.
 - A message sent by the app itself (a Babysit fix turn, say) also gives a new allowance to a task that had reached the
-  stop. Babysit ends its watch on a turn that stopped, so it does not loop on this.
+  stop. Babysit marks a stopped fix turn "needs you" and does not send the same problem again, but a new problem on the
+  pull request would start another turn.
 - The warning and the stop are about tokens a provider reports. A provider that reports none is never warned.
 - One Claude request already under way finishes, so a task can end a little past the ceiling.
 

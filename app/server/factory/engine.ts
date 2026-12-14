@@ -134,7 +134,7 @@ export function createFactory(deps: FactoryDeps) {
       r.seq ??= had
       r.items = r.items.filter((i) => !i.rule || !noRatchet(i.rule) || i.state === 'done' || !!i.pr)
       // Nothing would pick up a run that waited only for what was just dropped.
-      if (r.items.length < had && r.state === 'paused' && r.items.every((i) => i.state === 'done')) r.state = 'running'
+      if (r.items.length < had && r.state === 'paused' && r.why === 'every item left is waiting for you' && r.items.every((i) => i.state === 'done')) r.state = 'running'
       runs.set(r.id, r)
     }
   } catch { /* none yet */ }

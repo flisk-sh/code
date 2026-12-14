@@ -411,7 +411,8 @@ export function createFactory(deps: FactoryDeps) {
   async function baseTip(r: Run, cwd: string): Promise<string> {
     const sha = (await must(git(r, cwd, ['ls-remote', r.pushUrl, `refs/heads/${r.base}`]), 'reading the base')).split(/\s/)[0]!
     if (!sha) throw new Error(`the remote has no ${r.base}`)
-    await must(git(r, cwd, ['fetch', '--no-tags', r.pushUrl, `refs/heads/${r.base}`], { write: true }), 'fetching the base')
+    // The commit read above, not the branch: a base that moves in between would leave the two apart.
+    await must(git(r, cwd, ['fetch', '--no-tags', r.pushUrl, sha], { write: true }), 'fetching the base')
     return sha
   }
 

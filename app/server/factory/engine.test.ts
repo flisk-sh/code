@@ -769,10 +769,15 @@ describe('factory runs (ADR-158)', () => {
 
   test('a conflict with the base gets the base fetched into the task, and the task is told which commit to merge', async () => {
     const t = world({ mergeable: 'CONFLICTING' })
+    const fetched: string[] = []
+    const run = t.deps.exec
+    t.deps.exec = (argv, opts) => { if (argv.includes('fetch')) fetched.push(argv.at(-1)!); return run(argv, opts) }
     await t.started()
     await t.tick(8)
     const retry = t.w.prompts.find((p) => p.startsWith('Factory item') && p.includes('conflicts with its base'))!
     expect(retry).toContain('git merge tip0')
+    // The commit named is the one fetched, even if the branch moved in between.
+    expect(fetched).toContain('tip0')
   })
 
   test('a run the person paused is not picked up by itself', async () => {

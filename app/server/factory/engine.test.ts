@@ -289,6 +289,7 @@ describe('factory runs (ADR-158)', () => {
     const r = await t.get()
     expect(r).toMatchObject({ state: 'approval' })
     expect(r.items.map((i: any) => i.id)).toEqual(['old', 'one'])
+    expect(t.w.prompts.filter((p) => p.startsWith('Factory planning')).at(-1)).toContain('old (Old)')
     expect(t.w.cards.filter((c) => c.tool === 'factory-grant')).toHaveLength(2)
   })
 

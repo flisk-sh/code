@@ -301,6 +301,7 @@ export function createFactory(deps: FactoryDeps) {
     const key = randomBytes(8).toString('hex')
     const prompt = [
       `Factory planning turn. Goal from the person: ${r.goal}`,
+      r.items.some((i) => i.state === 'done') ? `Already merged, do not plan again and do not reuse these ids: ${r.items.filter((i) => i.state === 'done').map((i) => `${i.id} (${i.title})`).join(', ')}` : '',
       r.answers.length ? `Their answers to your earlier questions:\n- ${r.answers.join('\n- ')}` : '',
       'Read this repository and write a plan. Change nothing. Riskiest unknown first; a test harness or baseline before features; small items, each one pull request.',
       'Predicates are commands run without a shell from the repository root; exit 0 means true. The top-level predicates say when the whole goal is met and must fail today. An item\'s predicates must fail before it and pass after it.',
@@ -319,7 +320,9 @@ export function createFactory(deps: FactoryDeps) {
       // A new plan gets new tasks and branches, also where it reuses an id.
       r.gen = (r.gen ?? 0) + 1
       const planned = got.items.map((i): Item => ({ ...i, state: 'ready', attempts: 0, turns: 0, failures: [] }))
-      r.items = [...r.items.filter((i) => i.state === 'done' && !planned.some((p) => p.id === i.id)), ...planned]
+      // A merged item keeps its record; one whose id the new plan takes again is kept under the plan it came from.
+      const done = r.items.filter((i) => i.state === 'done').map((i) => (planned.some((p) => p.id === i.id) ? { ...i, id: `${i.id}@${r.gen ?? 0}` } : i))
+      r.items = [...done, ...planned]
       r.state = 'approval'
       openCard(r)
       tell(r, 'the plan is ready: approve it on the approvals page')
@@ -341,6 +344,8 @@ export function createFactory(deps: FactoryDeps) {
 
   /** A check of the approved plan that cannot run is Factory's fault, not the work's: it plans again, once nothing is in flight. */
   function repair(r: Run): boolean {
+    // Only a run that goes on by itself: a Pause or Stop pressed during this pass stays.
+    if (stopped(r) || !(r.state === 'running' || (r.state === 'paused' && r.why === WAITING))) return false
     if ([...turns.values()].some((t) => t.run === r.id) || r.items.some((i) => i.state !== 'done' && i.pr)) return false
     const checks = [...r.predicates, ...r.items.filter((i) => i.state !== 'done').flatMap((i) => i.predicates)]
     const why = checks.map(brokenCheck).find(Boolean)

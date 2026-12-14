@@ -373,6 +373,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
 - [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
 - [ADR-161](docs/adr/0161-a-task-with-its-own-background-command-is-not-ended.md) A task whose own background command still runs is not ended after the follow-up window (proposed)
+- [ADR-162](docs/adr/0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk (proposed)
 - [ADR-165](docs/adr/0165-a-resumed-session-may-report-before-its-hook.md) A resumed session may report a lost background command before its prompt hook (proposed)
 
 </details>

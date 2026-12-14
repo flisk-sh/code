@@ -411,7 +411,8 @@ export function createFactory(deps: FactoryDeps) {
   async function baseTip(r: Run, cwd: string): Promise<string> {
     const sha = (await must(git(r, cwd, ['ls-remote', r.pushUrl, `refs/heads/${r.base}`]), 'reading the base')).split(/\s/)[0]!
     if (!sha) throw new Error(`the remote has no ${r.base}`)
-    await must(git(r, cwd, ['fetch', '--no-tags', r.pushUrl, `refs/heads/${r.base}`], { write: true }), 'fetching the base')
+    // The commit read above, not the branch: a base that moves in between would leave the two apart.
+    await must(git(r, cwd, ['fetch', '--no-tags', r.pushUrl, sha], { write: true }), 'fetching the base')
     return sha
   }
 
@@ -424,6 +425,11 @@ export function createFactory(deps: FactoryDeps) {
       await must(git(r, made.dir, ['merge', '--ff-only', tip], { write: true }), 'updating the new worktree')
     }
     if (i.turns >= 8) return toPerson(r, i, 'eight turns without a mergeable result')
+    // A task cannot fetch, so a conflict is settled with the base the app fetched for it. Fetched before the turn is
+    // counted: a fetch that fails costs no turn.
+    const base = i.turns > 0 && i.why?.includes('conflicts with its base')
+      ? `\n\nThe app fetched the newest ${r.base} into this worktree. Run \`git merge --no-edit ${await baseTip(r, i.dir!)}\`, resolve every conflict keeping what both sides meant, run the item's checks and commit the merge. Do not stop with the merge unfinished.`
+      : ''
     i.turns++
     i.state = 'owning'
     // Asked: what a task may read and has no accepted answer yet.
@@ -443,7 +449,7 @@ export function createFactory(deps: FactoryDeps) {
           i.predicates.length ? `It is done when these pass: ${i.predicates.map((p) => p.argv.join(' ')).join(' ; ')}` : '',
           'Edit, test and commit on the current branch. Do not push, do not open a pull request, do not merge: the app does that after its own checks.',
         ].filter(Boolean).join('\n\n')
-      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}\n\nFix it, commit, and stop. Do not push.`
+      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}${base}\n\nFix it, commit, and stop. Do not push.`
     // The threads and their record stay whole; what comes before them gives way.
     turn(r, 'own', i.task!, [prompt.slice(0, 19_000 - review.length), review].filter(Boolean).join('\n\n'), (text, error) => publish(r, i, text, error, asked))
   }

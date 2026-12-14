@@ -45,7 +45,9 @@ export interface AgentSession {
   /** The goal as the routes moved it, so it is saved with the task. */
   setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  meta?(): { lastStop?: string; failure?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  /** Saves why the last turn failed with the thread; undefined clears it (ADR-160). */
+  setFailure?(why: string | undefined): void
   setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
   /** A saved picture of one of this task's messages (ADR-141). */
   image?(id: string): { bytes: Uint8Array; mediaType: string } | null
@@ -353,9 +355,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     task.turns++
     task.stopped = false
     task.failure = undefined
+    task.session.setFailure?.(undefined)
     try {
       const finished = deps.runTurn ? await deps.runTurn(task.id) : true
       task.ended = finished === false || task.stopped ? 'halted' : 'ok'
+      // Cut at the cap, which does not throw: still not "idle" (ADR-161).
+      if (task.session.meta?.().lastStop === 'timeout-cap') task.failure = 'turn time limit reached'
     } catch (err) {
       task.ended = 'halted'
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.
@@ -363,11 +368,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
       // Not "idle": nothing finished, and the person has to know to come back (ADR-160).
       task.failure = failureOf(err)
+      task.session.setFailure?.(task.failure)
       // No key saved: say what to do, instead of the generic retry message.
       if ((err as { code?: unknown }).code === 'no-key') {
         // Nothing ran, and the text goes back to the composer.
         task.session.truncate?.(transcriptBefore)
         task.failure = undefined
+        task.session.setFailure?.(undefined)
         looped?.undo()
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }

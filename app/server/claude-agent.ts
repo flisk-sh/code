@@ -79,7 +79,7 @@ const REOPEN = 'reopening with the folder you allowed'
 // Claude Code can stay alive after its result (a background command, a monitor), and the task would show as working for the whole timeout.
 const DONE = 'done'
 const RESULT_GRACE_MS = 3_000
-// After an answer that left something in the background, a follow-up has this long to start (stdout refreshes it). Then the
+// After an answer that left something in the background, a follow-up has this long to start (stdout refreshes it, and a command of the task still running renews it, ADR-161). Then the
 // process is ended without a failure, and the background command with it. Returned by onLine: LINGER arms it, WORKING disarms it.
 const FOLLOW_UP_MS = 5 * 60_000
 const LINGER = 'linger'
@@ -199,6 +199,21 @@ export function createClaudeAgent(o: ClaudeOpts) {
       /* the group is already gone */
     }
   }
+  // Claude Code starts each Bash and Monitor command in a process group of its own, and keeps helpers such as MCP servers in
+  // its own group. So a descendant outside that group is a command still running (ADR-161).
+  const hasOwnCommand = (child: ChildProcess) => {
+    try {
+      const rows = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid=,pgid=']).stdout.toString().split('\n').map((l) => l.trim().split(/\s+/).map(Number))
+      const tree = new Set([child.pid])
+      for (let size = 0; size < tree.size; ) {
+        size = tree.size
+        for (const [pid, ppid] of rows) if (tree.has(ppid)) tree.add(pid)
+      }
+      return rows.some(([pid, , pgid]) => tree.has(pid) && pgid !== child.pid)
+    } catch {
+      return false
+    }
+  }
   // SIGTERM first: Claude Code then stops its own running commands.
   const kill = (child: ChildProcess) => {
     signalGroup(child, 'SIGTERM')
@@ -216,10 +231,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
   function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
-    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy; lingered: boolean }>((done) => {
+    return new Promise<{ code: number | null; failure: string | null; why?: StopWhy; lingered: boolean; cut: boolean }>((done) => {
       let failure: string | null = null
       let why: StopWhy | undefined
-      let quiet: ReturnType<typeof setTimeout> | undefined, lingered = false
+      let quiet: ReturnType<typeof setTimeout> | undefined, lingered = false, cut = false
+      const waiting = () => quiet !== undefined && hasOwnCommand(child) // answered, and its own command still runs
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
@@ -229,8 +245,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         why = because
         kill(child)
       }
-      const idle = setTimeout(() => (busy() ? idle.refresh() : stop('it went silent for too long', 'timeout-idle')), ms)
-      const hard = setTimeout(() => stop('it ran past the longest time a turn may take', 'timeout-cap'), cap)
+      const idle = setTimeout(() => (busy() || waiting() ? idle.refresh() : stop('it went silent for too long', 'timeout-idle')), ms)
+      const hard = setTimeout(() => ((cut = waiting()), stop(`it ran past the longest time a turn may take${cut ? ' while its background command was still running. Send a message and Claude picks up in the same session' : ''}`, 'timeout-cap')), cap)
       const onAbort = () => stop('stopped')
       signal.addEventListener('abort', onAbort)
       const finish = (code: number | null) => {
@@ -241,7 +257,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         signal.removeEventListener('abort', onAbort)
         signalGroup(child, 'SIGTERM') // whatever a command left behind in the same group
         child.stdout?.destroy()
-        done({ code, failure, why, lingered })
+        done({ code, failure, why, lingered, cut })
       }
       const feed = (line: string) => {
         if (failure !== null || line.trim() === '') return
@@ -250,7 +266,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
           else if (reason === LINGER || reason === WORKING) {
             clearTimeout(quiet)
-            quiet = reason === LINGER ? setTimeout(() => ((lingered = true), kill(child)), o.followUpMs ?? FOLLOW_UP_MS) : undefined
+            const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => (hasOwnCommand(child) ? quiet!.refresh() : ((lingered = true), kill(child))), o.followUpMs ?? FOLLOW_UP_MS)
+            quiet = reason === LINGER ? wait() : undefined
           } else if (reason !== null) stop(reason)
         } catch {
           stop('its output could not be handled')
@@ -613,8 +630,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
-    // Silence after a good answer (waiting for background work) ends the turn; it is not a failure.
-    let problem: string | null = r?.subtype === 'success' && r.is_error !== true && (end.why === 'timeout-idle' || end.why === 'timeout-cap') ? null : end.failure
+    // Silence after a good answer (waiting for background work) ends the turn; it is not a failure. Cutting a running command short is.
+    let problem: string | null = r?.subtype === 'success' && r.is_error !== true && (end.why === 'timeout-idle' || end.why === 'timeout-cap') && !end.cut ? null : end.failure
     if (problem === null && !r) problem = `Claude Code ended without an answer (exit ${end.code})`
     // A blocked prompt is reported as a success with no turns.
     else if (problem === null && r && (r.num_turns === 0 || r.is_error === true || r.subtype !== 'success')) problem = `Claude Code failed: ${said || String(r.subtype)}`

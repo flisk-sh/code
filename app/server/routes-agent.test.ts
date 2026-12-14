@@ -1553,7 +1553,7 @@ describe('how a turn the server started really ended', () => {
   })
 })
 
-test('a task whose approval card expired is "waiting for you" and says what was asked, in the summary and list_tasks (ADR-163)', async () => {
+test('a task whose approval card expired is "waiting for you" and says what was asked, in the summary and list_tasks (ADR-167)', async () => {
   const { call, sessions } = setup()
   await call('/api/tasks', 'POST', { goal: goalBody })
   Object.assign(sessions.get('task-1')!, { expiredAsk: () => 'Bash: git push origin main' })

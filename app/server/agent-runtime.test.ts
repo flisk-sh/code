@@ -357,6 +357,22 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-163)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
+    const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const rt = createAgentRuntime(opts)
+    const one = rt.openSession('t-auto', 'ask', goal)
+    one.append({ role: 'user', content: 'hi' })
+    one.setMode('autopilot')
+    const two = rt.openSession('t-ask', 'ask', goal)
+    two.append({ role: 'user', content: 'hi' })
+    two.setMode('autopilot')
+    two.setMode('ask')
+    const modes = Object.fromEntries(createAgentRuntime(opts).restore().map((t) => [t.id, t.session.session.mode]))
+    expect(modes).toEqual({ 't-auto': 'autopilot', 't-ask': 'ask' })
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
   test('a task whose model refused for its limit moves to the picked model', async () => {
     let active = { provider: 'a', model: 'm1' }
     const used: string[] = []
@@ -666,7 +682,7 @@ test('a thread comes back after a restart and resumes the same Claude session (A
   const [back] = second.restore()
   expect(back!.goal.text).toBe('big job')
   expect(back!.session.messages.map((m) => m.content)).toEqual(['go', 'done'])
-  expect(back!.session.session.mode).toBe('ask')
+  expect(back!.session.session.mode).toBe('autopilot')
   back!.session.append({ role: 'user', content: 'more' })
   await second.runTurn('t1')
   expect(seen[1]).toEqual({ id: seen[0]!.id, started: true })
@@ -1298,7 +1314,7 @@ describe('what a restart and a resend keep', () => {
   })
 })
 
-test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-163)', async () => {
+test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-167)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
   const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
   const prompts: string[] = []
@@ -1330,7 +1346,7 @@ test('an expired approval card leaves the task waiting for the person, says what
   rmSync(dataDir, { recursive: true, force: true })
 })
 
-describe('an expired approval card on the built-in loop (ADR-163)', () => {
+describe('an expired approval card on the built-in loop (ADR-167)', () => {
   const goal = () => ({ text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null })
   const call = { id: 'c1', name: 'Bash', args: { command: 'git push' } }
   const open = (dataDir: string, turns: (approve: () => Promise<unknown>, stop: () => void) => Promise<void>, card: 'expired' | 'pending' = 'expired') => {

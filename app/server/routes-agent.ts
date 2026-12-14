@@ -35,7 +35,7 @@ export interface AgentSession {
   /** Drops transcript entries after `length`; used only when there was no key to send with. */
   truncate?(length: number): void
   pending(): readonly PendingApproval[]
-  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-163). */
+  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-167). */
   expiredAsk?(): string | undefined
   /** True while a turn that can be stopped is running. */
   busy?(): boolean
@@ -93,7 +93,7 @@ export interface AgentRouteDeps {
   /** Opens a folder in the file manager. */
   openFolder?: (path: string) => void
   /** Tasks kept from earlier runs. */
-  restore?: () => readonly { id: string; goal: Goal; session: AgentSession }[]
+  restore?: () => readonly { id: string; goal: Goal; mode?: Mode; session: AgentSession }[]
   /** Builds the session of a new task that holds another's transcript up to and including message `upTo`. */
   fork?: (from: string, taskId: string, upTo: number, goal: Goal) => AgentSession
   goal: GoalOps
@@ -241,7 +241,7 @@ function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?:
 export function createAgentRoutes(deps: AgentRouteDeps) {
   const tasks = new Map<string, TaskRecord>()
   const newId = deps.newId ?? randomUUID
-  for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: 'ask', turns: 0 })
+  for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: t.mode ?? 'ask', turns: 0 })
 
   const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()), t.session.workRoot?.() ?? deps.projectRoot)
 

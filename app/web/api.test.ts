@@ -466,16 +466,9 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(lostServer(refused)).toBe(false)
     expect(refused.message).toBe('Confirm Autopilot first.')
   })
-
-  test('loading the page puts every Autopilot task back in Co-pilot and leaves the others alone', async () => {
-    const { resetModes } = await import('./api.js')
-    const { impl, seen } = fakeFetch((url) => ({ body: url === '/api/tasks' ? { tasks: [{ id: 'a', mode: 'autopilot', working: true }, { id: 'b', mode: 'ask' }] } : {} }))
-    await resetModes(impl)
-    expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
-  })
 })
 
-test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-163)', () => {
+test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-167)', () => {
   const task = toTask({ id: 't', working: false, waiting: true, asked: 'Bash: ls', goal: { text: 'x', state: 'running' } })
   expect(sidebarTasks([task])[0]).toMatchObject({ waiting: true, stateLabel: 'Waiting for you: Bash: ls' })
   expect(goalCard({ text: 'x', state: 'running' }, task.state, [], '', task.asked)?.stateLabel).toBe('Waiting for you: Bash: ls')

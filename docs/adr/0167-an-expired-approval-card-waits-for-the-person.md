@@ -1,4 +1,4 @@
-# ADR-163: A task whose approval card expired is "waiting for you", and the next message asks that step again
+# ADR-167: A task whose approval card expired is "waiting for you", and the next message asks that step again
 
 **Status:** Proposed
 **Date:** 2026-12-14

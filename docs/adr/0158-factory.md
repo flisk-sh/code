@@ -202,3 +202,8 @@ merges it without a click. Changing an existing test or check still waits for th
 A script check that does not parse fails before the work, as a good check must, and fails for ever after. A plan with
 one is refused and planned again, with the reason. An approved plan found to have one is planned again once no turn or
 pull request is in flight; merged items stay, and the new plan takes a new approval. Twice at most.
+
+## Update: a conflict with the base
+
+A task cannot fetch. On a conflict the app fetches the newest base into the item's worktree and tells the next turn the
+commit to merge.

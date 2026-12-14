@@ -26,8 +26,8 @@ million tokens; their transcripts add up to about 96 million.
 3. **Two ceilings per task**, all four kinds of token added: a warning (default 25 million) and a stop (default 75
    million). Settings has both (`tokenWarn`, `tokenStop` in `provider.json`); 0 turns one off.
 4. **The stop** is asked before each further model request, so a reply that finishes the work is kept. It ends the turn
-   as Stop does, the thread says why and how to continue, and the task is "Stopped: token limit" (saved, unlike the
-   other reasons of ADR-160).
+   as Stop does, the thread says why and how to continue, and the task is "Stopped: token limit", saved with the
+   thread like the other reasons of ADR-160.
 5. **Continuing** is sending a message. A task that starts a turn at or past the stop counts from there again.
 6. **A task saved before this** counts from its saved total, so it is not stopped for its past.
 

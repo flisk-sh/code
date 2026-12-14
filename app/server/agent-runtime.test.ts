@@ -785,6 +785,19 @@ test('a pin is on disk across a restart, and a fork takes the thread up to one m
   rmSync(dataDir, { recursive: true, force: true })
 })
 
+test('why a turn stopped is on disk, so a restart does not show the task as idle (ADR-160)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-failure-'))
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const open = () => createAgentRuntime({ chat: scripted([]), root: taintRoot, dataDir, keepThreads: true, approvals: { open: () => 'a', status: () => 'denied' } })
+  const first = open().openSession('t1', 'ask', goal)
+  first.append({ role: 'user', content: 'go' })
+  first.setFailure('disk full')
+  expect(open().restore()[0]!.session.meta().failure).toBe('disk full')
+  first.setFailure(undefined)
+  expect(open().restore()[0]!.session.meta().failure).toBeUndefined()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
 describe('pasted images (ADR-141)', () => {
   test('an external run gets the images of the turn beside its words, and the history keeps words only', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-rt-ext-root-'))

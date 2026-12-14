@@ -4,11 +4,11 @@
 import { commandLine } from '../../packages/core/src/task-git'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
-import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
+import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type Outcome } from './threads'
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -119,6 +119,14 @@ export interface RuntimeOpts {
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
   prePrompt?: () => string
+  /** Free bytes on the volume of the data folder; undefined when unknown. Defaults to statfs. */
+  freeBytes?: (dir: string) => number | undefined
+}
+
+/** Below this much free space on the data volume no turn starts (ADR-162). */
+const MIN_FREE_BYTES = 500 * 1048576
+function freeBytes(dir: string): number | undefined {
+  try { const s = statfsSync(dir); return s.bavail * s.bsize } catch { return undefined }
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
@@ -244,6 +252,8 @@ export class TaskAgent implements AgentSession {
   private title: string | undefined
   private archived = false
   private pinnedTask = false
+  private outcome?: Outcome
+  private failure?: string
   private startedWith: Pin | undefined
   private deleted = false
   private static all = new WeakMap<RuntimeOpts, Set<TaskAgent>>()
@@ -306,6 +316,8 @@ export class TaskAgent implements AgentSession {
     this.title = saved.title
     this.archived = saved.archived === true
     this.pinnedTask = saved.pinned === true
+    this.outcome = saved.outcome
+    this.failure = saved.failure
     this.startedWith = saved.pin
     this.outside = saved.outside === true
     if (saved.worktree) {
@@ -357,7 +369,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', usage: this.spent, ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', usage: this.spent, ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -471,6 +483,13 @@ export class TaskAgent implements AgentSession {
     if (text) this.say({ role: 'tool', content: text })
   }
 
+  /** Why the last turn failed, saved with the thread so a restart still shows the task as stopped (ADR-160). */
+  setFailure(why: string | undefined): void {
+    if (why === this.failure) return
+    this.failure = why?.slice(0, 120)
+    this.keep()
+  }
+
   stopReason(): string | undefined {
     return this.stopped
   }
@@ -494,6 +513,8 @@ export class TaskAgent implements AgentSession {
     if (!this.wt) return null
     // Forks share the folder: only the last task that uses it takes it away.
     for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
+    // Only an archived task gives up its folder (ADR-162). A folder that is already gone has nothing to keep.
+    if (!this.archived && existsSync(this.wt.path)) return { error: 'Archive this task first. A task that is not archived keeps its worktree, so no work is lost.' }
     return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
   }
 
@@ -512,12 +533,13 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
-    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { lastStop?: StopWhy; failure?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
+    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}), ...(this.outcome ? { outcome: this.outcome } : {}) }
   }
 
   // An empty title takes the name away.
-  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean }): void {
+  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void {
+    if (patch.outcome !== undefined) this.outcome = patch.outcome ?? undefined
     if (patch.pinned !== undefined) this.pinnedTask = patch.pinned
     if (patch.title !== undefined) this.title = patch.title || undefined
     if (patch.archived !== undefined) this.archived = patch.archived
@@ -647,6 +669,9 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<boolean> {
+    // A full disk fails commands and saves with no visible reason (ADR-162): do not start, and say so.
+    const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
+    if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
     await this.restoreFolder()
     const stuck = this.problem()
     if (stuck) throw new AgentError(stuck)
@@ -951,7 +976,7 @@ export class TaskAgent implements AgentSession {
 
 export interface AgentRuntime {
   openSession(taskId: string, mode: Mode, goal?: Goal, worktree?: Worktree, note?: string): TaskAgent
-  /** Threads from earlier runs. Each comes back in the mode it was left in (ADR-161). */
+  /** Threads from earlier runs. Each comes back in the mode it was left in (ADR-163). */
   restore(): { id: string; goal: Goal; mode: Mode; session: TaskAgent }[]
   fork(from: string, taskId: string, upTo: number, goal: Goal): TaskAgent
   runTurn(taskId: string): Promise<boolean | void>

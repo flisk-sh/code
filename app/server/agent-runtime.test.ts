@@ -357,7 +357,7 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
-  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-161)', async () => {
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-163)', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
     const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
     const rt = createAgentRuntime(opts)
@@ -557,6 +557,26 @@ describe('loadSkills', () => {
     mkdirSync(join(own, 'loop'))
     writeFileSync(join(own, 'loop', 'SKILL.md'), '# My loop')
     expect(loadSkills('/loop', own)!.prompt).toContain('# My loop')
+  })
+
+  test('the default pre-prompt asks for the GOAL line, in one short sentence (ADR-164)', () => {
+    expect(DEFAULT_PRE_PROMPT).toContain('GOAL: done|not done|needs owner')
+    expect(DEFAULT_PRE_PROMPT.length).toBeLessThan(2600)
+  })
+
+  test('a task outcome is saved with the thread and comes back after a restart (ADR-164)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-out-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-out-data-'))
+    const o = { chat: async () => says('ok'), root, dataDir: data, keepThreads: true, approvals: { open: () => 'appr', status: () => 'pending' as const }, pollMs: 1 }
+    const agent = new TaskAgent(o, 'task-out', 'ask', createGoal({ text: 'g', budget: { unit: 'steps', ceiling: 5 } }))
+    agent.setMeta({ outcome: { state: 'needs owner', note: 'approve it' } })
+    expect(agent.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    const back = new TaskAgent(o, 'task-out', 'ask', undefined, loadThreads(data, realpathSync(root))[0]!)
+    expect(back.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    back.setMeta({ outcome: null })
+    expect(back.meta().outcome).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
   })
 
   test('the default pre-prompt says where Flisk Code\'s own source lives', () => {
@@ -798,6 +818,19 @@ test('a pin is on disk across a restart, and a fork takes the thread up to one m
   expect(sent.at(-1)!.id).not.toBe(sent[0]!.id)
   expect(sent.at(-1)!.prompt).toContain('Person: one')
   expect(sent.at(-1)!.prompt).not.toContain('Person: two')
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('why a turn stopped is on disk, so a restart does not show the task as idle (ADR-160)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-failure-'))
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const open = () => createAgentRuntime({ chat: scripted([]), root: taintRoot, dataDir, keepThreads: true, approvals: { open: () => 'a', status: () => 'denied' } })
+  const first = open().openSession('t1', 'ask', goal)
+  first.append({ role: 'user', content: 'go' })
+  first.setFailure('disk full')
+  expect(open().restore()[0]!.session.meta().failure).toBe('disk full')
+  first.setFailure(undefined)
+  expect(open().restore()[0]!.session.meta().failure).toBeUndefined()
   rmSync(dataDir, { recursive: true, force: true })
 })
 
@@ -1085,6 +1118,66 @@ describe('task worktrees', () => {
     expect(sh(repo, 'worktree', 'list')).not.toContain(lost.path)
   })
 
+  test('a worktree is never removed, even forced, while its branch has commits no remote has (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'wt-remote-')))
+    sh(bare, 'init', '-q', '--bare')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-q', 'origin', 'main')
+    const wt = await createWorktree(repo, dataDir, 'unpushed')
+    writeFileSync(join(wt.path, 'work.txt'), 'x')
+    sh(wt.path, 'add', '.')
+    sh(wt.path, 'commit', '-qm', 'mine')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/not on any remote/))
+    expect(existsSync(wt.path)).toBe(true)
+    sh(wt.path, 'push', '-q', 'origin', `HEAD:refs/heads/${wt.branch}`)
+    sh(repo, 'fetch', '-q', 'origin')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toBeNull()
+  })
+
+  test('a task that is not archived keeps its worktree, even when the person forces the delete (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'not archived')
+    const s = runtime(repo, dataDir).openSession('t1', 'ask', goal, wt)
+    expect(await s.release(true)).toHaveProperty('error', expect.stringMatching(/archive/i))
+    expect(existsSync(wt.path)).toBe(true)
+    s.setMeta({ archived: true })
+    expect(await s.release(true)).toBeNull()
+    expect(existsSync(wt.path)).toBe(false)
+  })
+
+  test('a task whose folder is already gone can be deleted without archiving it (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'gone already')
+    const s = runtime(repo, dataDir).openSession('t1', 'ask', goal, wt)
+    rmSync(wt.path, { recursive: true, force: true })
+    expect(await s.release(false)).toBeNull()
+  })
+
+  test('a worktree is kept when git cannot say whether its commits are on a remote (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    sh(repo, 'remote', 'add', 'origin', join(dataDir, 'nowhere'))
+    const wt = await createWorktree(repo, dataDir, 'cannot tell')
+    writeFileSync(join(wt.path, '.git'), 'gitdir: /nonexistent\n')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/Could not check/))
+    expect(existsSync(wt.path)).toBe(true)
+  })
+
+  test('a turn does not start when the data volume is almost full, and says how much is free (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    let free = 122 * 1024 * 1024
+    let ran = 0
+    const rt = createAgentRuntime({ chat: async () => { throw new Error('no') }, root: repo, dataDir, keepThreads: true, freeBytes: () => free, approvals: { open: () => 'x', status: () => 'pending' }, external: () => async (t) => { ran++; t.say({ role: 'assistant', content: 'ok' }); return 'ok' } })
+    const s = rt.openSession('t1', 'ask', goal)
+    s.append({ role: 'user', content: 'go' })
+    await expect(s.run()).rejects.toThrow(/disk is almost full \(122 MB free\)/)
+    expect(ran).toBe(0)
+    free = 5000 * 1024 * 1024
+    s.append({ role: 'user', content: 'again' })
+    await s.run()
+    expect(ran).toBe(1)
+  })
+
   test('removing a worktree also keeps valuable ignored files, lists them, and runs no code planted in the shared git config', async () => {
     const { repo, dataDir } = scratch()
     const marker = join(repo, 'ran-marker')
@@ -1128,6 +1221,7 @@ describe('task worktrees', () => {
     expect(await parent.release(true)).toBeNull()
     parent.remove()
     expect(existsSync(wt.path)).toBe(true)
+    fork.setMeta({ archived: true })
     expect(await fork.release(true)).toBeNull()
     expect(existsSync(wt.path)).toBe(false)
   })

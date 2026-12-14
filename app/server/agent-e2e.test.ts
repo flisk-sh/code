@@ -105,7 +105,7 @@ describe('autopilot', () => {
     expect(((await (await api('/api/undo', 'POST', { task: task.id })).json()) as { status: string }).status).toBe('undone')
     expect(existsSync(join(root, 'auto.txt'))).toBe(false)
   })
-  test('a confirmation survives a restart, a mere request does not, and without the file a restored task asks (ADR-161)', async () => {
+  test('a confirmation survives a restart, a mere request does not, and without the file a restored task asks (ADR-163)', async () => {
     const kept = mkdtempSync(join(tmpdir(), 'fce2e-kept-'))
     const file = join(kept, 'autopilot')
     const restart = (replies: Scripted[] = []) => {

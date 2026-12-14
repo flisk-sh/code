@@ -76,7 +76,7 @@ Typing `/name` loads that skill's text from the project's `.claude/skills`, then
 
 ### Modes
 
-Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page, which is remembered across restarts ([ADR-126](adr/0126-co-pilot-and-autopilot.md), [ADR-161](adr/0161-autopilot-survives-restart.md)). There is no read-only mode.
+Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page, which is remembered across restarts ([ADR-126](adr/0126-co-pilot-and-autopilot.md), [ADR-163](adr/0163-autopilot-survives-restart.md)). There is no read-only mode.
 
 In Autopilot:
 
@@ -86,7 +86,7 @@ In Autopilot:
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
-- **One confirmation covers every launch after it** (ADR-161). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
+- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
 - `web_fetch` still asks. In Autopilot, Claude's WebFetch and WebSearch still ask too.
 - **Stop** works for every model. For a hosted model it aborts the request in flight; a tool call already running is not interrupted. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 

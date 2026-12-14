@@ -64,4 +64,7 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0158 | Factory takes a goal to merged pull requests behind gates the app checks, and the line cap goes to 19500 | Accepted | [0158-factory.md](0158-factory.md) |
 | 0159 | The workflow cap goes from 1 to 2 | Accepted | [0159-workflow-cap-2.md](0159-workflow-cap-2.md) |
 | 0160 | A turn that failed for the machine is "stopped", not "idle", and a gone worktree folder comes back | Proposed | [0160-a-failed-turn-is-stopped-not-idle.md](0160-a-failed-turn-is-stopped-not-idle.md) |
-| 0161 | Autopilot and each task's mode survive a restart or crash | Accepted | [0161-autopilot-survives-restart.md](0161-autopilot-survives-restart.md) |
+| 0161 | A task whose own background command is still running is not ended after the follow-up window | Proposed | [0161-a-task-with-its-own-background-command-is-not-ended.md](0161-a-task-with-its-own-background-command-is-not-ended.md) |
+| 0162 | A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk | Proposed | [0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md](0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) |
+| 0163 | Autopilot and each task's mode survive a restart or crash | Accepted | [0163-autopilot-survives-restart.md](0163-autopilot-survives-restart.md) |
+| 0164 | A turn ends with a GOAL line, saved as the task outcome | Proposed | [0164-a-turn-says-whether-the-goal-was-reached.md](0164-a-turn-says-whether-the-goal-was-reached.md) |

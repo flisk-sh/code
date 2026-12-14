@@ -240,6 +240,15 @@ describe('/api/tasks/:id/messages', () => {
     expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(2)
   })
 
+  test('a turn refused for a nearly full disk is stopped with the free space (ADR-162)', async () => {
+    const err = Object.assign(new Error('claude-local: x'), { name: 'AgentError', hint: 'The disk is almost full (122 MB free), so this turn did not start. Free some space, then send your message again.' })
+    const { call } = setup({ runTurn: async () => { throw err } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(await res.json()).toMatchObject({ code: 'disk-full', error: expect.stringContaining('almost full (122 MB free)') })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ working: false, failure: 'disk almost full, 122 MB free', ended: 'halted' })
+  })
+
   test('a turn that failed for the machine says why in the task summary, until the next turn starts (ADR-160)', async () => {
     let err: unknown = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
     let ok = false
@@ -263,6 +272,15 @@ describe('/api/tasks/:id/messages', () => {
     ok = true
     await call('/api/tasks/task-1/messages', 'POST', { content: 'fine' })
     expect((await (await call('/api/tasks/task-1')).json()).failure).toBeUndefined()
+  })
+
+  test('the failure comes from the session, so a task restored after a restart is stopped, not idle (ADR-160)', async () => {
+    const saved: (string | undefined)[] = []
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { meta: () => ({ archived: false, failure: 'disk full' }), setFailure: (f?: string) => { saved.push(f) } }), runTurn: async () => { throw new Error('x') } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ failure: 'disk full' })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect(saved).toEqual([undefined, 'turn failed'])
   })
 
   test('POST rejects empty or non-string content', async () => {
@@ -1433,6 +1451,34 @@ describe('/loop and the suggested session title', () => {
     title = 'My own name'
     await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
     expect(title).toBe('My own name')
+  })
+})
+
+describe('the GOAL line a turn ends with is the task outcome (ADR-164)', () => {
+  test('is kept from the reply, shown in the task summary, and replaced or cleared by the next turn', async () => {
+    let outcome: unknown
+    let reply = 'Fixed two files.\n\nGOAL: not done - the parser test still fails'
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: reply }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ archived: false, ...(outcome ? { outcome } : {}) }), setMeta: (m: { outcome?: unknown }) => { if ('outcome' in m) outcome = m.outcome ?? undefined } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    expect((await (await call('/api/tasks')).json()).tasks[0].outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    reply = 'Done.\n**GOAL: needs owner** - approve the merge'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'next' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'needs owner', note: 'approve the merge' })
+    reply = 'GOAL: done'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'done', note: '' })
+    reply = 'No outcome line, and goal: maybe is not one.\nGOAL: maybe'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'last' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toBeUndefined()
   })
 })
 

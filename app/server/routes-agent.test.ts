@@ -240,6 +240,15 @@ describe('/api/tasks/:id/messages', () => {
     expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(2)
   })
 
+  test('a turn refused for a nearly full disk is stopped with the free space (ADR-162)', async () => {
+    const err = Object.assign(new Error('claude-local: x'), { name: 'AgentError', hint: 'The disk is almost full (122 MB free), so this turn did not start. Free some space, then send your message again.' })
+    const { call } = setup({ runTurn: async () => { throw err } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(await res.json()).toMatchObject({ code: 'disk-full', error: expect.stringContaining('almost full (122 MB free)') })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ working: false, failure: 'disk almost full, 122 MB free', ended: 'halted' })
+  })
+
   test('a turn that failed for the machine says why in the task summary, until the next turn starts (ADR-160)', async () => {
     let err: unknown = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
     let ok = false

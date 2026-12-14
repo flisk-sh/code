@@ -265,6 +265,15 @@ describe('/api/tasks/:id/messages', () => {
     expect((await (await call('/api/tasks/task-1')).json()).failure).toBeUndefined()
   })
 
+  test('the failure comes from the session, so a task restored after a restart is stopped, not idle (ADR-160)', async () => {
+    const saved: (string | undefined)[] = []
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { meta: () => ({ archived: false, failure: 'disk full' }), setFailure: (f?: string) => { saved.push(f) } }), runTurn: async () => { throw new Error('x') } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ failure: 'disk full' })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect(saved).toEqual([undefined, 'turn failed'])
+  })
+
   test('POST rejects empty or non-string content', async () => {
     const { call } = setup()
     await call('/api/tasks', 'POST', { goal: goalBody })

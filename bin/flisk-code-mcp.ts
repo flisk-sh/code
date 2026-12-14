@@ -45,7 +45,7 @@ export async function sendMessage(id: string, content: string, post: typeof call
   return 'Sent. Follow it with read_task.'
 }
 const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
-const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.failure ? `stopped: ${t.failure}` : t.ended === 'halted' ? 'halted' : 'idle')
+const state = (t: any) => (t.asked ? `waiting for you: an approval card expired, not run: ${t.asked}` : t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.failure ? `stopped: ${t.failure}` : t.ended === 'halted' ? 'halted' : 'idle')
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || readableTitle(t.goal?.text)).replace(/\s+/g, ' ')}${prs(t) ? `  PR ${prs(t)}` : ''}`
@@ -53,7 +53,7 @@ export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || reada
 // One task's summary, or undefined for an unknown id.
 const find = async (id: string) => { try { return await call('GET', `/api/tasks/${encodeURIComponent(id)}`) } catch (e: any) { if (/ 404 /.test(e.message)) return undefined; throw e } }
 // Changes with every message, state flip, stop and end, so a flip between two polls is still seen.
-const version = (t: any) => JSON.stringify([t.working, t.waiting, t.messages, t.updatedAt, t.ended, t.cancelled, t.lastStop, t.failure])
+const version = (t: any) => JSON.stringify([t.working, t.waiting, t.messages, t.updatedAt, t.ended, t.cancelled, t.lastStop, t.failure, t.asked])
 
 // Babysit PRs (ADR-156): one line per watch, times in the computer's local time.
 const hm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)

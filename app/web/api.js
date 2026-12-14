@@ -33,6 +33,7 @@ export function toTask(summary) {
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
     state: summary?.working === false && goal?.state === 'running' ? (summary.failure ? 'stopped' : 'idle') : taskState(goal?.state),
     ...(typeof summary?.failure === 'string' && summary.failure ? { failure: summary.failure } : {}),
+    ...(typeof summary?.asked === 'string' && summary.asked ? { asked: summary.asked } : {}),
     ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,

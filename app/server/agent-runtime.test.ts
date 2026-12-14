@@ -1203,3 +1203,85 @@ describe('what a restart and a resend keep', () => {
     rmSync(skills, { recursive: true, force: true })
   })
 })
+
+test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-161)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const prompts: string[] = []
+  let tried = false
+  const agent = createAgentRuntime({
+    chat: scripted([]), root: taintRoot, dataDir,
+    approvals: { open: () => 'a', status: () => 'expired' },
+    external: () => async (turn) => {
+      prompts.push(turn.prompt)
+      if (!tried) {
+        tried = true
+        await turn.approve({ id: 'c1', name: 'Bash', args: { command: 'git push origin main' } }, new AbortController().signal)
+      }
+      return 'ok'
+    },
+  }).openSession('exp', 'ask', goal)
+  agent.append({ role: 'user', content: 'push it' })
+  await agent.run()
+  expect(agent.expiredAsk?.()).toBe('Bash: git push origin main')
+  agent.append({ role: 'user', content: 'sorry, go on' })
+  await agent.run()
+  expect(prompts[1]).toContain('Bash: git push origin main')
+  expect(prompts[1]).toContain('sorry, go on')
+  // Asked again once, not on every later message.
+  expect(agent.expiredAsk?.()).toBeUndefined()
+  agent.append({ role: 'user', content: 'and now?' })
+  await agent.run()
+  expect(prompts[2]).not.toContain('git push')
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+describe('an expired approval card on the built-in loop (ADR-161)', () => {
+  const goal = () => ({ text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null })
+  const call = { id: 'c1', name: 'Bash', args: { command: 'git push' } }
+  const open = (dataDir: string, turns: (approve: () => Promise<unknown>, stop: () => void) => Promise<void>, card: 'expired' | 'pending' = 'expired') => {
+    let cancelled = false
+    const agent: any = createAgentRuntime({
+      chat: scripted([]), root: taintRoot, dataDir, keepThreads: true,
+      approvals: { open: () => 'a', status: () => (cancelled ? 'expired' : card), cancel: () => { cancelled = true } },
+      external: () => async (turn) => {
+        await turns(() => turn.approve(call, new AbortController().signal), () => agent.stop())
+        return 'ok'
+      },
+    })
+    return agent
+  }
+  const send = async (s: any, content: string) => { s.append({ role: 'user', content }); await s.run().catch(() => {}) }
+
+  test('is kept over a restart and a failed retry, and stays when the same step expires again', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+    const goals = goal()
+    let n = 0
+    const turns = async (approve: () => Promise<unknown>) => {
+      n++
+      if (n === 2) throw new Error('the model is down')
+      await approve()
+    }
+    const first = open(dataDir, turns).openSession('exp2', 'ask', goals)
+    await send(first, 'push it')
+    const again = open(dataDir, turns).restore()[0].session
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    await send(again, 'go on')
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    await send(again, 'go on')
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a card expired by Stop is not one the task waits on', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+    const s = open(dataDir, async (approve, stop) => {
+      const answer = approve()
+      stop()
+      await answer
+    }, 'pending').openSession('exp3', 'ask', goal())
+    await send(s, 'push it')
+    expect(s.expiredAsk()).toBeUndefined()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+})

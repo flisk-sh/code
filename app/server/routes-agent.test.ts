@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { line as mcpLine } from '../../bin/flisk-code-mcp.ts'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload } from './agent-runtime'
@@ -1504,4 +1505,12 @@ describe('how a turn the server started really ended', () => {
     expect(turnEnd({ ok: true, body: { ended: 'halted', cancelled: true } })).toEqual({ error: 'You stopped the turn.' })
     expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'timeout-idle' } }).error).toContain('timeout-idle')
   })
+})
+
+test('a task whose approval card expired is "waiting for you" and says what was asked, in the summary and list_tasks (ADR-161)', async () => {
+  const { call, sessions } = setup()
+  await call('/api/tasks', 'POST', { goal: goalBody })
+  Object.assign(sessions.get('task-1')!, { expiredAsk: () => 'Bash: git push origin main' })
+  expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ waiting: true, asked: 'Bash: git push origin main' })
+  expect(mcpLine({ id: 't', goal: { text: 'x' }, waiting: true, asked: 'Bash: git push origin main' })).toContain('waiting for you: an approval card expired, not run: Bash: git push origin main')
 })

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ApiError, GOAL_BUDGET, createTask, deleteTask, getBranchChanges, getBranchDiff, getChanges, getFileText, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, taskState, toApproval, toTask, undoTask, call } from './api.js'
+import { goalCard, sidebarTasks } from './model.js'
 import { EFFORTS, EFFORT_TOKENS, MAX_OUTPUT_TOKENS, effortToMaxTokens, isEffort } from './effort.js'
 
 type Seen = { url: string; init: RequestInit }
@@ -470,4 +471,10 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     await resetModes(impl)
     expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
   })
+})
+
+test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-161)', () => {
+  const task = toTask({ id: 't', working: false, waiting: true, asked: 'Bash: ls', goal: { text: 'x', state: 'running' } })
+  expect(sidebarTasks([task])[0]).toMatchObject({ waiting: true, stateLabel: 'Waiting for you: Bash: ls' })
+  expect(goalCard({ text: 'x', state: 'running' }, task.state, [], '', task.asked)?.stateLabel).toBe('Waiting for you: Bash: ls')
 })

@@ -26,6 +26,8 @@ export interface Thread {
   pinned?: boolean
   /** Content from outside the project reached this task (ADR-132). */
   outside?: boolean
+  /** The step whose approval card expired and was not asked again yet (ADR-161). */
+  unasked?: string
   /** Tokens this task has spent, as its providers reported them. Absent in older files. */
   usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }
   /** The provider and model this task started with. A later switch of the active provider does not change it. */
@@ -83,7 +85,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
         messages.push({ role: 'assistant', content: `${INTERRUPTED} Send a message to continue.` })
       }
-      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, unasked: typeof t.unasked === 'string' ? t.unasked : undefined, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {
       // The name only: a parse error can quote the content.
       console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)

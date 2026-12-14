@@ -36,6 +36,7 @@ describe('state and shape adapters', () => {
     expect(taskState('done')).toBe('done')
     expect(taskState('stopped-budget')).toBe('stopped')
     expect(taskState('stopped-user')).toBe('stopped')
+    expect(toTask({ id: 't', working: false, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'stopped', failure: 'disk full' })
     expect(taskState('idle')).toBe('idle')
     expect(taskState(undefined)).toBe('idle')
   })

@@ -240,6 +240,31 @@ describe('/api/tasks/:id/messages', () => {
     expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(2)
   })
 
+  test('a turn that failed for the machine says why in the task summary, until the next turn starts (ADR-160)', async () => {
+    let err: unknown = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    let ok = false
+    const { call } = setup({ runTurn: async () => { if (!ok) throw err } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(res.status).toBe(502)
+    expect(await res.json()).toMatchObject({ code: 'disk-full', error: expect.stringContaining('disk is full') })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ working: false, failure: 'disk full', ended: 'halted' })
+    expect((await (await call('/api/tasks')).json()).tasks[0]).toMatchObject({ failure: 'disk full' })
+    const hint = (hint: string) => Object.assign(new Error(`claude-local: ${hint}`), { name: 'AgentError', hint })
+    err = hint('The worktree folder of this task is gone (/x/y) and its branch claude/a-b-123456 is gone too, so there is nothing to restore. Delete this task.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('worktree folder gone')
+    err = hint('Your Claude limit is used up. It resets at Sat 1:00 PM. Nothing was started. Your message is kept and goes with the next one you send.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('Claude limit used up, resets Sat 1:00 PM')
+    err = hint('Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('approval hooks not loaded')
+    ok = true
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'fine' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBeUndefined()
+  })
+
   test('POST rejects empty or non-string content', async () => {
     const { call } = setup()
     await call('/api/tasks', 'POST', { goal: goalBody })
@@ -1017,14 +1042,13 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
-  test('green and done watches do not count or block; proposing again replaces them', async () => {
+  test('a green watch is still watched, so proposing again returns it; a done one is replaced', async () => {
     const t = babysit()
     const [a] = await t.started()
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'green' })
     const again = await t.propose({ task: 't1', urls: [URL1] })
-    expect(again.body.watches[0]).toMatchObject({ state: 'planned' })
-    expect(again.body.watches[0].id).not.toBe(a)
+    expect(again.body.watches[0]).toMatchObject({ id: a, state: 'green' })
     expect((await t.call('/api/babysit')).body.watches.filter((w: any) => w.url === URL1)).toHaveLength(1)
     t.done()
   })
@@ -1099,17 +1123,23 @@ describe('babysit (ADR-156)', () => {
     expect(parseView(null)).toBeNull()
   })
 
-  test('merged and closed end the watch, green stops it, a time limit ends it', async () => {
+  test('merged and closed end the watch, green is watched again later, a time limit ends it', async () => {
     const t = babysit()
     const [a, b] = await t.started()
     t.prs[URL1] = pr({ state: 'MERGED' })
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'done', why: 'merged', next: null })
-    expect(await t.get(b)).toMatchObject({ state: 'green', next: null })
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    expect((await t.get(b)).next).not.toBeNull()
     t.views.length = 0
     t.clock.t += 600 * MIN
     await t.tick()
-    expect(t.views).toEqual([])
+    expect(t.views).toHaveLength(1)
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    t.prs[URL2] = pr({ state: 'MERGED' })
+    t.clock.t += 61 * MIN
+    await t.tick()
+    expect(await t.get(b)).toMatchObject({ state: 'done', why: 'merged', next: null })
     const c = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'QUEUED' }] }) })
     c.state.open.t1 = [{ url: URL1, state: 'open' as const }]
     const [id] = await c.started()

@@ -462,11 +462,4 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(lostServer(refused)).toBe(false)
     expect(refused.message).toBe('Confirm Autopilot first.')
   })
-
-  test('loading the page puts every Autopilot task back in Co-pilot and leaves the others alone', async () => {
-    const { resetModes } = await import('./api.js')
-    const { impl, seen } = fakeFetch((url) => ({ body: url === '/api/tasks' ? { tasks: [{ id: 'a', mode: 'autopilot', working: true }, { id: 'b', mode: 'ask' }] } : {} }))
-    await resetModes(impl)
-    expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
-  })
 })

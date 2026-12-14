@@ -217,13 +217,6 @@ export function lostServerMessage(err, native) {
   return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
 }
 
-// A freshly loaded page starts in Co-pilot, so Autopilot is never on unnoticed (ADR-126). Dropping to Co-pilot is
-// always safe: a running turn goes on and asks before its next change.
-export async function resetModes(fetchImpl) {
-  const on = (await listTasks(fetchImpl)).filter((t) => t.mode === 'autopilot')
-  await Promise.all(on.map((t) => setTaskMode(fetchImpl, t.id, 'ask')))
-}
-
 // Scheduled routines (ADR-144). A server from before this does not know the routes, so say what to do.
 const routes = (fetchImpl, url, init) => call(fetchImpl, url, init).then((r) => {
   if (outdated(r)) throw new ApiError('Restart Flisk Code to use Scheduled.', 404)

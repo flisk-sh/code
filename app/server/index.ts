@@ -108,6 +108,17 @@ export function start(port = 0, deps: Deps = {}) {
       console.error('could not save the Claude choice; it lasts until Flisk Code is restarted')
     }
   }
+  // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-159).
+  const autopilotPath = join(dataDir, 'autopilot')
+  const autopilotKept = (() => { try { return readFileSync(autopilotPath, 'utf8').trim() === 'on' } catch { return false } })()
+  const rememberAutopilot = () => {
+    try {
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+      writeFileSync(autopilotPath, 'on\n', { mode: 0o600 })
+    } catch {
+      console.error('could not save the Autopilot choice; it lasts until Flisk Code is restarted')
+    }
+  }
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -115,7 +126,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
   // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
-  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember })
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`

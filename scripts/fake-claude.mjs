@@ -6,7 +6,7 @@
 // Like 2.1.332 under --restricted, file tools work only in the working folder and --add-dir folders, whatever a hook
 // says. When Flisk Code says it is reopening the session, the rest of the script waits for the resumed run.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { dirname, join, sep } from 'node:path'
 
 const dir = process.env.FAKE_CLAUDE_DIR
@@ -96,7 +96,7 @@ let last = 'done'
 let replies = 0
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
-  if (step.linger || step.after) continue
+  if (step.linger || step.after || step.child || step.helper) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.sleep) {
     await Bun.sleep(step.sleep)
@@ -161,4 +161,7 @@ for (const step of script.filter((s) => s.after)) {
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
 }
+// Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
+// Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
+for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
 if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

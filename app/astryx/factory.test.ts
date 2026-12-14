@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { cannotTake, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { cannotTake, daysShown, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -30,10 +30,16 @@ describe('a Factory run in the plan list', () => {
     expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['goal', 'co'])
     expect([routeOf(null, undefined), modeOf(null, undefined)]).toEqual(['chat', null])
   })
+  test('the watch length shows only where something keeps running for it', () => {
+    expect(['copilot', 'autopilot', 'factory-co', 'factory-auto'].map(daysShown)).toEqual([false, false, false, false])
+    expect(daysShown('babysit')).toBe(true)
+  })
   test('takes a goal whole or says why not', () => {
     expect(cannotTake('chat', 'x'.repeat(9000), true)).toBe('')
     expect(cannotTake('goal', 'do it', false)).toBe('')
-    expect(cannotTake('goal', 'do it', true)).toContain('text only')
+    // Screenshots go with the goal or the answer to the planner.
+    expect(cannotTake('goal', 'do it', true)).toBe('')
+    expect(cannotTake('answer', 'see this', true)).toBe('')
     expect(cannotTake('answer', 'x'.repeat(2001), false)).toContain('at most 2000')
   })
   test('a run without a planner task is found again, and a stopped one asks for nothing', () => {

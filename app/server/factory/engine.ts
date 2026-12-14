@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
-import { noRatchet, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { brokenCheck, noRatchet, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 export type ItemState = 'ready' | 'owning' | 'proving' | 'pushing' | 'checking' | 'verifying' | 'watching' | 'done' | 'person'
 export interface Item extends PlanItem {
@@ -43,7 +43,7 @@ export interface Run {
   createdAt: number; startedAt?: number; doneAt?: number
   quietMs: number; tickedAt: number; notBefore: number; waits: number
   tokens: Record<string, number>; filed: number; followUps: number
-  classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
+  classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; /** How often Factory planned again because a check could not run. */ replans?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
 }
 
 export interface Ran { /** null: no exit code (timeout, signal, could not start). */ code: number | null; out: string; err: string; cut?: boolean }
@@ -57,7 +57,7 @@ export interface FactoryDeps {
     /** The task whose goal carries this marker, if one was already made. */
     find: (marker: string) => Promise<{ id: string; dir: string; branch: string } | null>
     /** Settles when the turn ends. `retry`: nothing was wrong with the work. */
-    send: (id: string, content: string) => Promise<{ error?: string; retry?: boolean }>
+    send: (id: string, content: string, images?: Picture[]) => Promise<{ error?: string; retry?: boolean }>
     read: (id: string) => Promise<{ text: string; tokens: number; busy: boolean } | null>
     stop: (id: string) => Promise<unknown>
   }
@@ -113,6 +113,23 @@ export function parsePr(data: any): PrView | null {
   }
 }
 
+export interface Picture { name: string; mediaType: string; base64: string }
+const MAX_PICTURES = 4
+/** The screenshots of a request, or why they are refused. The same limits as a message's images. */
+export function picturesFrom(v: unknown): Picture[] | string {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.length > MAX_PICTURES) return `images must be a list of at most ${MAX_PICTURES}`
+  const got: Picture[] = []
+  for (const x of v) {
+    const o = (x ?? {}) as Record<string, unknown>
+    if (typeof o.name !== 'string' || !o.name.trim()) return 'each image needs a name'
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(o.mediaType as string)) return 'each image must be png, jpeg, webp or gif'
+    if (typeof o.base64 !== 'string' || o.base64.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.base64)) return 'each image must be base64, under 5,600,000 characters'
+    got.push({ name: o.name.slice(0, 120), mediaType: o.mediaType as string, base64: o.base64 })
+  }
+  return got
+}
+
 export function createFactory(deps: FactoryDeps) {
   const home = join(deps.dataDir, 'factory')
   const now = deps.now ?? Date.now
@@ -140,6 +157,14 @@ export function createFactory(deps: FactoryDeps) {
   } catch { /* none yet */ }
 
   const stopFile = (r: Run) => join(home, `${r.id}.stop`)
+  // Screenshots the person sent with the goal or an answer, for the planner only. Kept apart from the run, which is shown.
+  const picFile = (r: Run) => join(home, `${r.id}.images`)
+  const picturesOf = (r: Run): Picture[] => { try { return JSON.parse(readFileSync(picFile(r), 'utf8')) } catch { return [] } }
+  const keepPictures = (r: Run, more: Picture[]) => {
+    if (!more.length) return
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    writeFileSync(picFile(r), JSON.stringify([...picturesOf(r), ...more].slice(-MAX_PICTURES)), { mode: 0o600 })
+  }
   const stopped = (r: Run) => existsSync(stopFile(r))
   const save = (r: Run) => {
     mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -206,7 +231,7 @@ export function createFactory(deps: FactoryDeps) {
     const unverify = () => { for (const i of r.items) if (role === 'verify' && i.state === 'verifying' && i.reviewTask === task) i.state = 'checking' }
     turns.set(task, entry)
     entry.done = (async () => {
-      const sent = await deps.tasks.send(task, content).catch((e) => ({ error: (e as Error).message, retry: false }))
+      const sent = await deps.tasks.send(task, content, role === 'plan' ? picturesOf(r) : undefined).catch((e) => ({ error: (e as Error).message, retry: false }))
       const got = await deps.tasks.read(task)
       if (got) r.tokens[task] = Math.max(r.tokens[task] ?? 0, got.tokens)
       if (gone()) return
@@ -276,6 +301,7 @@ export function createFactory(deps: FactoryDeps) {
     const key = randomBytes(8).toString('hex')
     const prompt = [
       `Factory planning turn. Goal from the person: ${r.goal}`,
+      r.items.some((i) => i.state === 'done') ? `Already merged, do not plan again and do not reuse these ids: ${r.items.filter((i) => i.state === 'done').map((i) => `${i.id} (${i.title})`).join(', ')}` : '',
       r.answers.length ? `Their answers to your earlier questions:\n- ${r.answers.join('\n- ')}` : '',
       'Read this repository and write a plan. Change nothing. Riskiest unknown first; a test harness or baseline before features; small items, each one pull request.',
       'Predicates are commands run without a shell from the repository root; exit 0 means true. The top-level predicates say when the whole goal is met and must fail today. An item\'s predicates must fail before it and pass after it.',
@@ -286,18 +312,44 @@ export function createFactory(deps: FactoryDeps) {
     turn(r, 'plan', made.id, prompt, (text, error) => {
       const record = reply(text, key)
       const got: Plan | string = record ? planFrom(record) : error ?? 'the planning turn gave no plan'
-      if (typeof got === 'string') return halt(r, 'asking', got)
+      if (typeof got === 'string') return got.includes(' cannot run: ') && replan(r, got) ? undefined : halt(r, 'asking', got)
       if (got.questions.length) { r.questions = got.questions; return halt(r, 'asking', 'the plan has questions for you') }
       r.questions = []
       r.predicates = got.predicates
       r.optional = [...new Set([...r.optional, ...got.optional.filter((n) => !r.required.some((q) => q.name === n))])]
       // A new plan gets new tasks and branches, also where it reuses an id.
       r.gen = (r.gen ?? 0) + 1
-      r.items = got.items.map((i) => ({ ...i, state: 'ready', attempts: 0, turns: 0, failures: [] }))
+      const planned = got.items.map((i): Item => ({ ...i, state: 'ready', attempts: 0, turns: 0, failures: [] }))
+      // A merged item keeps its record; one whose id the new plan takes again is kept under the plan it came from.
+      const done = r.items.filter((i) => i.state === 'done').map((i) => (planned.some((p) => p.id === i.id) ? { ...i, id: `${i.id}@${r.gen ?? 0}` } : i))
+      r.items = [...done, ...planned]
       r.state = 'approval'
       openCard(r)
       tell(r, 'the plan is ready: approve it on the approvals page')
     })
+  }
+
+  /** Plans again without being asked, twice at most. The new plan takes a new approval: nothing is loosened by itself. */
+  function replan(r: Run, why: string): boolean {
+    if ((r.replans ?? 0) >= 2) return false
+    r.replans = (r.replans ?? 0) + 1
+    r.answers.push(`Factory refused the last plan: ${why}. Every check must parse, and fail only because the work is missing. Plan what is not merged yet.`.slice(0, 2000))
+    for (const i of r.items) if (i.card) { deps.approve.cancel(i.card); delete i.card }
+    delete r.grant
+    delete r.why
+    r.state = 'planning'
+    journal(r, 'planning again', why)
+    return true
+  }
+
+  /** A check of the approved plan that cannot run is Factory's fault, not the work's: it plans again, once nothing is in flight. */
+  function repair(r: Run): boolean {
+    // Only a run that goes on by itself: a Pause or Stop pressed during this pass stays.
+    if (stopped(r) || !(r.state === 'running' || (r.state === 'paused' && r.why === WAITING))) return false
+    if ([...turns.values()].some((t) => t.run === r.id) || r.items.some((i) => i.state !== 'done' && i.pr)) return false
+    const checks = [...r.predicates, ...r.items.filter((i) => i.state !== 'done').flatMap((i) => i.predicates)]
+    const why = checks.map(brokenCheck).find(Boolean)
+    return !!why && replan(r, why)
   }
 
   function openCard(r: Run) {
@@ -748,6 +800,7 @@ export function createFactory(deps: FactoryDeps) {
     if (deps.env?.FACTORY_PAUSE || existsSync(join(home, 'PAUSE'))) return
     // Paused only because everything waited for the person: it goes on as soon as one item is settled on GitHub.
     if (r.state === 'paused') {
+      if (r.why === WAITING && repair(r)) return
       if (now() < r.notBefore || now() - r.startedAt! >= LIMITS.wallMs || !(await pickUp(r))) return
       r.state = 'running'
       r.quietMs = 0
@@ -780,6 +833,7 @@ export function createFactory(deps: FactoryDeps) {
     for (const i of r.items.filter((x) => x.state === 'pushing')) await push(r, i)
     for (const i of r.items.filter((x) => x.state === 'checking')) await watchPr(r, i)
     for (const i of r.items.filter((x) => x.state === 'watching')) await watchBase(r, i)
+    if (repair(r)) return
     if ([...turns.values()].some((t) => t.run === r.id)) return
     // One owner at a time: what was interrupted first, then the next item whose dependencies are merged.
     const open = r.items.filter((i) => ['pushing', 'checking', 'verifying'].includes(i.state)).length
@@ -860,9 +914,12 @@ export function createFactory(deps: FactoryDeps) {
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         const goal = typeof body.goal === 'string' ? body.goal.trim() : ''
         if (!goal || goal.length > 2000 || (body.mode !== undefined && body.mode !== 'auto' && body.mode !== 'co')) return json({ error: 'goal must be text of at most 2000 characters and mode auto or co' }, 400)
+        const pics = picturesFrom(body.images)
+        if (typeof pics === 'string') return json({ error: pics }, 400)
         const r: Run = { id: randomUUID().slice(0, 8), goal, mode: body.mode === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
         runs.set(r.id, r)
         save(r)
+        keepPictures(r, pics)
         journal(r, 'proposed', goal)
         return json(show(r), 201)
       }
@@ -881,6 +938,9 @@ export function createFactory(deps: FactoryDeps) {
       } else if (stopped(r)) return json({ error: 'This run was stopped. Start a new one.' }, 409)
       else if (what === 'plan' && r.state === 'proposed') r.state = 'planning'
       else if (what === 'answer' && r.state === 'asking' && typeof body.text === 'string' && body.text.trim()) {
+        const pics = picturesFrom(body.images)
+        if (typeof pics === 'string') return json({ error: pics }, 400)
+        keepPictures(r, pics)
         r.answers.push(body.text.trim().slice(0, 2000))
         r.state = 'planning'
         delete r.grant

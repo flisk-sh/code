@@ -16,7 +16,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    checks: [] as string[][], head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
+    checks: [] as string[][], pictures: [] as string[], head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
     threads: [] as any[], says: null as null | object[], answered: true, ...over,
@@ -67,7 +67,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     tasks: {
       create: async (goal) => { w.made.push(goal); return { id: `t${w.made.length}`, dir, branch: `claude/b${w.made.length}` } },
       find: async (marker) => { const i = w.made.findIndex((g) => g.startsWith(marker)); return i < 0 ? null : { id: `t${i + 1}`, dir, branch: `claude/b${i + 1}` } },
-      send: async (id, content) => {
+      send: async (id, content, images) => {
+        if (images?.length) w.pictures.push(...images.map((x) => x.name))
         w.prompts.push(content)
         const fail = w.sends.shift()
         if (fail) return fail
@@ -752,6 +753,17 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(2)
     const run = (await t.call('/api/factory')).body.runs[0]
     expect(run).toMatchObject({ state: 'stopped', why: 'you pressed Stop' })
+  })
+
+  test('screenshots sent with a goal reach the planner, and nothing else takes them', async () => {
+    const t = world({})
+    const shot = { name: 'shot.png', mediaType: 'image/png', base64: 'iVBORw0KGgo=' }
+    const { body } = await t.call('/api/factory', { goal: 'do it', mode: 'auto', images: [shot] })
+    await t.call(`/api/factory/${body.id}`, { do: 'plan' })
+    await t.tick(2)
+    expect(t.w.pictures).toEqual(['shot.png'])
+    expect((await t.call('/api/factory', { goal: 'x', images: [{ ...shot, mediaType: 'text/html' }] })).status).toBe(400)
+    expect(JSON.stringify((await t.call('/api/factory')).body)).not.toContain('iVBOR')
   })
 
   test('a run the person paused is not picked up by itself', async () => {

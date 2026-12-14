@@ -57,7 +57,7 @@ export interface FactoryDeps {
     /** The task whose goal carries this marker, if one was already made. */
     find: (marker: string) => Promise<{ id: string; dir: string; branch: string } | null>
     /** Settles when the turn ends. `retry`: nothing was wrong with the work. */
-    send: (id: string, content: string) => Promise<{ error?: string; retry?: boolean }>
+    send: (id: string, content: string, images?: Picture[]) => Promise<{ error?: string; retry?: boolean }>
     read: (id: string) => Promise<{ text: string; tokens: number; busy: boolean } | null>
     stop: (id: string) => Promise<unknown>
   }
@@ -113,6 +113,23 @@ export function parsePr(data: any): PrView | null {
   }
 }
 
+export interface Picture { name: string; mediaType: string; base64: string }
+const MAX_PICTURES = 4
+/** The screenshots of a request, or why they are refused. The same limits as a message's images. */
+export function picturesFrom(v: unknown): Picture[] | string {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.length > MAX_PICTURES) return `images must be a list of at most ${MAX_PICTURES}`
+  const got: Picture[] = []
+  for (const x of v) {
+    const o = (x ?? {}) as Record<string, unknown>
+    if (typeof o.name !== 'string' || !o.name.trim()) return 'each image needs a name'
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(o.mediaType as string)) return 'each image must be png, jpeg, webp or gif'
+    if (typeof o.base64 !== 'string' || o.base64.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.base64)) return 'each image must be base64, under 5,600,000 characters'
+    got.push({ name: o.name.slice(0, 120), mediaType: o.mediaType as string, base64: o.base64 })
+  }
+  return got
+}
+
 export function createFactory(deps: FactoryDeps) {
   const home = join(deps.dataDir, 'factory')
   const now = deps.now ?? Date.now
@@ -140,6 +157,14 @@ export function createFactory(deps: FactoryDeps) {
   } catch { /* none yet */ }
 
   const stopFile = (r: Run) => join(home, `${r.id}.stop`)
+  // Screenshots the person sent with the goal or an answer, for the planner only. Kept apart from the run, which is shown.
+  const picFile = (r: Run) => join(home, `${r.id}.images`)
+  const picturesOf = (r: Run): Picture[] => { try { return JSON.parse(readFileSync(picFile(r), 'utf8')) } catch { return [] } }
+  const keepPictures = (r: Run, more: Picture[]) => {
+    if (!more.length) return
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    writeFileSync(picFile(r), JSON.stringify([...picturesOf(r), ...more].slice(-MAX_PICTURES)), { mode: 0o600 })
+  }
   const stopped = (r: Run) => existsSync(stopFile(r))
   const save = (r: Run) => {
     mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -206,7 +231,7 @@ export function createFactory(deps: FactoryDeps) {
     const unverify = () => { for (const i of r.items) if (role === 'verify' && i.state === 'verifying' && i.reviewTask === task) i.state = 'checking' }
     turns.set(task, entry)
     entry.done = (async () => {
-      const sent = await deps.tasks.send(task, content).catch((e) => ({ error: (e as Error).message, retry: false }))
+      const sent = await deps.tasks.send(task, content, role === 'plan' ? picturesOf(r) : undefined).catch((e) => ({ error: (e as Error).message, retry: false }))
       const got = await deps.tasks.read(task)
       if (got) r.tokens[task] = Math.max(r.tokens[task] ?? 0, got.tokens)
       if (gone()) return
@@ -884,9 +909,12 @@ export function createFactory(deps: FactoryDeps) {
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         const goal = typeof body.goal === 'string' ? body.goal.trim() : ''
         if (!goal || goal.length > 2000 || (body.mode !== undefined && body.mode !== 'auto' && body.mode !== 'co')) return json({ error: 'goal must be text of at most 2000 characters and mode auto or co' }, 400)
+        const pics = picturesFrom(body.images)
+        if (typeof pics === 'string') return json({ error: pics }, 400)
         const r: Run = { id: randomUUID().slice(0, 8), goal, mode: body.mode === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
         runs.set(r.id, r)
         save(r)
+        keepPictures(r, pics)
         journal(r, 'proposed', goal)
         return json(show(r), 201)
       }
@@ -905,6 +933,9 @@ export function createFactory(deps: FactoryDeps) {
       } else if (stopped(r)) return json({ error: 'This run was stopped. Start a new one.' }, 409)
       else if (what === 'plan' && r.state === 'proposed') r.state = 'planning'
       else if (what === 'answer' && r.state === 'asking' && typeof body.text === 'string' && body.text.trim()) {
+        const pics = picturesFrom(body.images)
+        if (typeof pics === 'string') return json({ error: pics }, 400)
+        keepPictures(r, pics)
         r.answers.push(body.text.trim().slice(0, 2000))
         r.state = 'planning'
         delete r.grant

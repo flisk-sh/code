@@ -253,9 +253,9 @@ export function start(port = 0, deps: Deps = {}) {
     approve: approval,
     notify: deps.keepThreads ? notify : undefined,
     env: process.env,
-    tasks: factoryTasks(ask, async (task, content) => {
+    tasks: factoryTasks(ask, async (task, content, images) => {
       if ((await taskOf(task))?.canStop) return { retry: true, error: 'the task is busy' }
-      return ask('POST', `/api/tasks/${task}/messages`, { content }).then(turnEnd)
+      return ask('POST', `/api/tasks/${task}/messages`, images?.length ? { content, images } : { content }).then(turnEnd)
     }),
   })
   const routines = createRoutines({

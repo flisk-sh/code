@@ -68,13 +68,13 @@ export function useFactory(taskId, select) {
     if (await act(proposed.id, 'plan')) { choose(null); from.current = taskId; setStarted(proposed.id) }
   }
   /** True when Factory took the message. */
-  const take = async (text) => {
+  const take = async (text, images = []) => {
     const route = routeOf(chosen, run)
-    if (route === 'answer') return act(run.id, 'answer', { text })
+    if (route === 'answer') return act(run.id, 'answer', { text, ...(images.length ? { images } : {}) })
     if (route === 'chat') return null
     setRefusal('')
     try {
-      const made = await call('/api/factory', { goal: text, mode: chosen })
+      const made = await call('/api/factory', { goal: text, mode: chosen, ...(images.length ? { images } : {}) })
       await call(`/api/factory/${made.id}`, { do: 'plan' })
       choose(null)
       from.current = taskId
@@ -83,8 +83,8 @@ export function useFactory(taskId, select) {
       return true
     } catch (err) { setError(describeError(err)); return false }
   }
-  const cannot = (message, attached) => {
-    const why = cannotTake(routeOf(chosen, run), message, attached)
+  const cannot = (message) => {
+    const why = cannotTake(routeOf(chosen, run), message)
     setRefusal(why)
     return why
   }

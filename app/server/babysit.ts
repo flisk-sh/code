@@ -138,7 +138,8 @@ export function createBabysit(deps: BabysitDeps) {
   const saved = (res: Response) => (save() ? res : json({ error: 'Could not save: the folder is not writable.' }, 500))
   // An old pull request gets its whole time from when the watch started.
   const until = (w: Watch) => Math.max(w.openedAt, w.addedAt) + w.days * DAY
-  const live = (w: Watch) => w.state !== 'done' && w.state !== 'green'
+  // Green is not the end: main moves, so a green PR is looked at again, hourly, until it is merged, closed or past the time limit.
+  const live = (w: Watch) => w.state !== 'done'
   const here = (w: Watch) => w.project === deps.projectRoot
   const find = (id: string) => watches.find((w) => w.id === id)
 
@@ -165,7 +166,8 @@ export function createBabysit(deps: BabysitDeps) {
       if (!find(w.id)) return
       if (!pr) return later(w, 'waiting', 'Could not read the pull request with gh. Trying again later.')
       const { verdict, problems, key } = assess(pr, w.seen, now())
-      if (verdict === 'merged' || verdict === 'closed' || verdict === 'green') { w.state = verdict === 'green' ? 'green' : 'done'; w.why = verdict === 'green' ? undefined : verdict; w.next = null }
+      if (verdict === 'merged' || verdict === 'closed') { w.state = 'done'; w.why = verdict; w.next = null }
+      else if (verdict === 'green') { w.state = 'green'; w.why = undefined; w.step = 5; w.next = now() + delay(5) }
       else if (verdict === 'pending') later(w, 'waiting')
       else if (verdict === 'needs-you') later(w, 'needs-you', `The same problem is still there after a fix turn: ${problems[0]}`)
       else if (w.fixes >= 5) later(w, 'needs-you', 'Stopped after 5 fix turns. Look at it yourself.')
@@ -203,7 +205,7 @@ export function createBabysit(deps: BabysitDeps) {
   /** Checks what is due, at most 3. Called by the routines timer once it holds the process lock. */
   function tick(): Promise<unknown> {
     const at = now()
-    const due = watches.filter((w) => (w.state === 'waiting' || w.state === 'needs-you') && w.next !== null && w.next <= at && here(w))
+    const due = watches.filter((w) => (w.state === 'waiting' || w.state === 'needs-you' || w.state === 'green') && w.next !== null && w.next <= at && here(w))
     return Promise.all(due.slice(0, 3).map(check))
   }
 

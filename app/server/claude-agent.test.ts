@@ -366,6 +366,58 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.transcript(id)).map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
+  test('a resumed session that first reports a background command it lost is not taken for one without hooks (ADR-165)', async () => {
+    configure({ orphanNotice: true })
+    const a = app()
+    const id = await a.task()
+    expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+    expect((await a.send(id, [{ sleep: 100 }, { text: 'two' }])).status).toBe(201)
+    expect((await a.transcript(id)).at(-1)!.content).toBe('two')
+    // One preflight and one run for each turn: nothing was started again.
+    expect(jsonl('calls.jsonl')).toHaveLength(4)
+  })
+
+  test('a lost background command does not excuse hooks that did not load (ADR-165)', async () => {
+    const a = app()
+    const id = await a.task()
+    expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+    configure({ orphanNotice: true, noHooksOnCall: 4 })
+    const res = await a.send(id, [{ text: 'two' }])
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toContain('did not load the approval hooks')
+    expect((await a.transcript(id)).map((m) => m.content)).not.toContain('two')
+  })
+
+  test('a program that ends before it starts is started once more', async () => {
+    // Starts are counted in calls.jsonl: only the first one ends.
+    configure({ endsOnStart: 1 })
+    const a = app()
+    expect((await a.send(await a.task(), [{ text: 'hi' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl')).toHaveLength(3)
+  })
+
+  test('a program that keeps ending before it starts is named as that, not as hooks or settings', async () => {
+    configure({ endsOnStart: 9 })
+    const a = app()
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain('ended before it started (exit 1)')
+    expect(error).not.toContain('hooks')
+    expect(jsonl('calls.jsonl')).toHaveLength(2)
+  })
+
+  test('managed settings are named only when this computer has them', async () => {
+    configure({ noHooks: true })
+    const file = join(fakeDir, 'managed-settings.json')
+    const error = async () => {
+      const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, managedSettings: file } })
+      return ((await (await a.send(await a.task(), [{ text: 'hi' }])).json()) as { error: string }).error
+    }
+    expect(await error()).not.toContain('managed settings')
+    writeFileSync(file, '{}')
+    expect(await error()).toContain(file)
+  })
+
   test('an extra tool, an MCP server, another permission mode or a foreign plugin stops the run', async () => {
     const a = app()
     for (const [init, why] of [

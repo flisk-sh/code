@@ -195,6 +195,22 @@ const predicate = (v: unknown): Predicate | null => {
   return str(o.id, 60) && argv.length && argv.length === (o.argv as unknown[]).length ? { id: str(o.id, 60), argv } : null
 }
 
+/**
+ * Why a check can never pass whatever the code says, or ''. Such a check also "fails before the work", so nothing else
+ * would notice. Scripts given to bun or node are parsed, never run.
+ */
+export function brokenCheck(p: Predicate): string {
+  const [program, flag, script] = p.argv
+  if (!/(^|\/)(bun|node)$/.test(program ?? '') || !['-e', '--eval', '-p', '--print'].includes(flag ?? '') || script === undefined) return ''
+  try {
+    new Bun.Transpiler({ loader: 'ts' }).transformSync(script)
+    return ''
+  } catch (err) {
+    const first = (err as { errors?: { message: string }[] }).errors?.[0]?.message ?? (err as Error).message
+    return `the check ${p.id} cannot run: ${first}`
+  }
+}
+
 /** A plan from a planning turn's record, or why it cannot be used. */
 export function planFrom(v: Record<string, unknown>): Plan | string {
   const items = list(v.items, 30, (x): PlanItem | null => {
@@ -208,6 +224,8 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   if (plan.questions.length) return plan
   if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
   if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'
+  const broken = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(brokenCheck).find(Boolean)
+  if (broken) return broken
   const ids = new Set<string>()
   // Dependencies only point backwards, so there is no cycle to find.
   for (const i of items) {

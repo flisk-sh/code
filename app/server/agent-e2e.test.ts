@@ -2,7 +2,7 @@ import { printed } from './agent-runtime'
 // End-to-end over HTTP: the real index.ts server, the agent loop, the executor, the journal and the approval
 // origin. Inference is a scripted fake fetch. No network, no real key.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
@@ -104,6 +104,45 @@ describe('autopilot', () => {
     expect(existsSync(join(root, '.claude')) || existsSync(join(root, '.env'))).toBe(false)
     expect(((await (await api('/api/undo', 'POST', { task: task.id })).json()) as { status: string }).status).toBe('undone')
     expect(existsSync(join(root, 'auto.txt'))).toBe(false)
+  })
+  test('a confirmation survives a restart, a mere request does not, and without the file a restored task asks (ADR-161)', async () => {
+    const kept = mkdtempSync(join(tmpdir(), 'fce2e-kept-'))
+    const file = join(kept, 'autopilot')
+    const restart = (replies: Scripted[] = []) => {
+      s?.server.stop(true)
+      s?.approval.server.stop(true)
+      s = start(0, { keyPath, dataDir: kept, projectRoot: root, approvalPollMs: 10, keepThreads: true, fetch: scriptedInference(replies).f })
+    }
+    const state = async () => ((await (await api('/api/autopilot')).json()) as { state: string }).state
+
+    restart()
+    await api('/api/autopilot', 'POST', {})
+    restart()
+    expect(existsSync(file)).toBe(false)
+    expect(await state()).toBe('off')
+
+    await api('/api/autopilot', 'POST', {})
+    const nonce = { 'x-approval-nonce': s.approval.secret }
+    const { approvals } = (await (await fetch(`${s.approval.url}/pending`, { headers: nonce })).json()) as { approvals: { approvalId: string; payloadSha256: string }[] }
+    const { approvalId, payloadSha256 } = approvals[0]!
+    await fetch(`${s.approval.url}/approve`, { method: 'POST', headers: { ...nonce, origin: s.approval.url, 'content-type': 'application/json' }, body: JSON.stringify({ approvalId, payloadSha256, nonce: s.approval.secret }) })
+    restart([says('hello')])
+    expect(await state()).toBe('on')
+    const listed = async (id: string) => ((await (await api('/api/tasks')).json()) as { tasks: { id: string; mode: string }[] }).tasks.find((t) => t.id === id)?.mode
+
+    const task = await newTask('ask')
+    expect((await api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'hi', mode: 'autopilot' })).status).toBe(201)
+    restart()
+    expect(await listed(task.id)).toBe('autopilot')
+    rmSync(file)
+    restart([writeCall('k1', 'kept.txt', 'x'), says('done')])
+    expect(await state()).toBe('off')
+    const sent = api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'write it' })
+    const card = await waitForCard(task.id)
+    expect(existsSync(join(root, 'kept.txt'))).toBe(false)
+    await decide(task.id, { name: 'write_file', args: { path: 'kept.txt', content: 'x' } }, card.id, 'deny')
+    expect((await sent).status).toBe(201)
+    expect(existsSync(join(root, 'kept.txt'))).toBe(false)
   })
 })
 

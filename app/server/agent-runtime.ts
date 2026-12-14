@@ -952,7 +952,7 @@ export class TaskAgent implements AgentSession {
 export interface AgentRuntime {
   openSession(taskId: string, mode: Mode, goal?: Goal, worktree?: Worktree, note?: string): TaskAgent
   /** Threads from earlier runs. Each comes back in the mode it was left in (ADR-161). */
-  restore(): { id: string; goal: Goal; session: TaskAgent }[]
+  restore(): { id: string; goal: Goal; mode: Mode; session: TaskAgent }[]
   fork(from: string, taskId: string, upTo: number, goal: Goal): TaskAgent
   runTurn(taskId: string): Promise<boolean | void>
   /** The folder a task works in when it is not the project's: its worktree, even when that folder is gone. */
@@ -971,9 +971,10 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
     },
     restore: () =>
       (o.keepThreads ? loadThreads(o.dataDir, realpathSync(o.root)) : []).map((t) => {
-        const session = new TaskAgent(o, t.id, t.mode === 'autopilot' ? 'autopilot' : 'ask', t.goal, t)
+        const mode: Mode = t.mode === 'autopilot' ? 'autopilot' : 'ask'
+        const session = new TaskAgent(o, t.id, mode, t.goal, t)
         agents.set(t.id, session)
-        return { id: t.id, goal: t.goal, session }
+        return { id: t.id, goal: t.goal, mode, session }
       }),
     fork: (from, taskId, upTo, goal) => {
       const agent = agents.get(from)!.forkInto(taskId, upTo, goal)

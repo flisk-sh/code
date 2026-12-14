@@ -4,7 +4,7 @@
 import { commandLine } from '../../packages/core/src/task-git'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
-import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
+import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type Outcome } from './threads'
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
@@ -254,6 +254,7 @@ export class TaskAgent implements AgentSession {
   private title: string | undefined
   private archived = false
   private pinnedTask = false
+  private outcome?: Outcome
   private failure?: string
   private startedWith: Pin | undefined
   private deleted = false
@@ -317,6 +318,7 @@ export class TaskAgent implements AgentSession {
     this.title = saved.title
     this.archived = saved.archived === true
     this.pinnedTask = saved.pinned === true
+    this.outcome = saved.outcome
     this.failure = saved.failure
     this.startedWith = saved.pin
     this.outside = saved.outside === true
@@ -370,7 +372,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, usage: this.spent, ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, usage: this.spent, ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -537,12 +539,13 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { lastStop?: StopWhy; failure?: string; title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
-    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { lastStop?: StopWhy; failure?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
+    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}), ...(this.outcome ? { outcome: this.outcome } : {}) }
   }
 
   // An empty title takes the name away.
-  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean }): void {
+  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void {
+    if (patch.outcome !== undefined) this.outcome = patch.outcome ?? undefined
     if (patch.pinned !== undefined) this.pinnedTask = patch.pinned
     if (patch.title !== undefined) this.title = patch.title || undefined
     if (patch.archived !== undefined) this.archived = patch.archived

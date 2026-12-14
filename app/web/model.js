@@ -77,11 +77,15 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
     .map((t) => {
       const state = TASK_STATES.includes(t.state) ? t.state : 'idle'
       const updatedAt = Number(t.updatedAt) || 0
+      // What the last turn said about the goal (ADR-164), shown while nothing runs.
+      const goalSaid = state === 'idle' ? t.outcome : undefined
+      const saidLabel = goalSaid && { done: 'Goal done', 'not done': 'Not done', 'needs owner': 'Needs you' }[goalSaid.state]
       return {
         id: String(t.id),
         title: readableTitle(t.title || t.goal?.text) || 'Untitled task',
         state,
-        stateLabel: t.asked && !t.working && !t.failure ? `Waiting for you: ${t.asked}` : state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : TASK_LABEL[state],
+        stateLabel: state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : t.asked && !t.working ? `Waiting for you: ${t.asked}` : saidLabel ? `${saidLabel}${goalSaid.note && goalSaid.state !== 'done' ? `: ${goalSaid.note}` : ''}` : TASK_LABEL[state],
+        ...(saidLabel ? { outcome: saidLabel } : {}),
         active: t.id === activeId,
         working: t.working === true,
         ...(t.failure ? { failure: String(t.failure) } : {}),

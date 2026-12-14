@@ -435,6 +435,10 @@ export function createFactory(deps: FactoryDeps) {
       'Fix each one and commit, or decline it with a reason. You cannot reply to or resolve a thread: the app or the person does that.',
       `End with exactly this block, one entry per thread; "fixed": false declines it and needs "why":\n\`\`\`factory\n{"key":"${asked.key}","threads":[{"n":1,"fixed":true,"why":""}]}\n\`\`\``,
     ].join('\n\n') : ''
+    // A task cannot fetch, so a conflict is settled with the base the app fetched for it.
+    const base = i.turns > 1 && i.why?.includes('conflicts with its base')
+      ? `\n\nThe app fetched the newest ${r.base} into this worktree. Run \`git merge ${await baseTip(r, i.dir!)}\`, resolve every conflict keeping what both sides meant, run the item's checks and commit the merge.`
+      : ''
     const prompt = i.turns === 1
       ? [
           `Factory item "${i.title}" of the goal: ${r.goal}`,
@@ -443,7 +447,7 @@ export function createFactory(deps: FactoryDeps) {
           i.predicates.length ? `It is done when these pass: ${i.predicates.map((p) => p.argv.join(' ')).join(' ; ')}` : '',
           'Edit, test and commit on the current branch. Do not push, do not open a pull request, do not merge: the app does that after its own checks.',
         ].filter(Boolean).join('\n\n')
-      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}\n\nFix it, commit, and stop. Do not push.`
+      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}${base}\n\nFix it, commit, and stop. Do not push.`
     // The threads and their record stay whole; what comes before them gives way.
     turn(r, 'own', i.task!, [prompt.slice(0, 19_000 - review.length), review].filter(Boolean).join('\n\n'), (text, error) => publish(r, i, text, error, asked))
   }

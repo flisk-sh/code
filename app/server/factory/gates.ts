@@ -117,7 +117,8 @@ export function needsPerson(changed: readonly Change[], files: readonly string[]
   for (const c of changed) {
     const hit = PROTECTED.find(([re]) => re.test(c.path))
     if (hit) out.push(`${c.path} is ${hit[1]}`)
-    else if (named.has(c.path)) out.push(`${c.path} is run by a predicate`)
+    // Changing a file a check runs could weaken the check. A new one inside the item's paths is the item's own test.
+    else if (named.has(c.path) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by a predicate`)
     else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} removes or changes existing test lines`)
     else if (c.skips > 0) out.push(`${c.path} adds a skipped test`)
     else if (!inPaths(c.path, files)) out.push(`${c.path} is outside the item's paths`)

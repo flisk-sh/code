@@ -74,6 +74,9 @@ describe('the merge gate (ADR-158)', () => {
     expect(c('src/a.test.ts')).toEqual([])
     expect(c('src/b.ts', { skips: 1 })[0]).toContain('skipped test')
     expect(c('src/proof.ts')[0]).toContain('predicate')
+    // A new file in the item's paths that its approved predicate runs: the item's own test, judged by the verifier.
+    expect(c('src/proof.ts', { status: 'A' })).toEqual([])
+    expect(needsPerson([{ status: 'A', path: 'other/proof.ts', removed: 0, skips: 0 }], ['src/'], [{ id: 'p', argv: ['bun', 'other/proof.ts'] }])[0]).toContain('predicate')
     expect(c('other.ts')[0]).toContain('outside')
     expect(c('xy.ts')).toEqual([])
     expect(needsPerson([], [], [])).toHaveLength(1)

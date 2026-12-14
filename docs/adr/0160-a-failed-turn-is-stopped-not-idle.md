@@ -21,7 +21,7 @@ tasks failed every message for hours while their branch still existed.
    `failure`, a few words (`disk full`, `worktree folder gone`, `approval hooks not loaded`,
    `Claude limit used up, resets <time>`, else the agent's own sentence or `turn failed`). It is set when a turn throws
    and cleared when the next turn starts. The task list, the goal card and the agent API (`list_tasks`, `read_task`)
-   show "Stopped: <reason>" where they showed "idle". It is in memory: after a restart of the app the task shows as before.
+   show "Stopped: <reason>" where they showed "idle". It is saved with the thread (`failure`), so a restart of the app still shows the task as stopped.
 3. **Disk full is said plainly.** An error with code `ENOSPC` answers "The disk is full, so the turn could not run. Free
    some space, then send your message again." (code `disk-full`) instead of the generic retry message.
 4. **Hooks not loaded after "Allowed folder".** The round that resumes the session with the new folder could start
@@ -37,9 +37,9 @@ tasks failed every message for hours while their branch still existed.
 - A task whose folder was removed (disk cleanup, a manual `git worktree remove`) goes on without a person doing anything.
 - A restored folder has no `node_modules` or ignored files, like a new worktree (ADR-146); uncommitted work lost with the
   folder stays lost.
-- `failure` is not saved in the thread, so after an app restart a stopped task looks idle again until its next turn.
+- `failure` is one more optional field of the thread file; older files have none and load as before.
 
 ## Alternatives considered
 
 - **Retry every AgentError.** Would repeat a limit or a refusal.
-- **Save `failure` in the thread file.** More to migrate; the failures happened while the app stayed up.
+- **Keep `failure` in memory only** (the first version). A restart showed the task as idle again, which is the bug.

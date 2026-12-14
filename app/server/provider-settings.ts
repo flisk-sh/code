@@ -49,6 +49,9 @@ export interface Settings {
   attribution: boolean
   /** Text added to every task's instructions (ADR-152). null: the default from pre-prompt.txt; '' sends nothing. */
   prePrompt: string | null
+  /** Tokens at which a task is warned, and stopped (ADR-166). Absent: the default; 0: off. */
+  tokenWarn?: number
+  tokenStop?: number
 }
 
 const MODEL_PATTERN = /^[\w./:-]{0,120}$/
@@ -66,6 +69,8 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
   return { active: PRESETS[0].id, providers, attribution: true, prePrompt: null }
 }
 
+export const tokenCeilings = (s: Pick<Settings, 'tokenWarn' | 'tokenStop'>) => ({ warn: s.tokenWarn ?? 25_000_000, stop: s.tokenStop ?? 75_000_000 })
+
 /** Checks one provider's fields. Missing fields keep the current value. */
 export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, current: ProviderState, id?: string): { ok: true; value: ProviderState } | { ok: false; error: string } {
   const baseUrl = input.baseUrl === undefined ? current.baseUrl : String(input.baseUrl).trim()
@@ -81,7 +86,7 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
@@ -95,13 +100,20 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
-  return { ok: true, value: { active, providers, attribution, prePrompt } }
+  const ceilings: Pick<Settings, 'tokenWarn' | 'tokenStop'> = {}
+  for (const key of ['tokenWarn', 'tokenStop'] as const) {
+    const v = input[key] === undefined ? current[key] : input[key]
+    if (v === undefined) continue
+    if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
+    ceilings[key] = v as number
+  }
+  return { ok: true, value: { active, providers, attribution, prePrompt, ...ceilings } }
 }
 
 export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
     if (checked.ok) return checked.value
     // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
@@ -114,8 +126,11 @@ export function loadSettings(path: string, fallback: Settings): Settings {
     if (active.ok) kept = active.value
     const flag = validateSettings({ attribution: v.attribution }, kept)
     if (flag.ok) kept = flag.value
-    const pre = validateSettings({ prePrompt: v.prePrompt }, kept)
-    return pre.ok ? pre.value : kept
+    for (const one of [{ prePrompt: v.prePrompt }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
+      const next = validateSettings(one, kept)
+      if (next.ok) kept = next.value
+    }
+    return kept
   } catch {
     return fallback
   }

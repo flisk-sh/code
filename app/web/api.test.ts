@@ -471,3 +471,8 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
   })
 })
+
+test('a task carries its turns and its token warning to the page (ADR-161)', () => {
+  const turns = [{ steps: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }]
+  expect(toTask({ id: 't', turns, tokenWarning: 'w' })).toMatchObject({ turns, tokenWarning: 'w' })
+})

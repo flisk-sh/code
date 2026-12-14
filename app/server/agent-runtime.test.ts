@@ -1203,3 +1203,58 @@ describe('what a restart and a resend keep', () => {
     rmSync(skills, { recursive: true, force: true })
   })
 })
+
+describe('per-turn usage and token ceilings (ADR-161)', () => {
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const spends = (input: number, more: boolean): Reply => ({ ...(more ? readsNote() : says('ok')), usage: { input, output: 0 } })
+  const open = (replies: Reply[], ceilings = { warn: 100, stop: 200 }) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-usage-'))
+    let asked = 0
+    const opts = { chat: (async () => (asked++, replies.shift()!)) as ChatFn, ceilings: () => ceilings, root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const agent = createAgentRuntime(opts).openSession('t-usage', 'ask', goal)
+    const send = async (content: string) => { agent.append({ role: 'user', content }); return agent.run() }
+    return { agent, send, opts, dataDir, asked: () => asked }
+  }
+
+  test('every turn keeps its own steps and tokens, also after a restart', async () => {
+    const t = open([spends(10, true), spends(20, false), spends(5, false)])
+    await t.send('one')
+    await t.send('two')
+    const turns = [{ steps: 2, input: 30 }, { steps: 1, input: 5 }]
+    expect(t.agent.meta().turns).toMatchObject(turns)
+    expect(createAgentRuntime(t.opts).restore()[0]!.session.meta!()).toMatchObject({ turns })
+  })
+
+  test('a warning past one ceiling, a stop with a reason past the other, and the next message gets a new allowance', async () => {
+    const t = open([spends(150, true), spends(150, true), spends(10, false)])
+    expect(await t.send('go')).toBe(false)
+    expect(t.asked()).toBe(2)
+    expect(t.agent.messages.at(-1)!.content).toMatch(/token limit.*Send a message to continue/s)
+    expect(t.agent.meta()).toMatchObject({ failure: 'token limit', tokenWarning: expect.stringContaining('300') })
+    expect(createAgentRuntime(t.opts).restore()[0]!.session.meta!()).toMatchObject({ failure: 'token limit' })
+    expect(await t.send('continue')).toBe(true)
+    expect(t.agent.meta().failure).toBeUndefined()
+    expect(t.agent.meta().tokenWarning).toBeUndefined()
+  })
+
+  test('the reply that passes the ceiling is kept when it finishes the work; 0 turns a ceiling off', async () => {
+    const done = open([spends(300, false)])
+    expect(await done.send('go')).toBe(true)
+    expect(done.agent.messages.at(-1)!.content).toBe('ok')
+    expect(done.agent.meta().failure).toBeUndefined()
+    const off = open([spends(900, true), spends(900, false)], { warn: 0, stop: 0 })
+    expect(await off.send('go')).toBe(true)
+    expect(off.agent.meta().tokenWarning).toBeUndefined()
+  })
+
+  test('a task saved before this has its allowance counted from now, not from its whole past', async () => {
+    const t = open([spends(1, false), spends(150, true), spends(10, false)])
+    await t.send('one')
+    const file = join(t.dataDir, 'threads', 't-usage.json')
+    const { turns: _, limit: __, ...old } = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...old, usage: { input: 1e9, output: 0, cacheRead: 0, cacheWrite: 0 } }))
+    const [back] = createAgentRuntime(t.opts).restore()
+    back!.session.append({ role: 'user', content: 'two' })
+    expect(await back!.session.run()).toBe(true)
+  })
+})

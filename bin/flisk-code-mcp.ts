@@ -3,6 +3,7 @@
 // send it a message, read what happened, stop it. It cannot approve anything: approvals live on another server.
 // Start Flisk Code with --agent-api (Mac: defaults write sh.flisk.code agentApi -bool true), then add this
 // with: claude mcp add flisk-code -- bun /path/to/flisk-code/bin/flisk-code-mcp.ts
+import { shortTokens, totalOf } from '../app/server/task-usage'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -49,6 +50,13 @@ const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code'
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || readableTitle(t.goal?.text)).replace(/\s+/g, ' ')}${prs(t) ? `  PR ${prs(t)}` : ''}`
+
+// What the task spent, per turn, and the warning when it is past its ceiling (ADR-161).
+export function usageLines(t: any): string {
+  const turns: any[] = Array.isArray(t?.turns) ? t.turns : []
+  const rows = turns.slice(-5).map((u) => `  turn: ${u.steps} steps, ${shortTokens(totalOf(u))} tokens (input ${shortTokens(u.input)}, output ${shortTokens(u.output)}, cache read ${shortTokens(u.cacheRead)}, cache write ${shortTokens(u.cacheWrite)})`)
+  return [...(rows.length ? [`usage: ${shortTokens(totalOf(t.usage))} tokens in all`, ...rows] : []), ...(t?.tokenWarning ? [`WARNING: ${t.tokenWarning}`] : [])].join('\n')
+}
 
 // One task's summary, or undefined for an unknown id.
 const find = async (id: string) => { try { return await call('GET', `/api/tasks/${encodeURIComponent(id)}`) } catch (e: any) { if (/ 404 /.test(e.message)) return undefined; throw e } }
@@ -101,7 +109,8 @@ const TOOLS = [
     const [t, m] = await Promise.all([find(id), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
     // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened unless full.
     const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${a.full ? String(x.content ?? '') : String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${(a.full ? x.detail.trim() : x.detail.trim().slice(-400)).replace(/\n/g, '\n    ')}` : ''}`)
-    return `${t ? line(t) : id}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
+    const used = usageLines(t)
+    return `${t ? line(t) : id}${used ? `\n${used}` : ''}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
   } },
   { name: 'task_status', description: 'The task summary as JSON: working, waiting (an approval card waits in Flisk Code, where only the person can answer it), ended, cancelled, pullRequests, dir (the folder it works in), branch, worktree (path, name, branch, base), and lastStop and worktreeError when Flisk Code reports one.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => {
     const t = await find(need(a, 'id'))

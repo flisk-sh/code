@@ -34,7 +34,7 @@ beforeEach(() => {
   chmodSync(join(fakeDir, 'claude'), 0o755)
 })
 
-type Step = { text: string } | { linger: true } | { after: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
+type Step = { text: string; usage?: Record<string, number> } | { linger: true } | { after: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
 
 function app(deps: Partial<Deps> = {}) {
   const s = start(0, {
@@ -687,6 +687,45 @@ describe.skipIf(!posix)('token usage per account (ADR-145)', () => {
     await turn
     const r = (await (await a.api('/api/usage?range=all')).json()) as any
     expect(r.rows.map((x: any) => [x.model, x.input, x.turns])).toEqual([['claude-haiku-5-5', 7, 1]])
+  })
+})
+
+describe.skipIf(!posix)('per-turn usage and token ceilings (ADR-161)', () => {
+  const task = async (a: ReturnType<typeof app>, id: string) => (await (await a.api(`/api/tasks/${id}`)).json()) as any
+
+  test('a resumed session adds each run once, not the running total Claude reports', async () => {
+    configure({ cumulative: true })
+    const a = app()
+    const id = await a.task()
+    for (const n of ['one', 'two', 'three']) await a.send(id, [{ text: n }])
+    const t = await task(a, id)
+    expect(t.usage).toEqual({ input: 300, output: 60, cacheRead: 15, cacheWrite: 9 })
+    expect(t.turns.map((x: any) => x.input)).toEqual([100, 100, 100])
+    const r = (await (await a.api('/api/usage?range=all')).json()) as any
+    expect(r.rows.map((x: any) => x.input)).toEqual([300])
+  })
+
+  test('each model request is a step, and the run\'s total is not added a second time', async () => {
+    const a = app()
+    const id = await a.task()
+    await a.send(id, [{ text: 'a', usage: { input_tokens: 40, output_tokens: 1 } }, { text: 'b', usage: { input_tokens: 30, output_tokens: 1 } }])
+    const t = await task(a, id)
+    expect(t.turns).toHaveLength(1)
+    expect(t.turns[0]).toMatchObject({ steps: 2, input: 110, output: 22, cacheRead: 5, cacheWrite: 3 })
+  })
+
+  test('past the stop ceiling the run is ended, says how to continue, and keeps what it counted', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.api('/api/settings', 'PUT', { tokenWarn: 100, tokenStop: 200 })
+    const used = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 500 }
+    await a.send(id, [{ text: 'reading', usage: used }, { tool: 'Bash', input: { command: 'echo one' } }, { hang: true }])
+    const t = await task(a, id)
+    expect(t.failure).toBe('token limit')
+    expect(t.tokenWarning).toContain('tokens')
+    expect(t.usage.cacheRead).toBe(500)
+    expect((await a.transcript(id)).at(-1)!.content).toContain('Send a message to continue')
   })
 })
 

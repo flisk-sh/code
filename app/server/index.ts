@@ -27,7 +27,7 @@ import { agentApi } from './agent-api'
 import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
-import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
+import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
 type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; cancelled?: boolean; lastStop?: string }
 
@@ -180,6 +180,7 @@ export function start(port = 0, deps: Deps = {}) {
     pinNow,
     chatFor,
     prePrompt: () => prePromptOf(settings),
+    ceilings: () => tokenCeilings(settings),
     external: (pin) => {
       if ((pin?.provider ?? settings.active) !== 'claude-local') return null
       const model = pin?.model || settings.providers['claude-local'].model
@@ -340,7 +341,7 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -374,7 +375,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

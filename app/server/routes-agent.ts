@@ -45,7 +45,7 @@ export interface AgentSession {
   /** The goal as the routes moved it, so it is saved with the task. */
   setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }; turns?: unknown[]; tokenWarning?: string; failure?: string }
   setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
   /** A saved picture of one of this task's messages (ADR-141). */
   image?(id: string): { bytes: Uint8Array; mediaType: string } | null

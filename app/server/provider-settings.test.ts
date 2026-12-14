@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, tokenCeilings, validateProvider, validateSettings } from './provider-settings'
 
 const COLUMN_LABEL: Record<string, string> = {
   flisk: 'Flisk inference',
@@ -223,4 +223,15 @@ describe('listModels', () => {
     const models = await listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)
     expect(models).toEqual(['kimi-k3', 'glm-5p3'])
   })
+})
+
+test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-161)', () => {
+  const base = defaultSettings()
+  expect(tokenCeilings(base)).toEqual({ warn: 25_000_000, stop: 75_000_000 })
+  const set = validateSettings({ tokenWarn: 0, tokenStop: 5000 }, base)
+  expect(set.ok && tokenCeilings(set.value)).toEqual({ warn: 0, stop: 5000 })
+  for (const bad of [-1, 1.5, '100', null]) expect(validateSettings({ tokenStop: bad }, base).ok).toBe(false)
+  const path = join(mkdtempSync(join(tmpdir(), 'fc-set-')), 'provider.json')
+  if (set.ok) saveSettings(path, set.value)
+  expect(tokenCeilings(loadSettings(path, base))).toEqual({ warn: 0, stop: 5000 })
 })

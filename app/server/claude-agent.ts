@@ -17,7 +17,7 @@ import type { ChecklistItem } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { startHookServer, type HookDecision, type HookServer } from './agent-hook'
 import { CARD_MAX_CHARS } from './approval'
-import { claudeAccount, claudeLimits, parseUsage, claudeUsage, type Account, type Tokens, type UsageStore } from './usage'
+import { claudeAccount, claudeLimits, parseUsage, claudeUsage, runUsage, type Account, type Tokens, type UsageStore } from './usage'
 
 // A tool_result carries a string or a list of text blocks.
 const resultText = (content: unknown): string =>
@@ -101,7 +101,7 @@ export class AgentError extends Error {
 export interface ClaudeTurn {
   taskId: string
   /** Claude Code's session for this task. `started` turns true once Claude has answered in it. */
-  session: { id: string; started: boolean }
+  session: { id: string; started: boolean; used?: Record<string, Tokens> }
   prompt: string
   /** Pasted screenshots of this turn (ADR-141). Sent as image blocks when Claude Code can take them; never logged. */
   images?: readonly { name: string; mediaType: string; base64: string }[]
@@ -128,8 +128,10 @@ export interface ClaudeTurn {
   notSent?(): void
   /** Why this run ended early (Stop, a timeout, closing, the account limit). */
   stopped?(why: StopWhy): void
-  /** Tokens one finished Claude run spent (a stopped or failed run too). */
-  onUsage?(tokens: Tokens): void
+  /** Tokens spent: each model request as it is answered (a step), then what the run's result adds to that. */
+  onUsage?(tokens: Tokens, steps?: number): void
+  /** Called before Claude goes on to another request; the task may end the run here (ADR-161). */
+  checkpoint?(): void
 }
 
 export interface ClaudeOpts {
@@ -368,6 +370,9 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let started = false
     let result: Event | null = null
     let lastText = ''
+    // Replies already counted, and what they added up to; the result fills in the rest (ADR-161).
+    const replies = new Set<string>()
+    const live = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     let unapproved = false
     let limited = false
     let background = false // a background command, monitor or workflow was started: its follow-up comes after a result
@@ -504,6 +509,17 @@ export function createClaudeAgent(o: ClaudeOpts) {
       }
       if (ev.type !== 'assistant' && ev.type !== 'user') return null
       if (!started) return 'Claude Code answered before it reported its tools'
+      // One event per block of a reply, each with the reply's id and usage: counted once, as it arrives.
+      const reply = ev.type === 'assistant' && ev.message?.usage && typeof ev.message.id === 'string' ? String(ev.message.id) : ''
+      if (ev.type === 'user' || (reply && !replies.has(reply))) t.checkpoint?.()
+      if (reply && !replies.has(reply)) {
+        replies.add(reply)
+        const [used] = claudeUsage({ usage: ev.message.usage })
+        if (used) {
+          for (const f of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) live[f] += used.tokens[f]
+          t.onUsage?.(used.tokens, 1)
+        }
+      }
       // Set on everything a subagent says or does: the tool call that started it.
       const parent = typeof ev.parent_tool_use_id === 'string' ? ev.parent_tool_use_id : undefined
       for (const block of Array.isArray(ev.message?.content) ? (ev.message.content as Event[]) : []) {
@@ -606,9 +622,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
     const r = result as Event | null
     // What the run spent counts even when it failed or was stopped. No result (killed) means nothing is known: nothing is recorded.
-    for (const u of claudeUsage(r)) {
-      if (info.account) o.usage?.record({ provider: 'claude-local', account: info.account, model: u.model, tokens: u.tokens })
-      t.onUsage?.(u.tokens)
+    const spent = runUsage(r, t.session, resumed)
+    for (const u of spent) if (info.account) o.usage?.record({ provider: 'claude-local', account: info.account, model: u.model, tokens: u.tokens })
+    if (spent.length) {
+      const rest = (f: keyof Tokens) => Math.max(0, spent.reduce((n, u) => n + u.tokens[f], 0) - live[f])
+      t.onUsage?.({ input: rest('input'), output: rest('output'), cacheRead: rest('cacheRead'), cacheWrite: rest('cacheWrite') })
     }
     if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
@@ -631,7 +649,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!resumed) Object.assign(t.session, { id: randomUUID(), started: false })
       throw new AgentError(`${problem}.`)
     }
-    const note = `${closing ? INTERRUPTED : stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${done.acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
+    const note = `${closing ? INTERRUPTED : stopped ? (typeof t.signal.reason === 'string' ? t.signal.reason : 'Stopped by you.') : `Claude stopped: ${problem}.`}${done.acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
     t.halt?.()
     t.say({ role: 'assistant', content: note })
     return note

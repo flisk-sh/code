@@ -31,6 +31,7 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { Banner } from '@astryxdesign/core/Banner'
 import { Find } from './Find'
 import { searchTasks } from '../web/api.js'
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
@@ -1188,6 +1189,9 @@ function EnvironmentPopover({ agent }) {
           ) : (
             <Text color="secondary">{used ? `This task: ${fmtTokens(used.input)} in / ${fmtTokens(used.output)} out, as the provider reported.` : tokens ? `${fmtK(tokens)} tokens used by this goal.` : 'No token usage reported for this task yet.'}</Text>
           )}
+          {(agent.active?.turns ?? []).slice(-5).map((t) => (
+            <Text key={t.at} type="supporting" color="secondary">{`Turn: ${t.steps} steps · ${fmtTokens(t.input + t.output + t.cacheRead + t.cacheWrite)} tokens`}</Text>
+          ))}
         </VStack>
       }>
         {(trigger) => <Button label="Environment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} {...trigger} />}
@@ -1443,6 +1447,15 @@ function ProfilePanel({ status, setStatus }) {
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
+  // The token ceilings of a task (ADR-161), shown and typed in millions.
+  const [draft, setDraft] = useState({})
+  const saveCeiling = async (key, value) => {
+    setDraft((d) => ({ ...d, [key]: value }))
+    const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
+    if (!Number.isSafeInteger(tokens) || tokens < 0) return
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
+    if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
+  }
   const savePre = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ prePrompt: value }) }).catch(() => null)
     if (!r?.ok) return setPreNote('Not saved')
@@ -1474,6 +1487,13 @@ function ProfilePanel({ status, setStatus }) {
           </VStack>
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
         </HStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={2}>
+          {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
+            <TextInput key={key} label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => saveCeiling(key, v)} />
+          ))}
+        </VStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
@@ -1723,7 +1743,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

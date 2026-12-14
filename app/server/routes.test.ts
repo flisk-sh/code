@@ -10,7 +10,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -24,7 +24,7 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, project: expect.any(String), gitRepo: expect.any(Boolean) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
@@ -765,3 +765,9 @@ test('send_message to a task whose turn is running throws "Not sent" and the mes
     await p.shutdown()
   }
 }, 20_000)
+
+test('read_task says what each turn used, and passes on the warning (ADR-161)', () => {
+  const turns = [{ steps: 3, input: 1000, output: 200, cacheRead: 2_000_000, cacheWrite: 0 }]
+  expect(mcpUsage({ usage: turns[0], turns, tokenWarning: 'This task passed 1M tokens.' })).toBe('usage: 2.0M tokens in all\n  turn: 3 steps, 2.0M tokens (input 1.0K, output 200, cache read 2.0M, cache write 0)\nWARNING: This task passed 1M tokens.')
+  expect(mcpUsage({})).toBe('')
+})

@@ -2,6 +2,8 @@
 // nothing (ADR-131). Written on every transcript change. A file that cannot be read is logged, skipped and left in place.
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Allowance, TurnUse } from './task-usage'
+import type { Tokens } from './usage'
 import type { Goal } from '../../packages/core/src/goal'
 import { writeAtomic } from '../../packages/core/src/journal'
 import { INTERRUPTED, type Message } from '../../packages/core/src/session'
@@ -15,7 +17,7 @@ export interface Thread {
   messages: Message[]
   /** Claude Code's session, so the next message resumes it. */
   /** `seen`: how many transcript messages that session already holds. Absent in older files. */
-  claude: { id: string; started: boolean; seen?: number }
+  claude: { id: string; started: boolean; seen?: number; used?: Record<string, Tokens> }
   /** A turn was running when this was written. */
   running: boolean
   createdAt: number
@@ -27,7 +29,10 @@ export interface Thread {
   /** Content from outside the project reached this task (ADR-132). */
   outside?: boolean
   /** Tokens this task has spent, as its providers reported them. Absent in older files. */
-  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  usage?: Tokens
+  /** One record per turn, newest last, and where the token ceilings count from (ADR-161). */
+  turns?: TurnUse[]
+  limit?: Allowance
   /** The provider and model this task started with. A later switch of the active provider does not change it. */
   pin?: { provider: string; model: string }
   /** The task's own git worktree (ADR-146). Absent: it works in the project folder. */
@@ -35,7 +40,7 @@ export interface Thread {
 }
 
 const n = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0)
-const sane = (u: Thread['usage']) => ({ input: n(u?.input), output: n(u?.output), cacheRead: n(u?.cacheRead), cacheWrite: n(u?.cacheWrite) })
+const sane = (u: Partial<Tokens> | undefined) => ({ input: n(u?.input), output: n(u?.output), cacheRead: n(u?.cacheRead), cacheWrite: n(u?.cacheWrite) })
 const ID = /^[\w-]{1,64}$/
 const folder = (dataDir: string) => join(dataDir, 'threads')
 
@@ -83,7 +88,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
         messages.push({ role: 'assistant', content: `${INTERRUPTED} Send a message to continue.` })
       }
-      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, usage: sane(t.usage), pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, pinned: t.pinned === true, outside: t.outside === true, usage: sane(t.usage), turns: Array.isArray(t.turns) ? t.turns.map((u) => ({ ...sane(u), at: n(u?.at), steps: n(u?.steps) })) : undefined, limit: typeof t.limit?.base === 'number' ? { base: n(t.limit.base), stopped: t.limit.stopped === true } : undefined, pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {
       // The name only: a parse error can quote the content.
       console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)

@@ -1017,14 +1017,13 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
-  test('green and done watches do not count or block; proposing again replaces them', async () => {
+  test('a green watch is still watched, so proposing again returns it; a done one is replaced', async () => {
     const t = babysit()
     const [a] = await t.started()
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'green' })
     const again = await t.propose({ task: 't1', urls: [URL1] })
-    expect(again.body.watches[0]).toMatchObject({ state: 'planned' })
-    expect(again.body.watches[0].id).not.toBe(a)
+    expect(again.body.watches[0]).toMatchObject({ id: a, state: 'green' })
     expect((await t.call('/api/babysit')).body.watches.filter((w: any) => w.url === URL1)).toHaveLength(1)
     t.done()
   })
@@ -1099,17 +1098,23 @@ describe('babysit (ADR-156)', () => {
     expect(parseView(null)).toBeNull()
   })
 
-  test('merged and closed end the watch, green stops it, a time limit ends it', async () => {
+  test('merged and closed end the watch, green is watched again later, a time limit ends it', async () => {
     const t = babysit()
     const [a, b] = await t.started()
     t.prs[URL1] = pr({ state: 'MERGED' })
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'done', why: 'merged', next: null })
-    expect(await t.get(b)).toMatchObject({ state: 'green', next: null })
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    expect((await t.get(b)).next).not.toBeNull()
     t.views.length = 0
     t.clock.t += 600 * MIN
     await t.tick()
-    expect(t.views).toEqual([])
+    expect(t.views).toHaveLength(1)
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    t.prs[URL2] = pr({ state: 'MERGED' })
+    t.clock.t += 61 * MIN
+    await t.tick()
+    expect(await t.get(b)).toMatchObject({ state: 'done', why: 'merged', next: null })
     const c = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'QUEUED' }] }) })
     c.state.open.t1 = [{ url: URL1, state: 'open' as const }]
     const [id] = await c.started()

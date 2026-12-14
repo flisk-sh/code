@@ -10,7 +10,7 @@ import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from 
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -123,6 +123,14 @@ export interface RuntimeOpts {
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
   prePrompt?: () => string
+  /** Free bytes on the volume of the data folder; undefined when unknown. Defaults to statfs. */
+  freeBytes?: (dir: string) => number | undefined
+}
+
+/** Below this much free space on the data volume no turn starts (ADR-162). */
+const MIN_FREE_BYTES = 500 * 1048576
+function freeBytes(dir: string): number | undefined {
+  try { const s = statfsSync(dir); return s.bavail * s.bsize } catch { return undefined }
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
@@ -507,6 +515,8 @@ export class TaskAgent implements AgentSession {
     if (!this.wt) return null
     // Forks share the folder: only the last task that uses it takes it away.
     for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
+    // Only an archived task gives up its folder (ADR-162). A folder that is already gone has nothing to keep.
+    if (!this.archived && existsSync(this.wt.path)) return { error: 'Archive this task first. A task that is not archived keeps its worktree, so no work is lost.' }
     return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
   }
 
@@ -661,6 +671,9 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<boolean> {
+    // A full disk fails commands and saves with no visible reason (ADR-162): do not start, and say so.
+    const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
+    if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
     await this.restoreFolder()
     const stuck = this.problem()
     if (stuck) throw new AgentError(stuck)

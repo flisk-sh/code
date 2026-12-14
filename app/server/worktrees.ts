@@ -149,12 +149,27 @@ export function view(wt: Worktree) {
 const REBUILDABLE = new Set(['node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.cache'])
 const rebuildable = (entry: string) => entry.split('/').slice(0, entry.endsWith('/') ? undefined : -1).some((d) => REBUILDABLE.has(d))
 
+// How many commits of the folder's HEAD and the task's branch no remote branch has. 0 when the repository has no remote
+// (there is nowhere to push, and the branch stays). Undefined when git cannot say: the folder is then kept.
+async function unpushed(repo: string, t: Worktree): Promise<number | undefined> {
+  const remotes = await git(repo, 'remote')
+  if (!remotes.ok) return undefined
+  if (!remotes.stdout.trim()) return 0
+  const branch = (await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}^{commit}`)).ok ? [`refs/heads/${t.branch}`] : []
+  const r = await git(t.path, 'rev-list', '--count', 'HEAD', ...branch, '--not', '--remotes')
+  return r.ok ? Number(r.stdout.trim()) : undefined
+}
+
 /** Takes the worktree away: null when it is gone, else why not. A folder with uncommitted work, or with ignored files
  *  that are not plainly rebuildable (`ignored`: a few names), is kept unless `force`. The branch stays in the repository. */
 export async function removeWorktree(repo: string, dataDir: string, wt: Worktree, force: boolean): Promise<null | { dirty: number; ignored?: string[] } | { error: string }> {
   const t = trusted(repo, dataDir, wt)
   if (!t || t.path === realpathOfExisting(repo)) return { error: 'This is not a worktree Flisk Code made, so it is not removed.' }
   if (existsSync(t.path)) {
+    // Even forced (ADR-162): a folder with commits that only this computer has is kept.
+    const n = await unpushed(repo, t)
+    if (n === undefined) return { error: 'Could not check the worktree for commits that are not on a remote, so it is kept.' }
+    if (n) return { error: `Its branch has ${n} commit${n === 1 ? '' : 's'} that ${n === 1 ? 'is' : 'are'} not on any remote. Push ${n === 1 ? 'it' : 'them'} first; the worktree is kept.` }
     if (!force) {
       const s = await git(t.path, 'status', '--porcelain', '--ignored=matching', '--untracked-files=all')
       if (!s.ok) return { error: `Could not check the worktree for uncommitted changes: ${s.reason}` }

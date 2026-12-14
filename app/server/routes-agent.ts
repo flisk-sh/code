@@ -207,6 +207,8 @@ export function failureOf(err: unknown): string {
   const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown } | null
   const text = String(e?.hint ?? e?.message ?? '')
   if (e?.code === 'ENOSPC' || /\bENOSPC\b|no space left on device/i.test(text)) return 'disk full'
+  const low = text.match(/disk is almost full \((\d+ MB) free\)/)
+  if (low) return `disk almost full, ${low[1]} free`
   if (/worktree folder of this task is gone/.test(text)) return 'worktree folder gone'
   if (/did not load the approval hooks/.test(text)) return 'approval hooks not loaded'
   if (/\b(?:hit|reached) your .{0,24}limit\b|limit is used up/.test(text)) {
@@ -377,6 +379,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
+      if (task.failure?.startsWith('disk almost full') && e.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'disk-full' }, 502)
       if (task.failure === 'disk full') return json({ error: 'The disk is full, so the turn could not run. Free some space, then send your message again.', code: 'disk-full' }, 502)
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
       if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(task.session.meta?.().lastStop === 'limit' ? { kind: 'rate-limit' } : {}) } }, 502)

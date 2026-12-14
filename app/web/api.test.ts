@@ -472,7 +472,7 @@ describe('a page that lost its server, and a freshly loaded page', () => {
   })
 })
 
-test('a task carries its turns and its token warning to the page (ADR-161)', () => {
+test('a task carries its turns and its token warning to the page (ADR-166)', () => {
   const turns = [{ steps: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }]
   expect(toTask({ id: 't', turns, tokenWarning: 'w' })).toMatchObject({ turns, tokenWarning: 'w' })
 })

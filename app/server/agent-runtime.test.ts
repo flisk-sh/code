@@ -1204,7 +1204,7 @@ describe('what a restart and a resend keep', () => {
   })
 })
 
-describe('per-turn usage and token ceilings (ADR-161)', () => {
+describe('per-turn usage and token ceilings (ADR-166)', () => {
   const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
   const spends = (input: number, more: boolean): Reply => ({ ...(more ? readsNote() : says('ok')), usage: { input, output: 0 } })
   const open = (replies: Reply[], ceilings = { warn: 100, stop: 200 }) => {

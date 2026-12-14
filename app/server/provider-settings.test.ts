@@ -225,7 +225,7 @@ describe('listModels', () => {
   })
 })
 
-test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-161)', () => {
+test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-166)', () => {
   const base = defaultSettings()
   expect(tokenCeilings(base)).toEqual({ warn: 25_000_000, stop: 75_000_000 })
   const set = validateSettings({ tokenWarn: 0, tokenStop: 5000 }, base)

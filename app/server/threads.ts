@@ -30,7 +30,7 @@ export interface Thread {
   outside?: boolean
   /** Tokens this task has spent, as its providers reported them. Absent in older files. */
   usage?: Tokens
-  /** One record per turn, newest last, and where the token ceilings count from (ADR-161). */
+  /** One record per turn, newest last, and where the token ceilings count from (ADR-166). */
   turns?: TurnUse[]
   limit?: Allowance
   /** The provider and model this task started with. A later switch of the active provider does not change it. */

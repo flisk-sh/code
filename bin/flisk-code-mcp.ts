@@ -51,7 +51,7 @@ const state = (t: any) => (t.waiting ? 'waiting for your approval in Flisk Code'
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
 export const line = (t: any) => `${t.id}  ${state(t)}  ${String(t.title || readableTitle(t.goal?.text)).replace(/\s+/g, ' ')}${prs(t) ? `  PR ${prs(t)}` : ''}`
 
-// What the task spent, per turn, and the warning when it is past its ceiling (ADR-161).
+// What the task spent, per turn, and the warning when it is past its ceiling (ADR-166).
 export function usageLines(t: any): string {
   const turns: any[] = Array.isArray(t?.turns) ? t.turns : []
   const rows = turns.slice(-5).map((u) => `  turn: ${u.steps} steps, ${shortTokens(totalOf(u))} tokens (input ${shortTokens(u.input)}, output ${shortTokens(u.output)}, cache read ${shortTokens(u.cacheRead)}, cache write ${shortTokens(u.cacheWrite)})`)

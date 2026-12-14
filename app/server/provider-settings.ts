@@ -49,7 +49,7 @@ export interface Settings {
   attribution: boolean
   /** Text added to every task's instructions (ADR-152). null: the default from pre-prompt.txt; '' sends nothing. */
   prePrompt: string | null
-  /** Tokens at which a task is warned, and stopped (ADR-161). Absent: the default; 0: off. */
+  /** Tokens at which a task is warned, and stopped (ADR-166). Absent: the default; 0: off. */
   tokenWarn?: number
   tokenStop?: number
 }

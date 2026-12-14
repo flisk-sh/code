@@ -690,7 +690,7 @@ describe.skipIf(!posix)('token usage per account (ADR-145)', () => {
   })
 })
 
-describe.skipIf(!posix)('per-turn usage and token ceilings (ADR-161)', () => {
+describe.skipIf(!posix)('per-turn usage and token ceilings (ADR-166)', () => {
   const task = async (a: ReturnType<typeof app>, id: string) => (await (await a.api(`/api/tasks/${id}`)).json()) as any
 
   test('a resumed session adds each run once, not the running total Claude reports', async () => {

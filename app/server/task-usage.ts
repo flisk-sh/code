@@ -1,4 +1,4 @@
-// What a task spends (ADR-161): the running total, one record per turn, and the two ceilings. A step is one model
+// What a task spends (ADR-166): the running total, one record per turn, and the two ceilings. A step is one model
 // request. The ceilings count from 0, or from where the person last continued a task that had reached the stop.
 import type { Tokens } from './usage'
 

@@ -1447,7 +1447,7 @@ function ProfilePanel({ status, setStatus }) {
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
-  // The token ceilings of a task (ADR-161), shown and typed in millions.
+  // The token ceilings of a task (ADR-166), shown and typed in millions.
   const [draft, setDraft] = useState({})
   const saveCeiling = async (key, value) => {
     setDraft((d) => ({ ...d, [key]: value }))

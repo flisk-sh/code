@@ -372,7 +372,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500 (accepted)
 - [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
 - [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
-- [ADR-161](docs/adr/0161-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
+- [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
 
 </details>
 

@@ -110,7 +110,7 @@ export interface RuntimeOpts {
   pollMs?: number
   /** A Factory run's grant (ADR-158): allow without a card, refuse with a reason, or null to leave it to the card. */
   unattended?: (taskId: string, call: { name: string; args: unknown }) => 'allow' | { note: string } | null
-  /** Token warning and stop ceilings of a task (ADR-161); 0 is off. Read when asked. Absent: both off. */
+  /** Token warning and stop ceilings of a task (ADR-166); 0 is off. Read when asked. Absent: both off. */
   ceilings?: () => Ceilings
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
@@ -758,7 +758,7 @@ export class TaskAgent implements AgentSession {
     this.keep()
   }
 
-  // Past the stop ceiling: ends the running turn the way Stop does, with the reason (ADR-161). Asked before each
+  // Past the stop ceiling: ends the running turn the way Stop does, with the reason (ADR-166). Asked before each
   // further model request, so a reply that finishes the work is kept.
   private stopAtCeiling(): boolean {
     if (!this.stopper || this.stopper.signal.aborted || !this.meter.over()) return false

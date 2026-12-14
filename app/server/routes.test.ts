@@ -766,7 +766,7 @@ test('send_message to a task whose turn is running throws "Not sent" and the mes
   }
 }, 20_000)
 
-test('read_task says what each turn used, and passes on the warning (ADR-161)', () => {
+test('read_task says what each turn used, and passes on the warning (ADR-166)', () => {
   const turns = [{ steps: 3, input: 1000, output: 200, cacheRead: 2_000_000, cacheWrite: 0 }]
   expect(mcpUsage({ usage: turns[0], turns, tokenWarning: 'This task passed 1M tokens.' })).toBe('usage: 2.0M tokens in all\n  turn: 3 steps, 2.0M tokens (input 1.0K, output 200, cache read 2.0M, cache write 0)\nWARNING: This task passed 1M tokens.')
   expect(mcpUsage({})).toBe('')

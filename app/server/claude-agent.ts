@@ -130,7 +130,7 @@ export interface ClaudeTurn {
   stopped?(why: StopWhy): void
   /** Tokens spent: each model request as it is answered (a step), then what the run's result adds to that. */
   onUsage?(tokens: Tokens, steps?: number): void
-  /** Called before Claude goes on to another request; the task may end the run here (ADR-161). */
+  /** Called before Claude goes on to another request; the task may end the run here (ADR-166). */
   checkpoint?(): void
 }
 
@@ -370,7 +370,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let started = false
     let result: Event | null = null
     let lastText = ''
-    // Replies already counted, and what they added up to; the result fills in the rest (ADR-161).
+    // Replies already counted, and what they added up to; the result fills in the rest (ADR-166).
     const replies = new Set<string>()
     const live = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     let unapproved = false

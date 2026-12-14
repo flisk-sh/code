@@ -1,4 +1,4 @@
-# ADR-161: Usage is kept per turn, a task is warned and then stopped at token ceilings, and a resumed Claude session is counted once
+# ADR-166: Usage is kept per turn, a task is warned and then stopped at token ceilings, and a resumed Claude session is counted once
 
 **Status:** Proposed
 **Date:** 2026-12-14

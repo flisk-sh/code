@@ -33,6 +33,7 @@ export function toTask(summary) {
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
     state: summary?.working === false && goal?.state === 'running' ? (summary.failure ? 'stopped' : 'idle') : taskState(goal?.state),
     ...(typeof summary?.failure === 'string' && summary.failure ? { failure: summary.failure } : {}),
+    ...(['done', 'not done', 'needs owner'].includes(summary?.outcome?.state) && typeof summary.outcome.note === 'string' ? { outcome: summary.outcome } : {}),
     ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
@@ -218,13 +219,6 @@ export function lostServer(err) {
 export function lostServerMessage(err, native) {
   const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
   return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
-}
-
-// A freshly loaded page starts in Co-pilot, so Autopilot is never on unnoticed (ADR-126). Dropping to Co-pilot is
-// always safe: a running turn goes on and asks before its next change.
-export async function resetModes(fetchImpl) {
-  const on = (await listTasks(fetchImpl)).filter((t) => t.mode === 'autopilot')
-  await Promise.all(on.map((t) => setTaskMode(fetchImpl, t.id, 'ask')))
 }
 
 // Scheduled routines (ADR-144). A server from before this does not know the routes, so say what to do.

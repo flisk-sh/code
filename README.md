@@ -374,6 +374,8 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
 - [ADR-161](docs/adr/0161-a-task-with-its-own-background-command-is-not-ended.md) A task whose own background command still runs is not ended after the follow-up window (proposed)
 - [ADR-162](docs/adr/0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk (proposed)
+- [ADR-163](docs/adr/0163-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
+- [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome (proposed)
 - [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
 
 </details>

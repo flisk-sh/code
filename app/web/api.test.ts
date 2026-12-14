@@ -37,6 +37,8 @@ describe('state and shape adapters', () => {
     expect(taskState('stopped-budget')).toBe('stopped')
     expect(taskState('stopped-user')).toBe('stopped')
     expect(toTask({ id: 't', working: false, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'stopped', failure: 'disk full' })
+    expect(toTask({ id: 't', working: false, outcome: { state: 'done', note: 'ok' }, goal: { text: 'x', state: 'running' } })).toMatchObject({ outcome: { state: 'done', note: 'ok' } })
+    expect(toTask({ id: 't', outcome: { state: 'bogus', note: 1 }, goal: { text: 'x', state: 'idle' } })).not.toHaveProperty('outcome')
     expect(taskState('idle')).toBe('idle')
     expect(taskState(undefined)).toBe('idle')
   })
@@ -462,13 +464,6 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     const refused = await listTasks(fakeFetch(() => ({ status: 403, body: { error: 'Confirm Autopilot first.' } })).impl).catch((e) => e)
     expect(lostServer(refused)).toBe(false)
     expect(refused.message).toBe('Confirm Autopilot first.')
-  })
-
-  test('loading the page puts every Autopilot task back in Co-pilot and leaves the others alone', async () => {
-    const { resetModes } = await import('./api.js')
-    const { impl, seen } = fakeFetch((url) => ({ body: url === '/api/tasks' ? { tasks: [{ id: 'a', mode: 'autopilot', working: true }, { id: 'b', mode: 'ask' }] } : {} }))
-    await resetModes(impl)
-    expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
   })
 })
 

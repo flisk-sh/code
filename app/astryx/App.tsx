@@ -201,7 +201,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{!task.waiting && task.outcome && <span title={task.stateLabel}><Text type="supporting" color={task.outcome === 'Goal done' ? 'secondary' : 'primary'}>{task.outcome}</Text></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
     />
     </ContextMenu>
   )

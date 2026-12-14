@@ -649,6 +649,12 @@ test('list_tasks and read_task show the pull requests Flisk Code linked to a tas
   expect(mcpLine(t)).toBe('t1  idle  fix the badge  PR https://github.com/o/r/pull/860 (open) https://github.com/o/r/pull/9')
 })
 
+test('list_tasks and read_task say whether the task reached its goal (ADR-164)', () => {
+  expect(mcpLine({ id: 't3', title: 'x', outcome: { state: 'needs owner', note: 'approve the merge' } })).toBe('t3  idle, goal needs owner: approve the merge  x')
+  expect(mcpLine({ id: 't3', title: 'x', outcome: { state: 'done', note: '' } })).toBe('t3  idle, goal done  x')
+  expect(mcpLine({ id: 't3', title: 'x', working: true, outcome: { state: 'done', note: '' } })).toBe('t3  working  x')
+})
+
 test('a task without pull requests, or with junk in the list, adds nothing', () => {
   expect(mcpLine({ id: 't2', title: 'x' })).toBe('t2  idle  x')
   expect(mcpPrs({ pullRequests: [null, { number: 3 }, 'https://github.com/o/r/pull/1'] })).toBe('')

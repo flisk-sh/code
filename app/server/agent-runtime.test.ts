@@ -357,6 +357,22 @@ describe('TaskAgent failed turns', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-163)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
+    const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const rt = createAgentRuntime(opts)
+    const one = rt.openSession('t-auto', 'ask', goal)
+    one.append({ role: 'user', content: 'hi' })
+    one.setMode('autopilot')
+    const two = rt.openSession('t-ask', 'ask', goal)
+    two.append({ role: 'user', content: 'hi' })
+    two.setMode('autopilot')
+    two.setMode('ask')
+    const modes = Object.fromEntries(createAgentRuntime(opts).restore().map((t) => [t.id, t.session.session.mode]))
+    expect(modes).toEqual({ 't-auto': 'autopilot', 't-ask': 'ask' })
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
   test('a task whose model refused for its limit moves to the picked model', async () => {
     let active = { provider: 'a', model: 'm1' }
     const used: string[] = []
@@ -543,6 +559,26 @@ describe('loadSkills', () => {
     expect(loadSkills('/loop', own)!.prompt).toContain('# My loop')
   })
 
+  test('the default pre-prompt asks for the GOAL line, in one short sentence (ADR-164)', () => {
+    expect(DEFAULT_PRE_PROMPT).toContain('GOAL: done|not done|needs owner')
+    expect(DEFAULT_PRE_PROMPT.length).toBeLessThan(2600)
+  })
+
+  test('a task outcome is saved with the thread and comes back after a restart (ADR-164)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-out-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-out-data-'))
+    const o = { chat: async () => says('ok'), root, dataDir: data, keepThreads: true, approvals: { open: () => 'appr', status: () => 'pending' as const }, pollMs: 1 }
+    const agent = new TaskAgent(o, 'task-out', 'ask', createGoal({ text: 'g', budget: { unit: 'steps', ceiling: 5 } }))
+    agent.setMeta({ outcome: { state: 'needs owner', note: 'approve it' } })
+    expect(agent.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    const back = new TaskAgent(o, 'task-out', 'ask', undefined, loadThreads(data, realpathSync(root))[0]!)
+    expect(back.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    back.setMeta({ outcome: null })
+    expect(back.meta().outcome).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
   test('the default pre-prompt says where Flisk Code\'s own source lives', () => {
     expect(DEFAULT_PRE_PROMPT).toContain('https://github.com/flisk-sh/code')
   })
@@ -646,7 +682,7 @@ test('a thread comes back after a restart and resumes the same Claude session (A
   const [back] = second.restore()
   expect(back!.goal.text).toBe('big job')
   expect(back!.session.messages.map((m) => m.content)).toEqual(['go', 'done'])
-  expect(back!.session.session.mode).toBe('ask')
+  expect(back!.session.session.mode).toBe('autopilot')
   back!.session.append({ role: 'user', content: 'more' })
   await second.runTurn('t1')
   expect(seen[1]).toEqual({ id: seen[0]!.id, started: true })

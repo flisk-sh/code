@@ -106,6 +106,7 @@ const run = (tool, input) => {
 
 let n = 0
 let last = 'done'
+let replies = 0
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
   if (step.linger || step.after || step.child || step.helper) continue
@@ -116,7 +117,9 @@ for (const [at, step] of script.entries()) {
   }
   if (step.text) {
     last = step.text
-    emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.text }] } })
+    // "usage": what this reply's request used, as a real assistant event says it, under the reply's own id.
+    const used = step.usage ? { id: `msg_${process.pid}_${++replies}`, usage: step.usage } : {}
+    emit({ type: 'assistant', message: { ...used, content: [{ type: 'text', text: step.text }] } })
     continue
   }
   const id = `toolu_${process.pid}_${++n}`
@@ -159,7 +162,12 @@ if (config.limit) {
   process.exit(1)
 }
 emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
-emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })
+// config.cumulative: a resumed session's modelUsage adds up every run, as 2.1.332 reports it; `usage` is this run's own.
+const runs = config.cumulative ? readFileSync(join(dir, 'calls.jsonl'), 'utf8').split('\n').filter((l) => l.includes(session) && l.includes('steps')).length : 1
+const own = modelUsage['claude-sonnet-5-5']
+const total = config.cumulative ? { 'claude-sonnet-5-5': Object.fromEntries(Object.entries(own).map(([k, v]) => [k, v * runs])) } : modelUsage
+const usage = config.cumulative ? { input_tokens: own.inputTokens, output_tokens: own.outputTokens, cache_read_input_tokens: own.cacheReadInputTokens, cache_creation_input_tokens: own.cacheCreationInputTokens } : undefined
+emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage: total, ...(usage ? { usage } : {}) })
 // "linger" and "after": a background command keeps the program alive after its answer, as Claude Code can; "after" is what it says later.
 for (const step of script.filter((s) => s.after)) {
   await Bun.sleep(4000)

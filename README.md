@@ -377,6 +377,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-163](docs/adr/0163-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
 - [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome (proposed)
 - [ADR-165](docs/adr/0165-a-resumed-session-may-report-before-its-hook.md) A resumed session may report a lost background command before its prompt hook (proposed)
+- [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
 
 </details>
 

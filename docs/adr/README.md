@@ -69,3 +69,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0163 | Autopilot and each task's mode survive a restart or crash | Accepted | [0163-autopilot-survives-restart.md](0163-autopilot-survives-restart.md) |
 | 0164 | A turn ends with a GOAL line, saved as the task outcome | Proposed | [0164-a-turn-says-whether-the-goal-was-reached.md](0164-a-turn-says-whether-the-goal-was-reached.md) |
 | 0165 | A resumed session may report a lost background command before its prompt hook | Proposed | [0165-a-resumed-session-may-report-before-its-hook.md](0165-a-resumed-session-may-report-before-its-hook.md) |
+| 0166 | Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once | Proposed | [0166-per-turn-usage-and-token-ceilings.md](0166-per-turn-usage-and-token-ceilings.md) |

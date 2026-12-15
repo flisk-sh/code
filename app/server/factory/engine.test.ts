@@ -798,12 +798,16 @@ describe('factory runs (ADR-158)', () => {
       expect(next.length).toBeGreaterThan(0)
       for (const p of next) expect(p).toContain('git merge --no-edit')
     }
+    // GitHub says it can merge, and a red check sends the owner back: that turn is not told to merge.
     t.w.mergeable = 'MERGEABLE'
-    t.w.clock += 60_000
-    await t.tick(3)
+    t.w.check = 'FAILURE'
     const seen = t.w.prompts.length
-    await t.tick(3)
-    for (const p of t.w.prompts.slice(seen)) expect(p).not.toContain('git merge --no-edit')
+    await t.call(`/api/factory/${id}`, { do: 'resume' })
+    t.w.clock += 60_000
+    await t.tick(8)
+    const later = t.w.prompts.slice(seen).filter((p) => p.startsWith('Factory item'))
+    expect(later.length).toBeGreaterThan(0)
+    for (const p of later) expect(p).not.toContain('git merge --no-edit')
   })
 
   test('a run the person paused is not picked up by itself', async () => {

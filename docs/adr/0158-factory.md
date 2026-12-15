@@ -243,3 +243,18 @@ most 120 characters, deduped and at most four per question, and an object withou
 the planner to give options, never to put a file path or a secret in one, and shows the object form. The halt reason is
 now "Factory has N questions for you". Answering is unchanged: one click on an option posts its text through the same
 `answer` call as typed text, and options never limit what may be typed.
+
+## Update: the question card
+
+A planning turn that asks the person something used to show the raw plan block in the chat and only a line in the box.
+A question may now carry short likely answers (`{"q", "options"}`; a plain string still works); the run keeps them as
+`choices`, parallel to `questions`, and an older run without them reads as none. In the task chat, an asking run shows a
+"Factory question" card above the box: each question with its options as buttons, and a line that moves to the box to
+type your own answer, so a question is never without a way to answer. With one question, a click answers at once; with
+several, a click only picks (a second click unpicks) and "Answer Factory" sends one message, `Q: ... A: ...` per picked
+question plus any typed text, once every question has a pick or the box has text. The answer goes through the same
+`answer` call as before; a refusal is said in the card and stays until the next try. The box says "Pick an answer or type
+your own." while the card is shown. The fenced `factory` block whose JSON has a `key` is removed from the task's
+messages (nothing is shown in its place; an unclosed fence is left as it is), and in the run's planning task the
+trailing `GOAL:` line too. Tests: the option and answer rules, the strip, a no-dead-end check over sample runs, and a
+render of the card.

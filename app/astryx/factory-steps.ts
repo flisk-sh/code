@@ -25,10 +25,10 @@ export const waitsOn = (run) =>
 
 /** Where the next message goes. A mode the person just picked wins over a run's waiting question. A run still being
  * planned keeps its mode picked, and a goal sent meanwhile goes to the server, which says why it cannot start another. */
-export const routeOf = (chosen, run, pending) => (chosen ? 'goal' : run?.state === 'asking' ? 'answer' : pending ? 'goal' : 'chat')
+export const routeOf = (chosen, run, pending) => (chosen === 'chat' ? (run?.state === 'asking' ? 'answer' : 'chat') : chosen ? 'goal' : run?.state === 'asking' ? 'answer' : pending ? 'goal' : 'chat')
 
 /** The Factory mode the picker names, so it never names one the message will not go to. */
-export const modeOf = (chosen, run, pending) => chosen ?? (routeOf(chosen, run, pending) === 'answer' ? run.mode : pending?.mode ?? null)
+export const modeOf = (chosen, run, pending) => (chosen === 'chat' ? null : chosen) ?? (routeOf(chosen, run, pending) === 'answer' ? run.mode : chosen === 'chat' ? null : pending?.mode ?? null)
 
 /** What a stopped Factory task offers next, or ''. */
 export const stoppedNote = (run) => (run?.state === 'stopped' ? 'This run is stopped. Start a new run from a new task.' : '')

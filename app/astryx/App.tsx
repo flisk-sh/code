@@ -810,7 +810,8 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
   const pickMode = (v) => {
     babysit.choose(v === 'babysit')
-    factory.choose(v.startsWith('factory-') ? v.slice(8) : null)
+    // 'chat' is a person's own pick of a normal mode: it overrides a run still being planned, which would keep Factory picked.
+    factory.choose(v.startsWith('factory-') ? v.slice(8) : 'chat')
     if (v.startsWith('factory-')) return agent.dropConfirm()
     agent.setMode(v === 'babysit' ? 'autopilot' : v)
   }
@@ -991,7 +992,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
-          {factory.chosen && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
+          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}

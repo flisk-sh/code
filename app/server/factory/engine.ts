@@ -83,13 +83,16 @@ const NO_GH = 'Factory works through GitHub pull requests and needs the GitHub c
 const NO_REPO = 'GitHub says the repository origin points at does not exist, or the account gh is logged in as cannot see it. Check origin and gh auth status, then send the goal again.'
 const NOT_GIT = 'Factory works in a git repository and this folder is not one. Open a project that is, then send the goal again.'
 /** A failure that only the network or GitHub's own load explains: waiting and asking again can help. */
-const TRANSIENT = /timed out|timeout|etimedout|econn|enotfound|eai_again|network|could not resolve host|connection (reset|refused|closed)|unreachable|temporar|rate limit|\b(429|500|502|503|504)\b|tls|unexpected eof|no exit code/i
+const NETWORK = /error connecting to|internet connection|no such host|dial tcp|could not resolve host|timed out|timeout|etimedout|econn|enotfound|eai_again|network|connection (reset|refused|closed)|unreachable/i
+const TRANSIENT = new RegExp(`${NETWORK.source}|temporar|rate limit|\\b(http|status) (429|5\\d\\d)\\b|tls (handshake|error)|unexpected eof|no exit code`, 'i')
 
 /** Plain words for a start-up failure only the person can fix, from the raw text of git or gh; null for anything else. */
 export function startProblem(raw: string): string | null {
   if (/not a git repository/i.test(raw)) return NOT_GIT
   if (/no such remote|no github remote/i.test(raw)) return NO_REMOTE
   if (/not a github repository/i.test(raw)) return NOT_GITHUB
+  // gh offers "gh auth login" in its answer to an unreachable GitHub too: a network failure is not a missing login.
+  if (NETWORK.test(raw)) return null
   if (/gh auth login|not logged in|not logged into|authentication required|bad credentials|http 401|gh_token/i.test(raw)) return NOT_LOGGED_IN
   if (/enoent|command not found|spawn gh/i.test(raw)) return NO_GH
   if (/could not resolve to a repository|http 404|not found/i.test(raw)) return NO_REPO
@@ -959,8 +962,8 @@ export function createFactory(deps: FactoryDeps) {
 
   /** Why a new run cannot start while another of this project is planning, waiting for the person or working; else ''. */
   function another(except?: Run): string {
-    const live = [...runs.values()].find((x) => x !== except && x.project === deps.projectRoot && ['planning', 'asking', 'approval', 'running'].includes(x.state))
-    return live ? `A Factory run is already ${live.state === 'running' ? 'working' : live.state === 'planning' ? 'planning' : 'waiting for you'} on "${live.goal.slice(0, 60)}". Stop it first or wait until it is done, then send the new goal.` : ''
+    const live = [...runs.values()].find((x) => x !== except && x.project === deps.projectRoot && ['planning', 'asking', 'approval', 'running', 'paused'].includes(x.state))
+    return live ? `A Factory run is already ${live.state === 'running' ? 'working' : live.state === 'planning' ? 'planning' : live.state === 'paused' ? 'paused' : 'waiting for you'} on "${live.goal.slice(0, 60)}". Stop it first or wait until it is done, then send the new goal.` : ''
   }
 
   /** The two things every run needs, looked at once and early: a GitHub origin and a logged-in gh. '' when fine or unclear. */
@@ -969,9 +972,10 @@ export function createFactory(deps: FactoryDeps) {
     const url = await deps.exec(['git', ...GUARD, 'remote', 'get-url', '--push', 'origin'], { cwd: at, timeoutMs: 15_000 })
     if (url.code !== null && url.code !== 0) return startProblem(`${url.err} ${url.out}`) ?? NO_REMOTE
     if (url.code === 0 && !githubName(url.out.trim())) return NOT_GITHUB
-    const auth = await deps.exec(['gh', 'auth', 'status'], { cwd: at, timeoutMs: 15_000 })
-    // Only what says "not logged in" or "no gh" blocks: a slow or odd answer is left to the plan, which retries what waiting mends.
-    return auth.code !== 0 ? (/not logged|gh auth login|no .*hosts/i.test(`${auth.err} ${auth.out}`) ? NOT_LOGGED_IN : auth.code === null && /enoent|spawn/i.test(auth.err) ? NO_GH : '') : ''
+    const auth = await deps.exec(['gh', 'auth', 'status', '--hostname', 'github.com'], { cwd: at, timeoutMs: 15_000 })
+    const said = `${auth.err} ${auth.out}`
+    // Only what says "not logged in" or "no gh" blocks: a slow, offline or odd answer is left to the plan, which retries what waiting mends.
+    return auth.code !== 0 ? (!NETWORK.test(said) && /not logged|gh auth login|no .*hosts/i.test(said) ? NOT_LOGGED_IN : auth.code === null && /enoent|spawn/i.test(auth.err) ? NO_GH : '') : ''
   }
 
   /** Whether a message from outside the app may not reach this task: a granted turn would follow it. */

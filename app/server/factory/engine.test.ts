@@ -875,6 +875,26 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect((await t.call('/api/factory', { goal: 'g1' })).status).toBe(201)
   })
 
+  test('a person who is logged in but offline is not told to log in, and a dropped network is waited out', async () => {
+    // What gh answers with no network: it offers "gh auth login" although the login is fine.
+    const offline = 'Failed to log in to github.com account x (keyring): error connecting to api.github.com. check your internet connection or https://githubstatus.com. To re-authenticate, run: gh auth login -h github.com'
+    const t = world({ auth: { code: 1, out: '', err: offline } })
+    expect((await t.call('/api/factory', { goal: 'g1' })).status).toBe(201)
+    const u = world({ repoView: { code: 1, out: '', err: 'error connecting to api.github.com' } })
+    const id = (await u.call('/api/factory', { goal: 'g1' })).body.id
+    await u.call(`/api/factory/${id}`, { do: 'plan' })
+    await u.tick(3)
+    expect((await u.get()).state).toBe('planning')
+  })
+
+  test('a paused run still counts as the one live run of the project', async () => {
+    const t = world()
+    const id = await t.started()
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
+    const again = await t.call('/api/factory', { goal: 'another' })
+    expect([again.status, again.body.error]).toEqual([409, expect.stringContaining('paused')])
+  })
+
   test('a problem only the person can fix ends the run once, with the plain words, and is not retried', async () => {
     // The origin was fine when the goal was taken and broke before the plan was read.
     const t = world()

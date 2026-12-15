@@ -56,6 +56,9 @@ describe('a Factory run in the plan list', () => {
     const planning = { id: 'r', state: 'planning', mode: 'auto', goal: 'g' }
     expect([routeOf(null, undefined, planning), modeOf(null, undefined, planning)]).toEqual(['goal', 'auto'])
     expect(modeOf('co', undefined, planning)).toBe('co')
+    // A person's own pick of a normal mode wins over a run still being planned, but not over a waiting question.
+    expect([routeOf('chat', undefined, planning), modeOf('chat', undefined, planning)]).toEqual(['chat', null])
+    expect(routeOf('chat', { state: 'asking', mode: 'co' }, undefined)).toBe('answer')
     expect(pendingAll([planning, { ...planning, id: 's' }, { state: 'planning', planTask: 'p' }]).map((r) => r.id)).toEqual(['r', 's'])
   })
   test('a failed planning pass is not called a question', () => {

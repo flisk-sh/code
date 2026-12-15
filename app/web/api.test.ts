@@ -38,6 +38,9 @@ describe('state and shape adapters', () => {
     expect(taskState('stopped-budget')).toBe('stopped')
     expect(taskState('stopped-user')).toBe('stopped')
     expect(toTask({ id: 't', working: false, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'stopped', failure: 'disk full' })
+    // A failed first turn puts the goal back to idle: still stopped, not idle (ADR-160).
+    expect(toTask({ id: 't', working: false, failure: 'worktree folder gone', goal: { text: 'x', state: 'idle' } })).toMatchObject({ state: 'stopped', failure: 'worktree folder gone' })
+    expect(toTask({ id: 't', working: true, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'running' })
     expect(toTask({ id: 't', working: false, outcome: { state: 'done', note: 'ok' }, goal: { text: 'x', state: 'running' } })).toMatchObject({ outcome: { state: 'done', note: 'ok' } })
     expect(toTask({ id: 't', outcome: { state: 'bogus', note: 1 }, goal: { text: 'x', state: 'idle' } })).not.toHaveProperty('outcome')
     expect(taskState('idle')).toBe('idle')

@@ -391,7 +391,7 @@ export function goalCard(goal, taskState = null, asks = [], failure = '', asked 
   const settled = goal.state === 'running' && taskState === 'idle'
   // A turn that failed for the machine (disk full, folder gone, limit) is not idle: say why (ADR-160).
   // A step nobody answered for is waiting, whatever the goal says (ADR-167).
-  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : goal.state === 'running' && taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''

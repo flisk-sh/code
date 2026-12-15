@@ -31,7 +31,8 @@ export function toTask(summary) {
     id: String(summary?.id ?? ''),
     title: stripAttachments(summary?.title || goal?.text),
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
-    state: summary?.working === false && goal?.state === 'running' ? (summary.failure ? 'stopped' : 'idle') : taskState(goal?.state),
+    // A failed turn is stopped whatever the goal says: a failed first turn puts the goal back to idle (ADR-160).
+    state: summary?.working === false && summary.failure ? 'stopped' : summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
     ...(typeof summary?.failure === 'string' && summary.failure ? { failure: summary.failure } : {}),
     ...(typeof summary?.asked === 'string' && summary.asked ? { asked: summary.asked } : {}),
     ...(['done', 'not done', 'needs owner'].includes(summary?.outcome?.state) && typeof summary.outcome.note === 'string' ? { outcome: summary.outcome } : {}),

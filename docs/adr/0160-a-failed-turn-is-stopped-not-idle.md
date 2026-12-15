@@ -21,7 +21,7 @@ tasks failed every message for hours while their branch still existed.
    `failure`, a few words (`disk full`, `worktree folder gone`, `approval hooks not loaded`,
    `Claude limit used up, resets <time>`, else the agent's own sentence or `turn failed`). It is set when a turn throws
    and cleared when the next turn starts. The task list, the goal card and the agent API (`list_tasks`, `read_task`)
-   show "Stopped: <reason>" where they showed "idle". It is saved with the thread (`failure`), so a restart of the app still shows the task as stopped.
+   show "Stopped: <reason>" where they showed "idle". It is saved with the thread (`failure`), so a restart of the app still shows the task as stopped. A failed first turn puts the goal back to idle; the task is still stopped, because the page reads `failure`, not the goal's state.
 3. **Disk full is said plainly.** An error with code `ENOSPC` answers "The disk is full, so the turn could not run. Free
    some space, then send your message again." (code `disk-full`) instead of the generic retry message.
 4. **Hooks not loaded after "Allowed folder".** The round that resumes the session with the new folder could start

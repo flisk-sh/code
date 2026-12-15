@@ -996,6 +996,16 @@ export function createFactory(deps: FactoryDeps) {
       && (r.planTask === taskId || r.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
   }
 
+  /** Why a message to this task would be dropped: a run that is planning or asking reads only its question card. Null for any other task. */
+  function refusal(taskId: string): string | null {
+    const r = [...runs.values()].find((x) => (x.state === 'asking' || x.state === 'planning')
+      && (x.planTask === taskId || x.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
+    if (!r) return null
+    return r.state === 'asking'
+      ? 'Not sent: this Factory run is waiting for an answer, and a message to its task is never read. Answer through the run\'s question card (or take it as the answer).'
+      : 'Not sent: this Factory run is planning, and a message to its task is never read. Wait for the plan and its question card, or stop the run.'
+  }
+
   /** One app instance per repository: a lock file in the common git folder. */
   async function own(r: Run): Promise<boolean> {
     const dir = await deps.exec(['git', 'rev-parse', '--git-common-dir'], { cwd: deps.projectRoot })
@@ -1098,7 +1108,7 @@ export function createFactory(deps: FactoryDeps) {
     }
   }
 
-  return { handle, tick, allows, holds, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
+  return { handle, tick, allows, holds, refusal, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
 }
 
 const RED_MAIN = new Set(['failure', 'timed_out', 'startup_failure'])

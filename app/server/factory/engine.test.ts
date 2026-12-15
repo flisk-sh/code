@@ -541,6 +541,23 @@ describe('factory runs (ADR-158)', () => {
     expect([t.factory().holds('t2', false), t.factory().holds('t2', true)]).toEqual([false, true])
   })
 
+  test('asking run refuses a message to its task and names the question card', async () => {
+    const t = world()
+    t.w.plan = { questions: ['Which database?'] }
+    const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick()
+    const r = await t.get()
+    expect(r.state).toBe('asking')
+    const said = t.factory().refusal(r.planTask)
+    expect(said).toContain('question card')
+    expect(said).toContain('Answer')
+    expect(t.factory().refusal('some-other-task')).toBeNull()
+    await t.call(`/api/factory/${id}`, { do: 'answer', text: 'SQLite' })
+    const planning = (await t.get()).state === 'planning' ? t.factory().refusal(r.planTask) : null
+    if (planning) { expect(planning).toContain('planning'); expect(planning).toContain('stop the run') }
+  })
+
   test('output past the limit is marked, and an aborted command has no exit code', async () => {
     expect((await exec(['head', '-c', '3000000', '/dev/zero'], { cwd: tmpdir() })).cut).toBe(true)
     const stop = new AbortController()

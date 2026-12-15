@@ -84,3 +84,7 @@ export const rovingNext = (key, at, count) =>
 /** Whether the side panel starts open: below this width it would leave the message box no room. */
 export const PANEL_MIN_WINDOW = 900
 export const panelStartsOpen = (windowWidth) => windowWidth >= PANEL_MIN_WINDOW
+
+/** The sidebar row for a run that has no task yet: its goal, and what Factory is doing until the planning task appears. */
+export const planningRow = (run) => run ? { label: `Factory: ${run.goal.replace(/\s+/g, ' ').slice(0, 60)}`, detail: 'Reading the repository to write a plan' } : null
+

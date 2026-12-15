@@ -31,6 +31,7 @@ describe('sidebarTasks', () => {
     expect(rows[1]).toMatchObject({ state: 'idle', stateLabel: 'Idle', active: true })
     expect(sidebarTasks([{ id: 'f', state: 'stopped', failure: 'disk full', updatedAt: 1 }])[0]).toMatchObject({ state: 'stopped', stateLabel: 'Stopped: disk full' })
     expect(goalCard({ text: 't', state: 'running', checklist: [] }, 'stopped', [], 'disk full')).toMatchObject({ statusLabel: 'Stopped: disk full', tone: 'stopped' })
+    expect(goalCard({ text: 't', state: 'idle', checklist: [] }, 'stopped', [], 'disk full')).toMatchObject({ statusLabel: 'Stopped: disk full', tone: 'stopped' })
     expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'not done', note: 'tests fail' }, updatedAt: 1 }])[0]).toMatchObject({ state: 'idle', stateLabel: 'Not done: tests fail' })
     expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'needs owner', note: '' }, updatedAt: 1 }])[0]).toMatchObject({ stateLabel: 'Needs you' })
     expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'done', note: 'merged' }, updatedAt: 1 }])[0]).toMatchObject({ stateLabel: 'Goal done' })

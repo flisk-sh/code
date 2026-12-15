@@ -128,7 +128,7 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, useFactory, waitsOn } from './Factory'
-import { daysShown, goalHint, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
+import { daysShown, goalHint, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -207,7 +207,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+function Rail({ agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
@@ -285,7 +285,8 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usa
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
-        {groups.length === 0 && !asking && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
+        {planning && !archived && !query.trim() && <SideNavItem label={planning.label} description={planning.detail} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} />}
+        {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
         {groups.map(([name, items]) => (
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
             <VStack gap={0.5}>
@@ -1720,7 +1721,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>

@@ -228,3 +228,8 @@ is a goal and show how near the limit it is; the mode list moves with the arrow 
 narrow window; an image is judged by its first bytes. A page without a launch key says so instead of saying the app
 restarted, a new launch link in an open tab reloads it, and an approval card names the task that asks. The approvals
 page still cannot be opened from the main page (ADR-105).
+
+## Update: a run that has no task yet
+
+Between the goal and the planning task there is a gap of up to a minute while Factory reads the repository. The sidebar now
+has a row for such a run, with its goal and what Factory is doing, so the goal never looks as if it was not taken.

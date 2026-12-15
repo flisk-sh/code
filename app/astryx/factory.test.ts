@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -60,6 +60,13 @@ describe('a Factory run in the plan list', () => {
     expect([routeOf('chat', undefined, planning), modeOf('chat', undefined, planning)]).toEqual(['chat', null])
     expect(routeOf('chat', { state: 'asking', mode: 'co' }, undefined)).toBe('answer')
     expect(pendingAll([planning, { ...planning, id: 's' }, { state: 'planning', planTask: 'p' }]).map((r) => r.id)).toEqual(['r', 's'])
+  })
+  test('a run that has no task yet has a sidebar row with its goal, a long one cut', () => {
+    expect(planningRow(null)).toBeNull()
+    const row = planningRow({ goal: 'fix   the\nui ' + 'x'.repeat(100) })
+    expect(row.label.startsWith('Factory: fix the ui xxx')).toBe(true)
+    expect(row.label.length).toBeLessThanOrEqual('Factory: '.length + 60)
+    expect(row.detail).toContain('Reading the repository')
   })
   test('a failed planning pass is not called a question', () => {
     expect(waitsOn({ ...run, state: 'asking', questions: ['which db?'] })).toContain('has a question')

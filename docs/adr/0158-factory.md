@@ -214,3 +214,17 @@ told, also one after a turn without a commit and the first one after Resume.
 A check that cannot be parsed cannot be met, so its item takes no turns: it waits with the reason, and the plan is made
 again once nothing else is in flight. Before, each turn ran the same broken check and failed. Resume also clears the
 reason the run was paused for.
+
+## Update: what a dogfood of the first run found
+
+A dogfood of the most likely first flows, each finding replayed by a second agent, led to these rules. When a goal is
+sent, Factory checks that the project has a GitHub origin and that gh is logged in, and refuses the goal in plain words
+with what to do, so nothing is accepted and then lost. A start-up problem only the person can fix ends the run once and
+is never retried; only network-looking failures wait and try again. Only one run of a project may be planning, asking,
+waiting for approval or working at a time, and a second goal is refused with a message. A planning turn that fails is
+shown as a failure and tried again up to three times before it goes to the person; it is not presented as a question. A
+stopped run says that a new run starts from a new task. In a Factory mode the box and the send button say the message
+is a goal and show how near the limit it is; the mode list moves with the arrow keys; the side panel starts closed on a
+narrow window; an image is judged by its first bytes. A page without a launch key says so instead of saying the app
+restarted, a new launch link in an open tab reloads it, and an approval card names the task that asks. The approvals
+page still cannot be opened from the main page (ADR-105).

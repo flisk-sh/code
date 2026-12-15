@@ -604,3 +604,5 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 
 /* The Factory question card above the composer (ADR-158). */
 .fl-question { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.3)); border-radius: 12px; }
+/* A long answer option wraps instead of ending in an ellipsis: on a narrow window it is the whole answer. */
+.fl-question [role="group"] button, .fl-question [role="group"] button * { white-space: normal; text-overflow: clip; overflow: visible; height: auto; max-width: 100%; text-align: left; }

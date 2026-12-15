@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { answerMessage, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
@@ -198,6 +199,15 @@ describe('a question is never a dead end', () => {
     expect(cardOf(asking([]))).toBeNull()
     expect(cardOf(asking(['  ']))).toBeNull()
     expect(waitsOn(asking([]))).toContain('could not go on')
+  })
+})
+
+describe('the question card on a narrow window', () => {
+  test('an answer option wraps, so its whole text can be read at 375 px', () => {
+    const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
+    const rule = css.split('}').find((r) => r.includes('.fl-question [role="group"] button')) ?? ''
+    expect(rule).toContain('white-space: normal')
+    expect(rule).toContain('text-overflow: clip')
   })
 })
 

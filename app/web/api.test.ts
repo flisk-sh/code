@@ -462,12 +462,35 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     const { lostServer, lostServerMessage } = await import('./api.js')
     const stale = await listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e) => e)
     expect(lostServer(stale)).toBe(true)
+    stale.hadSession = true
     expect(lostServerMessage(stale, false)).toBe('Flisk Code restarted, so this page no longer works. Open the new link printed in your terminal.')
     expect(lostServerMessage(stale, true)).toContain('Choose Flisk Code, then Restart')
     expect(lostServerMessage(new TypeError('Failed to fetch'), false)).toContain('not answering')
     const refused = await listTasks(fakeFetch(() => ({ status: 403, body: { error: 'Confirm Autopilot first.' } })).impl).catch((e) => e)
     expect(lostServer(refused)).toBe(false)
     expect(refused.message).toBe('Confirm Autopilot first.')
+  })
+
+  test('a page that never got an answer says it has no sign-in link, not that the server restarted', async () => {
+    const fresh = await import('./api.js?no-session')
+    const err = await fresh.listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e: unknown) => e)
+    expect(fresh.lostServerMessage(err, false)).toBe('This page has no sign-in link. Open the link printed in your terminal when Flisk Code started.')
+    await fresh.listTasks(fakeFetch(() => ({ status: 200, body: { tasks: [] } })).impl)
+    const later = await fresh.listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e: unknown) => e)
+    expect(fresh.lostServerMessage(later, false)).toContain('restarted')
+  })
+
+  test('a launch link opened in the open tab is taken and the page reloads; a cleared hash does nothing', async () => {
+    const { reloadOnLaunchLink } = await import('./api.js')
+    const handlers: (() => Promise<void>)[] = []
+    const log: string[] = []
+    const win = { location: { hash: '', reload: () => log.push('reload') }, addEventListener: (_: string, h: () => Promise<void>) => handlers.push(h) }
+    reloadOnLaunchLink(win, async () => { log.push('exchange') })
+    await handlers[0]()
+    expect(log).toEqual([])
+    win.location.hash = '#abc'
+    await handlers[0]()
+    expect(log).toEqual(['exchange', 'reload'])
   })
 })
 

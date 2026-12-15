@@ -74,7 +74,7 @@ export function ParallelView({ agent, onOpen, onReveal }) {
       {waiting && (
         <HStack gap={2} vAlign="center" wrap="wrap">
           <StatusDot variant="warning" label="Waiting" />
-          <Text type="supporting">Waiting for your approval{openApprovals ? '' : ' (link in your terminal)'}</Text>
+          <Text type="supporting">Waiting for your approval{openApprovals ? '' : ' (the “approvals:” line printed in your terminal)'}</Text>
           {openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
         </HStack>
       )}

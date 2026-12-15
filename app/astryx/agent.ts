@@ -240,6 +240,9 @@ export function useAgent() {
     }
   }, [])
 
+  // A person who leaves for a mode that does not use Autopilot stops waiting for its confirmation.
+  const dropConfirm = useCallback(() => { confirmRef.current = null; setConfirming(null) }, [])
+
   // Co-pilot applies at once, to a running turn too. Autopilot waits for one confirmation per launch (ADR-126).
   const setMode = useCallback(
     async (value) => {
@@ -587,6 +590,7 @@ export function useAgent() {
       removeQueued,
       mode,
       setMode,
+      dropConfirm,
       confirming: confirming !== null,
       refreshStatus,
       effort,
@@ -611,6 +615,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

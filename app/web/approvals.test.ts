@@ -36,7 +36,7 @@ describe('approval card', () => {
     for (const shown of ['"-a"', '"--all"', 'second text', 'flags (4 lines)', 'extra', 'retries', '3']) expect(t).toContain(shown)
     expect(words(bash({ command: 'ls', timeout: 500 }))).toContain('Time limit: 500 ms')
     expect(code(bash({ command: 'ls', path: '/a/b' })).length).toBe(1)
-    expect(words(bash({ command: 'ls', path: '/a/b' }))).toContain('path: /a/b')
+    expect(words(bash({ command: 'ls', path: '/a/b' }))).toContain('Path: /a/b')
   })
 
   test('reads as a request: a plain title, the description first, risk hints, the command, where', () => {
@@ -88,9 +88,17 @@ describe('approval card', () => {
     expect(claude).toMatchObject({ title: 'Turn on Claude (this computer)?', labels: ['Turn on Claude', 'Keep it off'], note: false })
     expect(claude.lead).toContain('It stays on after restarts until you turn it off in Settings.')
     const folder = view(card('f', { tool: 'add_folder', args: { path: '/Users/me/other' } }))
-    expect(folder).toMatchObject({ title: 'Let this task work in another folder?', labels: ['Allow this folder', 'Do not allow'], note: true })
+    expect(folder).toMatchObject({ title: 'Allow another folder?', labels: ['Allow this folder', 'Do not allow'], note: true })
     expect(folder.lead).toContain('secret files stay refused')
-    expect(folder.blocks).toContainEqual(['muted', 'path: /Users/me/other'])
+    expect(folder.blocks).toContainEqual(['muted', 'Path: /Users/me/other'])
+  })
+
+  test('a card names the asking task and reads field names as words', () => {
+    const f = card('f', { tool: 'add_folder', args: { folder: '/x/other', asked_for: 'Read /x/other/a.txt' } }, { task: 'Fix the build' })
+    const t = words(f)
+    for (const s of ['Asked by the task: Fix the build', 'Folder', 'It wanted to', 'Read /x/other/a.txt']) expect(t).toContain(s)
+    expect(t).not.toContain('asked_for')
+    expect(words(bash({ command: 'ls' }))).not.toContain('Asked by the task')
   })
 
   test('cards on screen are not rebuilt on refresh, so scroll and selection survive', () => {

@@ -1,6 +1,7 @@
 // Attached text files go to the model as text inside the message, so every provider gets them the same way.
 // Images go as image parts beside the text (ADR-141): the message names them, the bytes travel separately.
 import { redact } from '../../packages/core/src/redact'
+import { imageKind } from '../../packages/core/src/image-kind'
 
 // The server's limit for one message (MAX_MESSAGE_CHARS in routes-agent.ts).
 export const MESSAGE_LIMIT = 20_000
@@ -45,8 +46,7 @@ export function overLimit(size: number, replaced: number, added: number): string
 /** The images among the attachments, in the shape the message route takes. */
 export const imagesOf = (files: readonly Attached[]): PastedImage[] => files.filter(isImage).map((f) => f.image)
 
-async function base64Of(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer())
+function base64Of(bytes: Uint8Array): string {
   let bin = ''
   // A chunk at a time: String.fromCharCode(...bytes) would overflow the call stack on a screenshot.
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -63,9 +63,12 @@ export async function addFiles(have: readonly Attached[], picked: readonly File[
       else if (files.filter(isImage).length >= IMAGE_LIMIT) refused.push(`at most ${IMAGE_LIMIT} images in one message`)
       else if (file.size > IMAGE_BYTES) refused.push(`${file.name} is too large (an image holds ${IMAGE_BYTES / 1024 / 1024} MB)`)
       else {
-        const base64 = await base64Of(file).catch(() => undefined)
-        if (base64 === undefined) refused.push(`${file.name} could not be read`)
-        else files = [...files.filter((f) => f.name !== file.name), { name: file.name, image: { name: file.name, mediaType: file.type, base64 } }]
+        const bytes = await file.arrayBuffer().then((b) => new Uint8Array(b), () => undefined)
+        // The name and type are only what the file calls itself: its first bytes say what it is.
+        const kind = bytes && imageKind(bytes)
+        if (!bytes) refused.push(`${file.name} could not be read`)
+        else if (!kind) refused.push(`${file.name} is not really a png, jpeg, webp or gif image (its contents are something else)`)
+        else files = [...files.filter((f) => f.name !== file.name), { name: file.name, image: { name: file.name, mediaType: kind, base64: base64Of(bytes) } }]
       }
       continue
     }

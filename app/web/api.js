@@ -70,10 +70,14 @@ export function toApproval(row) {
   }
 }
 
+// True once this page got an answer from the server: it had a session at some point.
+let answered = false
+
 // One round trip. Never throws on HTTP errors: the caller reads status and body.
 export async function call(fetchImpl, url, init = {}) {
   const headers = { accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}) }
   const res = await fetchImpl(url, { ...init, headers: { ...headers, ...(init.headers ?? {}) } })
+  if (res.ok) answered = true
   let body = null
   try {
     body = await res.json()
@@ -86,7 +90,7 @@ export async function call(fetchImpl, url, init = {}) {
 // Throws ApiError on HTTP errors and on a 2xx whose body did not parse as JSON (call sets body to null).
 function must(result) {
   // The server's guard answers a stale session with a plain-text 403: the app restarted under this page.
-  if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true })
+  if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true, hadSession: answered })
   // `code` tells refusals with the same status apart: 'busy' and 'no-key' are both 409.
   if (!result.ok) throw Object.assign(new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail), { code: result.body?.code })
   if (result.body === null || typeof result.body !== 'object') {
@@ -218,8 +222,20 @@ export function lostServer(err) {
   return err?.signedOut === true || err?.name === 'TypeError'
 }
 
+// A launch link opened in a tab that is already open only changes the fragment, which does not reload the page:
+// take the new key and reload, so a banner and failing requests from the old one do not stay.
+export function reloadOnLaunchLink(win, exchange) {
+  win.addEventListener('hashchange', async () => {
+    if (win.location.hash.length <= 1) return
+    await exchange()
+    win.location.reload()
+  })
+}
+
 export function lostServerMessage(err, native) {
   const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
+  // The server answers the same 403 for a restart and for a page that never had a key, so only this page can tell them apart.
+  if (err?.signedOut && !err.hadSession) return `This page has no sign-in link. ${native ? how : 'Open the link printed in your terminal when Flisk Code started.'}`
   return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
 }
 

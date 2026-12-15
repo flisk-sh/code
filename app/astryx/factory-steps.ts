@@ -88,3 +88,98 @@ export const panelStartsOpen = (windowWidth) => windowWidth >= PANEL_MIN_WINDOW
 /** The sidebar row for a run that has no task yet: its goal, and what Factory is doing until the planning task appears. */
 export const planningRow = (run) => run ? { label: `Factory: ${run.goal.replace(/\s+/g, ' ').slice(0, 60)}`, detail: 'Reading the repository to write a plan' } : null
 
+
+// ---- The question card (ADR-158, "Update: the question card") ----
+
+/** Most options one question shows, and the longest one: the server holds the same limits, this is the second check. */
+export const MAX_OPTIONS = 4
+export const OPTION_LIMIT = 120
+
+/** One question's options as shown: text only, trimmed, no empty, no repeat, none too long to be a short answer, at most 4. */
+export const optionsOf = (list) => {
+  const seen = new Set()
+  const out = []
+  for (const raw of Array.isArray(list) ? list : []) {
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (!text || text.length > OPTION_LIMIT || seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
+    if (out.length === MAX_OPTIONS) break
+  }
+  return out
+}
+
+/** The questions of an asking run with their options, in order. `choices` may be missing (an older run), shorter or
+ * longer than `questions`: option i belongs to question i and nothing else. A blank question is not shown. */
+export const questionsOf = (run) =>
+  (run?.state === 'asking' && Array.isArray(run.questions) ? run.questions : [])
+    .map((q, i) => ({ q: typeof q === 'string' ? q.trim() : '', options: optionsOf(run.choices?.[i]) }))
+    .filter((x) => x.q)
+
+/** The card above the composer: what it asks, which option is picked per question, and what Send may do. `picks` maps a
+ * question's index to its picked option; `typed` is what the composer holds. null when nothing is asked. */
+export const cardOf = (run, picks = {}, typed = '') => {
+  const items = questionsOf(run).map((x, i) => ({ ...x, picked: x.options.includes(picks[i]) ? picks[i] : null }))
+  if (!items.length) return null
+  const single = items.length === 1
+  return {
+    name: 'Factory question',
+    items,
+    single,
+    // A click on an option sends at once when there is only one question; with several it picks, and Send answers.
+    clickSends: single,
+    ready: items.every((x) => x.picked) || typed.trim() !== '',
+  }
+}
+
+/** Every way the person can answer this card: each option, and typing their own, which is always there. */
+export const waysToAnswer = (card) => (card ? card.items.reduce((n, x) => n + x.options.length, 0) + 1 : 0)
+
+/** The one message that answers the card. One question and a pick: the option itself. Several: "Q: ... A: ..." per
+ * answered question, then the typed text on its own line when there is some. Only typed text: the text itself. */
+export const answerMessage = (card, typed = '') => {
+  const text = typed.trim()
+  const answered = card ? card.items.filter((x) => x.picked) : []
+  if (!answered.length) return text
+  if (card.single && !text) return answered[0].picked
+  const lines = answered.map((x) => `Q: ${x.q} A: ${x.picked}`)
+  return (text ? [...lines, `A: ${text}`] : lines).join('\n')
+}
+
+/** The composer's words for an asking run: shorter when the card is on screen. */
+export const waitsOnCard = (run, card) => (card && run?.state === 'asking' ? 'Pick an answer or type your own.' : waitsOn(run))
+
+/** Remove fenced blocks labelled `factory` whose body is a JSON object with a `key` (the plan data), and with `goalLine`
+ * the trailing `GOAL:` protocol line. Everything else, including an unclosed fence, stays as it was. */
+export const stripFactoryData = (text, { goalLine = false } = {}) => {
+  const lines = String(text ?? '').split('\n')
+  const out = []
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^ {0,3}(`{3,}|~{3,})[ \t]*factory[ \t]*$/i.exec(lines[i])
+    if (open) {
+      let end = -1
+      for (let j = i + 1; j < lines.length && end < 0; j++) if (new RegExp(`^ {0,3}\\${open[1][0]}{${open[1].length},}[ \\t]*$`).test(lines[j])) end = j
+      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end; continue }
+    }
+    out.push(lines[i])
+  }
+  if (goalLine) {
+    let last = out.length - 1
+    while (last >= 0 && !out[last].trim()) last--
+    if (last >= 0 && /^[ \t>*_-]*GOAL:/i.test(out[last])) out.length = last
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+const isFactoryData = (body) => {
+  try { const v = JSON.parse(body); return v !== null && typeof v === 'object' && !Array.isArray(v) && 'key' in v } catch { return false }
+}
+
+/** The thread's rows without the plan data of a Factory task: an assistant message left empty is dropped.
+ * `planning` is true in the run's own planning task, where the GOAL: line is protocol too. */
+export const hideFactoryData = (rows, planning = false) =>
+  rows.flatMap((r) => {
+    if (r.kind !== 'message' || r.role !== 'assistant' || typeof r.text !== 'string') return [r]
+    const text = stripFactoryData(r.text, { goalLine: planning })
+    return text === r.text.trim() || text === r.text ? [r] : text ? [{ ...r, text }] : []
+  })

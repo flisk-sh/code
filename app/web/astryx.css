@@ -4233,3 +4233,6 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-babysit { padding: 8px 12px; }
 /* A long PR title wraps; the state beside it is never cut short. */
 .fl-state { flex: none; }
+
+/* The Factory question card above the composer (ADR-158). */
+.fl-question { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.3)); border-radius: 12px; }

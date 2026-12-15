@@ -54,6 +54,11 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | An item waiting for you is picked up after you merge its pull request or resolve its threads | `[ ]` |
 | Stop ends the run and nothing more is written | `[ ]` |
 | A restart of the app resumes the run without a second pull request | `[ ]` |
+| A run that asks shows a "Factory question" card above the box, with each option as a button | `[ ]` |
+| One click on an option of a single question answers it, and the run goes on | `[ ]` |
+| Typing your own answer in the box answers it; "or type your own answer below" moves to the box | `[ ]` |
+| The planning task's chat shows no raw factory JSON block | `[ ]` |
+| With several questions, one click picks only that question; "Answer Factory" sends one message and is off until each has a pick | `[ ]` |
 
 ## Terminal, any model
 

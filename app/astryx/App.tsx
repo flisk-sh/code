@@ -127,8 +127,8 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
-import { FactoryProgress, useFactory, waitsOn } from './Factory'
-import { daysShown, goalHint, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
+import { FactoryProgress, QuestionCard, useFactory, waitsOn, waitsOnCard } from './Factory'
+import { daysShown, goalHint, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -577,6 +577,13 @@ function useSeen(id, n) {
 
 const NewLine = () => <div className="fl-new" role="separator" aria-label="New messages"><span>New</span></div>
 
+// A Factory task's thread: the plan data block is not for reading, a stopped run says what to do next.
+const factoryRows = (agent, run) => {
+  if (!run) return agent
+  const rows = restateStopped(hideFactoryData(agent.rows, run.planTask != null && String(run.planTask) === String(agent.activeId)), run)
+  return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
+}
+
 function Thread({ agent, onOpen, onPaste }) {
   const { reading, toggle } = useReadAloud(agent.activeId)
   const since = useSeen(agent.activeId, agent.demo ? 0 : agent.rows.length)
@@ -974,7 +981,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
         }
       }}
       placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
-      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -1763,8 +1770,8 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={stoppedNote(factory.run) ? { ...agent, rows: restateStopped(agent.rows, factory.run) } : agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>

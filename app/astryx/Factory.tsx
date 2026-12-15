@@ -99,7 +99,7 @@ export function useFactory(taskId, select) {
     for (const r of all) await act(r.id, 'stop')
     setRefusal(`Stopped ${all.length > 1 ? `${all.length} runs` : 'the run'} being planned${all.length === 1 ? ` for "${all[0].goal.slice(0, 80)}"` : ''}. Send a goal again when you are ready.`)
   }
-  return { run, mode: modeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
+  return { run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
 export function FactoryProgress({ factory, busy }) {

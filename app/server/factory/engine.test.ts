@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFactory, parsePr, type FactoryDeps, type Ran } from './engine'
+import { createFactory, parsePr, picturesFrom, type FactoryDeps, type Ran } from './engine'
 import { agentApi } from '../agent-api'
 import { exec } from './host'
 
@@ -789,6 +789,11 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(2)
     expect(t.w.pictures).toEqual(['shot.png'])
     expect((await t.call('/api/factory', { goal: 'x', images: [{ ...shot, mediaType: 'text/html' }] })).status).toBe(400)
+    // A PDF that says it is a png is refused at once, and a jpeg that says png is kept as the jpeg it is.
+    const pdf = { name: 'fake.png', mediaType: 'image/png', base64: Buffer.from('%PDF-1.4 hello').toString('base64') }
+    const refused = await t.call('/api/factory', { goal: 'x', images: [pdf] })
+    expect([refused.status, refused.body.error]).toEqual([400, expect.stringContaining('fake.png is not a png')])
+    expect(picturesFrom([{ ...shot, mediaType: 'image/png', base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]).toString('base64') }])).toMatchObject([{ mediaType: 'image/jpeg' }])
     expect(JSON.stringify((await t.call('/api/factory')).body)).not.toContain('iVBOR')
   })
 

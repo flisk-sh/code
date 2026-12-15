@@ -127,8 +127,8 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
-import { FactoryProgress, QuestionCard, useFactory, waitsOn, waitsOnCard } from './Factory'
-import { daysShown, goalHint, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
+import { FactoryProgress, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
+import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -579,7 +579,11 @@ const NewLine = () => <div className="fl-new" role="separator" aria-label="New m
 
 // A Factory task's thread: the plan data block is not for reading, a stopped run says what to do next.
 const factoryRows = (agent, run) => {
-  if (!run) return agent
+  if (!run) {
+    // A chat task: the ask block of a message is for the question card (ADR-168), not for reading.
+    const rows = hideAsk(agent.rows)
+    return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
+  }
   const rows = restateStopped(hideFactoryData(agent.rows, run.planTask != null && String(run.planTask) === String(agent.activeId)), run)
   return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
 }
@@ -1604,6 +1608,7 @@ export function App() {
   const babysit = useBabysit(agent, page === 'scheduled')
   const limits = useLimits()
   const factory = useFactory(agent.activeId, agent.select)
+  const ask = useAsk(agent, !!factory.run)
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')
   const shareTask = () => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })
@@ -1770,7 +1775,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

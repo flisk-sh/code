@@ -71,3 +71,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0165 | A resumed session may report a lost background command before its prompt hook | Proposed | [0165-a-resumed-session-may-report-before-its-hook.md](0165-a-resumed-session-may-report-before-its-hook.md) |
 | 0166 | Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once | Proposed | [0166-per-turn-usage-and-token-ceilings.md](0166-per-turn-usage-and-token-ceilings.md) |
 | 0167 | A task whose approval card expired is waiting for you, and the next message asks that step again | Proposed | [0167-an-expired-approval-card-waits-for-the-person.md](0167-an-expired-approval-card-waits-for-the-person.md) |
+| 0168 | A chat task can ask with options: an `ask` block at the end of a message becomes a card | Proposed | [0168-chat-ask-block-becomes-a-question-card.md](0168-chat-ask-block-becomes-a-question-card.md) |

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, SELF_CHECK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
+import { ASK, AGENT_TOOLS, attribution, COMMIT_LINE, PR_LINK, SELF_CHECK, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath, linkedRoots } from './paths'
@@ -101,6 +101,16 @@ describe('what runs', () => {
     expect(text(args(true))).toBe(text(args(true)))
     for (const w of ['to-do list', 'git stash', 'WIP commit', 'partial run', 'Monitor', 'sleep']) expect(SELF_CHECK).toContain(w)
     expect(SELF_CHECK.length).toBeLessThan(360) // under 90 tokens at ~4 characters per token
+  })
+  test('the instructions tell the model how to ask with options, with attribution on or off and after the pre-prompt is cleared (ADR-168)', () => {
+    const said = (extra: object) => { const a = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, ...extra }); return a[a.indexOf('--append-system-prompt') + 1]! }
+    for (const extra of [{}, { attribution: false }, { prePrompt: '' }, { prePrompt: 'Be brief.' }]) expect(said(extra)).toContain(ASK)
+    for (const w of ['```ask', '"questions"', 'nothing after it', 'never a secret or a path', 'decision']) expect(ASK).toContain(w)
+    expect(ASK.length).toBeLessThan(700)
+    // It adds no tool and no permission: the tool list and the deny rules do not mention it.
+    const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false })
+    expect(args[args.indexOf('--tools') + 1]).not.toMatch(/askuser/i)
+    expect(DENY_RULES.join(' ')).not.toMatch(/askuser/i)
   })
   test('the pre-prompt is appended to the instructions; empty adds nothing (ADR-152)', () => {
     const said = (prePrompt?: string) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, prePrompt }); return args[args.indexOf('--append-system-prompt') + 1]! }

@@ -8,7 +8,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
-import { answerMessage, cannotTake, cardOf, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
+import { answerMessage, askCardOf, cannotTake, cardOf, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn, waitsOnCard, stoppedNote }
@@ -125,13 +125,45 @@ export function useFactory(taskId, select) {
   return { card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
+/** The question card of a chat task (ADR-168): the open task's latest assistant message ends with an ask block, nothing
+ * was said after it, no turn runs, and Factory does not own the task. Same shape as useFactory's card, so one component
+ * draws both. Sending goes the normal way (agent.send), so queueing, files and limits are the ordinary ones. */
+export function useAsk(agent, owned) {
+  const [picks, setPicks] = useState({})
+  const [error, setError] = useState('')
+  const hidden = owned || agent.demo || agent.lost || agent.active?.state === 'running' || !!agent.willQueue
+  const card = askCardOf(agent.rows, { hidden }, picks)
+  const shown = JSON.stringify(card ? [agent.activeId, card.items.map((x) => [x.q, x.options])] : null)
+  useEffect(() => { setPicks({}); setError('') }, [shown])
+  const send = async (text) => {
+    setError('')
+    const ok = await agent.send(text, [], { words: text, names: [] })
+    if (!ok) setError('The answer could not be sent. Try again, or type it below.')
+    return ok
+  }
+  return {
+    card,
+    picks,
+    error,
+    pick: (i, option) => setPicks((p) => ({ ...p, [i]: p[i] === option ? undefined : option })),
+    recard: (typed) => askCardOf(agent.rows, { hidden }, picks, typed),
+    answerWith: send,
+    answer: async (typed) => {
+      const ok = await send(answerMessage(askCardOf(agent.rows, { hidden }, picks, typed), typed))
+      if (ok) setPicks({})
+      return ok
+    },
+  }
+}
+
 // The question card, above the composer: each question with its options as buttons, and a line that moves to the box.
 // One question: a click on an option answers at once. Several: a click picks (a second click unpicks), and "Answer
-// Factory" sends one message, "Q: ... A: ..." per picked question, with what is typed in the box.
+// Factory" (a chat task: "Send answer") sends one message, "Q: ... A: ..." per picked question, with what is typed in the
+// box. `factory` is useFactory's result or useAsk's: both have the card, the picks and the three actions.
 export function QuestionCard({ factory, value, onType, onSent }) {
   const [sending, setSending] = useState(null)
   if (!factory.card) return null
-  const card = cardOf(factory.run, factory.picks, value)
+  const card = factory.recard ? factory.recard(value) : cardOf(factory.run, factory.picks, value)
   const go = async (send) => { setSending(true); try { await send() } finally { setSending(null) } }
   const click = (i, option) => (card.clickSends ? go(() => factory.answerWith(option)) : factory.pick(i, option))
   return (
@@ -152,7 +184,7 @@ export function QuestionCard({ factory, value, onType, onSent }) {
         ))}
         <HStack gap={1} vAlign="center" wrap="wrap">
           <Button label="or type your own answer below" size="sm" variant="ghost" onClick={onType} />
-          {!card.clickSends && <Button label="Answer Factory" size="sm" variant="primary" isDisabled={!card.ready || !!sending} onClick={() => go(() => factory.answer(value).then((ok) => ok && onSent()))} />}
+          {!card.clickSends && <Button label={card.sendLabel} size="sm" variant="primary" isDisabled={!card.ready || !!sending} onClick={() => go(() => factory.answer(value).then((ok) => ok && onSent()))} />}
         </HStack>
         {factory.error && <Text type="supporting" color="error" role="alert">{factory.error}</Text>}
       </VStack>

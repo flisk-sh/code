@@ -484,6 +484,28 @@ describe('astryx details panel', () => {
     expect(text).toContain('Answer Factory')
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Answer Factory/)
   })
+  // The chat task's card (ADR-168): the same component, drawn from an ask block of the latest message.
+  test('the chat question card draws the ask block as buttons and plain text, and is not the Factory card', async () => {
+    const { askCardOf } = await import('../astryx/factory-steps')
+    const evil = '<img src=x onerror=alert(1)>'
+    const body = JSON.stringify({ questions: [{ q: 'Which?', options: ['main', evil] }, { q: 'Tests?', options: ['yes', 'no'] }] })
+    const rows = [{ kind: 'message', role: 'assistant', text: `Need a call.\n\`\`\`ask\n${body}\n\`\`\`` }]
+    const factory = { card: askCardOf(rows), recard: (typed: string) => askCardOf(rows, {}, {}, typed), error: '', pick: () => {}, answer: async () => true, answerWith: async () => true }
+    const html = await renderOf('Factory', 'QuestionCard', { factory, value: '', onType: () => {}, onSent: () => {} })
+    expect(html).toContain('aria-label="Question"')
+    expect(html).not.toContain('Factory question')
+    const text = words(html)
+    expect(text).toContain('Which?')
+    expect(text).toContain('Send answer')
+    expect(text).not.toContain('Answer Factory')
+    expect(text).toContain('or type your own answer below')
+    // Hostile text is a button's words, never a tag.
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    // Several questions: sending waits for a pick of each.
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Send answer/)
+    expect(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf([{ kind: 'message', role: 'user', text: 'x' }]) }, value: '', onType: () => {}, onSent: () => {} })).toBe('')
+  })
   test('a question without options still shows, with only the typing line; no card when nothing is asked', async () => {
     const { cardOf } = await import('../astryx/factory-steps')
     const run = { id: 'r', state: 'asking', questions: ['What next?'] }

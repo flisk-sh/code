@@ -450,10 +450,10 @@ export function createFactory(deps: FactoryDeps) {
           i.rule ? `Write a check under scripts/factory-checks/ that takes a directory as its last argument, exits non-zero there when the mistake "${i.rule}" is present and 0 when it is not. Say its command in your last line as: CHECK: <command without the directory>` : `Change only: ${i.files.join(', ')}.`,
           i.predicates.length ? `It is done when these pass: ${i.predicates.map((p) => p.argv.join(' ')).join(' ; ')}` : '',
           'Edit, test and commit on the current branch. Do not push, do not open a pull request, do not merge: the app does that after its own checks.',
-        ].filter(Boolean).join('\n\n') + base
-      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}${base}\n\nFix it, commit, and stop. Do not push.`
-    // The threads and their record stay whole; what comes before them gives way.
-    turn(r, 'own', i.task!, [prompt.slice(0, 19_000 - review.length), review].filter(Boolean).join('\n\n'), (text, error) => publish(r, i, text, error, asked))
+        ].filter(Boolean).join('\n\n')
+      : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}\n\nFix it, commit, and stop. Do not push.`
+    // The threads, their record and the merge stay whole; what comes before them gives way.
+    turn(r, 'own', i.task!, [prompt.slice(0, 19_000 - review.length - base.length) + base, review].filter(Boolean).join('\n\n'), (text, error) => publish(r, i, text, error, asked))
   }
 
   /** After an owner turn: commit what was left, prove the item, then push and open the pull request. */

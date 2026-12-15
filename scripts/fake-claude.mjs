@@ -57,11 +57,24 @@ async function hook(event, body) {
 
 // noHooksOnCall: n leaves the hooks out of the n-th program start (1-based, the preflight counts) and no other.
 const nth = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').length
-const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
-emit({
+const init = () => emit({
   type: 'system', subtype: 'init', cwd: process.cwd(), session_id: session, tools: flag('--tools').split(','), mcp_servers: [],
   permissionMode: mode, apiKeySource: 'none', plugins: [{ name: 'x', path: 'builtin', source: 'x@builtin' }], ...config.init,
 })
+// endsOnStart: the first n starts after --version and auth end without printing anything.
+if (nth <= (config.endsOnStart ?? 0)) process.exit(1)
+if (config.silentOnStart) await new Promise(() => setInterval(() => undefined, 1000))
+// orphanNotice: recorded 2.1.332. A resumed session whose background commands were ended with it first reports them,
+// as a turn of its own with no model call, before the prompt hook of the new prompt runs.
+// {inits, turns} breaks that order on purpose.
+if (config.orphanNotice && args.includes('--resume')) {
+  emit({ type: 'system', subtype: 'task_notification', session_id: session, status: 'stopped', summary: "Background shell command didn't finish before the previous session ended" })
+  for (let i = 0; i < (config.orphanNotice.inits ?? 1); i++) init()
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: config.orphanNotice.turns ?? 0, result: '' })
+  await Bun.sleep(200)
+}
+const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
+init()
 if (submitted === null || submitted.decision === 'block') {
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: 'UserPromptSubmit operation blocked by hook' })
   process.exit(0)

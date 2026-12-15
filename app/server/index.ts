@@ -52,7 +52,7 @@ export interface Deps {
   /** --mcp <name>: one of the person's own MCP servers, handed to Claude (this computer) in Co-pilot mode (ADR-128). */
   mcp?: string
   /** Overrides for tests: the program to run, where PATH and HOME come from, and the run time limit. */
-  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number; capMs?: number; marginMs?: number; followUpMs?: number; now?: () => number }
+  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number; capMs?: number; marginMs?: number; followUpMs?: number; now?: () => number; managedSettings?: string; preflightMs?: number }
   approvalTtlMs?: number
   /** Overrides for tests: the gh program that finds pull requests. */
   gh?: string
@@ -164,6 +164,8 @@ export function start(port = 0, deps: Deps = {}) {
     capMs: deps.claude?.capMs,
     marginMs: deps.claude?.marginMs, followUpMs: deps.claude?.followUpMs,
     now: deps.claude?.now,
+    managedSettings: deps.claude?.managedSettings,
+    preflightMs: deps.claude?.preflightMs,
     knownKeys: () => savedKeys(),
     usage,
     attribution: () => settings.attribution,

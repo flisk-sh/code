@@ -86,7 +86,11 @@ const LINGER = 'linger'
 const WORKING = 'working'
 const reopened = (folders: readonly string[]) =>
   `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
-const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
+const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped'
+// Where an administrator's settings, which can turn hooks off, live on macOS and Linux.
+const MANAGED_SETTINGS = process.platform === 'darwin'
+  ? ['/Library/Application Support/ClaudeCode/managed-settings.json', '/Library/Managed Preferences/com.anthropic.claudecode.plist']
+  : ['/etc/claude-code/managed-settings.json']
 
 /** A failure with a sentence that is safe to show: no token, no credential, no raw program output beyond a result line. */
 export class AgentError extends Error {
@@ -158,6 +162,10 @@ export interface ClaudeOpts {
   mcp?: string
   /** Where tokens and limits are counted per account (ADR-145). */
   usage?: UsageStore
+  /** The administrator's settings file named when hooks did not load, if it exists. For tests. */
+  managedSettings?: string
+  /** Silence that ends the preflight. Default 1 minute; for tests. */
+  preflightMs?: number
   /** Read at each turn, so a change in Settings applies to the next turn. Default on. */
   attribution?: () => boolean
   /** The pre-prompt from Settings, read at each turn (ADR-152). */
@@ -225,6 +233,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
     for (const child of children) signalGroup(child, 'SIGKILL')
   }
   process.on('exit', killAllNow)
+
+  const noHooks = (): string => {
+    const file = (o.managedSettings ? [o.managedSettings] : MANAGED_SETTINGS).find((f) => existsSync(f))
+    return file ? `${NO_HOOKS}. Managed settings on this computer (${file}) may turn hooks off` : NO_HOOKS
+  }
 
   // Per account: until when (ms) its Claude limit is used up. No turn starts before then.
   const limitedUntil = new Map<string, number>()
@@ -339,10 +352,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   // Settings that fail validation are dropped silently, hooks and all. So the same command line is first run with a
   // prompt the hook blocks: no request is sent to the model unless the hooks are missing, and then it is stopped.
-  async function preflight(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, version: string): Promise<void> {
+  async function preflight(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, version: string, again = true): Promise<void> {
     const token = randomBytes(32).toString('hex')
     let hooked = false
     let checked = false
+    let began = false // it reported its tools or answered: only then does a missing hook say something about hooks
     const off = server.register(token, {
       prompt: () => {
         hooked = true
@@ -354,15 +368,21 @@ export function createClaudeAgent(o: ClaudeOpts) {
       const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, addDirs: t.folders, attribution: attributed(), ...mcpArgs(t, settingsPath) })
       const r = await launch(bin, args, claudeEnv(o.env, searchPath(), token), 'preflight', (line) => {
         const ev = eventOf(line)
-        if (ev?.type === 'assistant' && !hooked) return NO_HOOKS
-        if (ev?.type === 'result' && ev.num_turns !== 0) return NO_HOOKS
+        if (ev?.type === 'assistant' && !hooked) return (began = true), noHooks()
+        if (ev?.type === 'result' && ev.num_turns !== 0) return (began = true), noHooks()
         if (ev?.type !== 'system' || ev.subtype !== 'init') return null
-        checked = true
-        return hooked ? checkInit(ev, mcpFor(t)) : NO_HOOKS
-      }, t.signal, PREFLIGHT_TIMEOUT_MS, t.root)
+        checked = began = true
+        return hooked ? checkInit(ev, mcpFor(t)) : noHooks()
+      }, t.signal, o.preflightMs ?? PREFLIGHT_TIMEOUT_MS, t.root)
       if (t.signal.aborted) return
+      // A slow or broken start (a busy computer, a full disk) says nothing about hooks. Nothing was sent: one more try.
+      if (!began && again) return await preflight(bin, server, settingsPath, model, t, version, false)
+      if (!began && (r.failure === null || r.why === 'timeout-idle')) {
+        const how = r.failure === null ? `ended before it started (exit ${r.code})` : 'went silent before it started'
+        throw new AgentError(`Claude Code ${how}. Check free disk space, then send your message again.`)
+      }
       if (r.failure !== null) throw new AgentError(`${r.failure}.`)
-      if (!hooked || !checked) throw new AgentError(`${NO_HOOKS}.`)
+      if (!hooked || !checked) throw new AgentError(`${noHooks()}.`)
     } finally {
       off()
     }
@@ -384,6 +404,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const refusals = new Map<string, string>()
     const writes = new Map<string, { path: string; key: string }>()
     let hooked = false
+    // Where a resumed session is in reporting a background command that ended with its last run, before the hook.
+    let lost: 'no' | 'noticed' | 'begun' = 'no'
     let started = false
     let result: Event | null = null
     let lastText = ''
@@ -498,10 +520,24 @@ export function createClaudeAgent(o: ClaudeOpts) {
     function onLine(line: string): string | null {
       const ev = eventOf(line)
       if (!ev) return null
+      // Claude Code reports those first, as a turn of its own with no model call: init and an empty result, and only then
+      // the prompt hook of this run (recorded 2.1.332, ADR-165). Anything else before the hook means there is none.
+      if (!hooked) {
+        if (resumed && ev.type === 'system' && ev.subtype === 'task_notification' && lost === 'no') lost = 'noticed'
+        if (ev.type === 'result' && ev.num_turns !== 0) return noHooks()
+        if (lost === 'begun' && ev.type === 'result') {
+          lost = 'no'
+          return null
+        }
+      }
       if (ev.type === 'system' && ev.subtype === 'init') {
-        if (!hooked) return NO_HOOKS
+        if (!hooked && lost !== 'noticed') return noHooks()
         const problem = checkInit(ev, mcpFor(t))
         if (problem) return problem
+        if (!hooked) {
+          lost = 'begun'
+          return null
+        }
         started = true
         const source = String(ev.apiKeySource ?? 'none').slice(0, 40)
         const auth = source === 'none' ? `signed in with ${info.auth}` : `using an API key (${source}), which is billed to that key`
@@ -525,6 +561,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (l) o.usage?.limit(info.account.id, l)
       }
       if (ev.type !== 'assistant' && ev.type !== 'user') return null
+      if (!hooked) return noHooks()
       if (!started) return 'Claude Code answered before it reported its tools'
       // One event per block of a reply, each with the reply's id and usage: counted once, as it arrives.
       const reply = ev.type === 'assistant' && ev.message?.usage && typeof ev.message.id === 'string' ? String(ev.message.id) : ''
@@ -724,7 +761,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
           if (answer !== null) return answer
         } catch (e) {
-          if (turn === t || !again || !(e instanceof AgentError) || e.hint !== `${NO_HOOKS}.`) throw e
+          if (turn === t || !again || !(e instanceof AgentError) || e.hint !== `${noHooks()}.`) throw e
           again = false
         }
       }

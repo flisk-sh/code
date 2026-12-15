@@ -208,6 +208,7 @@ describe('the question card on a narrow window', () => {
     const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
     const rule = css.split('}').find((r) => r.includes('.fl-question [role="group"] button')) ?? ''
     expect(rule).toContain('white-space: normal')
+    expect(rule).toContain('overflow-wrap: anywhere')
     expect(rule).toContain('text-overflow: clip')
   })
 })

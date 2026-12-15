@@ -285,7 +285,7 @@ function Rail({ agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, on
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
-        {planning && !archived && !query.trim() && <SideNavItem label={planning.label} description={planning.detail} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} />}
+        {planning && !archived && !query.trim() && <><SideNavItem label={planning.label} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} /><Text type="supporting" color="secondary" className="fl-time">{planning.detail}</Text></>}
         {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
         {groups.map(([name, items]) => (
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>

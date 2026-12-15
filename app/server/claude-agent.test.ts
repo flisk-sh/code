@@ -305,6 +305,13 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'auto' })).status).toBe(400)
   })
 
+  test('StructuredOutput from a workflow agent is allowed at the hook without a card', async () => {
+    const a = app()
+    const id = await a.task()
+    expect((await a.send(id, [{ tool: 'StructuredOutput', input: { findings: [], extra: 1 } }])).status).toBe(201)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true])
+  })
+
   test('an expired card changes nothing', async () => {
     const a = app({ approvalTtlMs: 150 })
     const id = await a.task()

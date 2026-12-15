@@ -233,3 +233,13 @@ page still cannot be opened from the main page (ADR-105).
 
 Between the goal and the planning task there is a gap of up to a minute while Factory reads the repository. The sidebar now
 has a row for such a run, with its goal and what Factory is doing, so the goal never looks as if it was not taken.
+
+## Update: questions with answer options
+
+The planner may give each question as a string or as `{"q": "...", "options": ["...", "..."]}`: two to four short likely
+answers, the best first. The parsed plan keeps `questions` and gains `choices`, parallel to it: each option is trimmed, at
+most 120 characters, deduped and at most four per question, and an object without question text is dropped. The run stores
+`choices` beside `questions`, clears them together, and reads an older run without it as none. The planning prompt tells
+the planner to give options, never to put a file path or a secret in one, and shows the object form. The halt reason is
+now "Factory has N questions for you". Answering is unchanged: one click on an option posts its text through the same
+`answer` call as typed text, and options never limit what may be typed.

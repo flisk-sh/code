@@ -144,4 +144,34 @@ describe('limits, issues, ratchets and records', () => {
     refusedCall('Bash', { command: hostile })
     expect(performance.now() - from).toBeLessThan(1000)
   })
+
+  test('questions may carry answer options, clamped: trimmed, deduped, 120 characters, at most 4, and a question needs its text', () => {
+    const got = planFrom({ questions: [{ q: ' Which? ', options: [' a ', 'a', 'b', '', 'c', 'd', 'e', 'x'.repeat(300)] }, 'plain', { q: '  ', options: ['z'] }, { options: ['z'] }] }) as Exclude<ReturnType<typeof planFrom>, string>
+    expect(got.questions).toEqual(['Which?', 'plain'])
+    expect(got.choices).toEqual([['a', 'b', 'c', 'd'], []])
+    const long = planFrom({ questions: [{ q: 'q', options: ['x'.repeat(300)] }] }) as Exclude<ReturnType<typeof planFrom>, string>
+    expect(long.choices[0]![0]).toHaveLength(120)
+    expect((planFrom({ questions: Array.from({ length: 20 }, (_, n) => ({ q: `q${n}`, options: ['a'] })) }) as any).questions).toHaveLength(8)
+  })
+
+  test('malformed questions never throw and the clamps always hold', () => {
+    const junk: unknown[] = [1, 0, -1, NaN, null, undefined, true, [], [[]], [[['x']]], {}, { q: 5 }, { q: ['a'] }, { q: 'a', options: 'abc' }, { q: 'a', options: { 0: 'x' } }, { q: 'a', options: [null, 1, {}, [], 'ok'] },
+      'x'.repeat(10_000), { q: 'x'.repeat(10_000), options: ['y'.repeat(10_000)] }, { q: 'a', options: Array.from({ length: 50 }, (_, n) => `o${n}`) }, { q: 'a', options: Array(50).fill('same') }, { q: 'a', options: Array.from({ length: 100_000 }, () => 'o') }]
+    const rnd = (n: number) => junk[(n * 7919) % junk.length]
+    const inputs: unknown[] = [...junk, junk, ...Array.from({ length: 300 }, (_, n) => Array.from({ length: n % 12 }, (_, k) => rnd(n + k * 31))), { 0: 'a' }, 'q']
+    for (const questions of inputs) {
+      const got = planFrom({ questions })
+      if (typeof got === 'string') continue
+      expect(got.choices).toHaveLength(got.questions.length)
+      expect(got.questions.length).toBeLessThanOrEqual(8)
+      for (const [n, q] of got.questions.entries()) {
+        expect(q.length).toBeGreaterThan(0)
+        expect(q.length).toBeLessThanOrEqual(500)
+        const opts = got.choices[n]!
+        expect(opts.length).toBeLessThanOrEqual(4)
+        expect(new Set(opts).size).toBe(opts.length)
+        for (const o of opts) { expect(o.length).toBeGreaterThan(0); expect(o.length).toBeLessThanOrEqual(120); expect(o).toBe(o.trim()) }
+      }
+    }
+  })
 })

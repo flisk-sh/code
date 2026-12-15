@@ -44,14 +44,14 @@ const SPECIAL = {
   'factory-check': ['Run this new check?', 'The app runs it itself, not inside a task.', ['Run it', 'Do not run it']],
   'factory-threads': ['Resolve these review threads?', 'Factory does not resolve them without you. The text below was written by reviewers and by its tasks.', ['Resolve them', 'Leave them open']],
   'factory-merge': ['Merge this pull request?', 'Factory does not merge it without you.', ['Merge', 'Do not merge']],
-  folder: ['Let this task work in another folder?', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.', ['Allow this folder', 'Do not allow']],
+  folder: ['Allow another folder?', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.', ['Allow this folder', 'Do not allow']],
 }
 const RISK = [
   [/\brm\b|\brmdir\b|\bunlink\b|\bshred\b|\bpkill\b|\bkill\b|git\s+(clean|reset\s+--hard)|\bdrop\s+(table|database)\b/i, 'Can delete files or stop programs.'],
   [/(^|[^>])>>?\s*[^\s&]|\btee\b|\bmv\b|\bcp\b|\bsed\s+-i|\btouch\b|\bmkdir\b|git\s+(commit|push|checkout|merge|rebase)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i)\b/i, 'Can write or change files.'],
   [/\b(curl|wget|ssh|scp|rsync|nc|ncat)\b|git\s+(push|pull|fetch|clone)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i|publish)\b|https?:\/\//i, 'Can use the network.'],
 ]
-const LABEL = { command: 'Command', cwd: 'Where' }
+const LABEL = { command: 'Command', cwd: 'Where', folder: 'Folder', asked_for: 'It wanted to', file_path: 'File', notebook_path: 'Notebook', url: 'Address', query: 'Search for' }
 const ORDER = ['description', 'command', 'cwd']
 const home = (p) => p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
 // A name a person reads: the tool's own name stays for tools this does not know (an MCP tool shows its server and action).
@@ -73,7 +73,7 @@ export function view(a) {
   if (/^(maps|weather)_/.test(tool)) blocks.push(['warn', `Sends the values below over the internet to ${tool.startsWith('maps') ? 'maps.flisk.si' : 'open-meteo.com'}.`])
   if (typeof x.description === 'string') blocks.push(['what', visible(x.description).text], ...noted('Description', visible(x.description)))
   if (typeof x.command === 'string') for (const [re, hint] of RISK) if (re.test(x.command)) blocks.push(['warn', hint])
-  if (typeof x.path === 'string') blocks.push(['muted', `path: ${visible(x.path).text}`])
+  if (typeof x.path === 'string') blocks.push(['muted', `Path: ${visible(x.path).text}`])
   for (const [key, value] of Object.entries(x).sort(([p], [q]) => (ORDER.indexOf(p) + 1 || 9) - (ORDER.indexOf(q) + 1 || 9))) {
     const str = typeof value === 'string'
     if (key === 'description' && str) continue
@@ -84,7 +84,8 @@ export function view(a) {
     else if (/^timeout(_?ms)?$/i.test(key) && typeof value === 'number' && value > 0) blocks.push(['muted', `Time limit: ${value >= 1000 ? `${Math.round(value / 1000)} s` : `${value} ms`}`])
     else if (!(key === 'path' && str)) blocks.push(['code', v.text, v.lines > 1 ? `${label} (${v.lines} lines)` : label])
   }
-  return { title: special?.[0] ?? toolTitle(tool), lead: special?.[1], labels: special?.[2] ?? ['Approve', 'Deny'], note: !special || tool === 'add_folder', blocks }
+  const task = typeof a.task === 'string' && a.task.trim() !== '' ? visible(a.task).text : null
+  return { title: special?.[0] ?? toolTitle(tool), task, lead: special?.[1], labels: special?.[2] ?? ['Approve', 'Deny'], note: !special || tool === 'add_folder', blocks }
 }
 
 // Keys act on the focused card only. Enter alone never approves; while the note is open the same keys confirm.
@@ -129,6 +130,7 @@ export const Approval = memo(function Approval({ a, decide }) {
       <Card variant="muted" padding={3}>
         <VStack gap={2} hAlign="stretch">
           {v.lead ? <Banner status="warning" title={v.title} description={v.lead} collapsible={false} /> : <Text display="block" weight="semibold">{v.title}</Text>}
+          {v.task && <Text type="supporting" color="secondary" display="block">Asked by the task: {v.task}</Text>}
           {body}
           <HStack gap={2} wrap="wrap">
             <Button label={v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
@@ -167,9 +169,9 @@ function App({ secret }) {
   const seen = useRef(new Map())
   const refresh = useCallback(async () => {
     const r = await fetch('/pending', { headers: { 'x-approval-nonce': secret } }).catch(() => null)
-    if (!r || !r.ok) return setStatus('Cannot load approvals. Open the link from the launcher or the app again.')
+    if (!r || !r.ok) return setStatus('Cannot load approvals. This page keeps its key only until it is loaded, so reloading it loses the key. Open the “approvals:” link printed in your terminal again, or use Open approvals (Shift-Cmd-A) in the app.')
     const { approvals } = await r.json()
-    setStatus(approvals.length === 0 ? 'Nothing waiting for approval.' : `${approvals.length} waiting`)
+    setStatus(approvals.length === 0 ? 'Nothing waiting for approval. A task that still says it needs you had a card that expired: send that task a message.' : `${approvals.length} waiting`)
     setShown(keep(seen.current, approvals))
   }, [secret])
   const decide = useCallback(async (path, body) => {

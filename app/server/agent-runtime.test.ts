@@ -1369,6 +1369,21 @@ describe('per-turn usage and token ceilings (ADR-166)', () => {
   })
 })
 
+test('a card names the task that asks, without that title being part of what is hashed', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-title-'))
+  const goal = { text: 'Tidy   the\nlogs', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const opened: unknown[][] = []
+  const agent = createAgentRuntime({
+    chat: scripted([]), root: taintRoot, dataDir,
+    approvals: { open: (...a: unknown[]) => (opened.push(a), 'a'), status: () => 'approved' },
+    external: () => async (turn) => { await turn.approve({ id: 'c1', name: 'Bash', args: { command: 'ls' } }, new AbortController().signal); return 'ok' },
+  }).openSession('titled', 'ask', goal)
+  agent.append({ role: 'user', content: 'go' })
+  await agent.run()
+  expect(opened[0]![0]).toEqual({ task: 'titled', tool: 'Bash', args: { command: 'ls' } })
+  expect(opened[0]![2]).toBe('Tidy the logs')
+})
+
 test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-167)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
   const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }

@@ -334,7 +334,7 @@ async function chooseMode(mode) {
   try {
     if (mode === 'autopilot' && (await autopilotState(fetchImpl, { request: true })) !== 'on') {
       $('mode').value = 'ask'
-      setStatus('composer-status', 'Confirm Autopilot on the approvals page (link in your terminal), then pick it again.')
+      setStatus('composer-status', 'Confirm Autopilot on the approvals page (the “approvals:” line printed in your terminal), then pick it again.')
       return
     }
     setStatus('composer-status', '')

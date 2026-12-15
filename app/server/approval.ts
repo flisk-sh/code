@@ -17,7 +17,7 @@ export interface ApprovalOpts {
   /** Autopilot was left confirmed by the person, and what to do when they confirm it here (ADR-163). */
   autopilot?: boolean; onAutopilot?: () => void
 }
-interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; note?: string; always?: boolean }
+interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; task?: string; note?: string; always?: boolean }
 /** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
 export interface Extra { note?: string; always?: boolean }
 const NOTE_MAX_CHARS = 2000
@@ -104,11 +104,11 @@ export function startApprovalServer(opts: ApprovalOpts) {
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
   // `exact` lets the page offer "Allow this exact command for this task" for this card (ADR-132).
-  function mint(payload: unknown, exact = false): { approvalId: string; payloadSha256: string } {
+  function mint(payload: unknown, exact = false, task?: string): { approvalId: string; payloadSha256: string } {
     sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending', exact })
+    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending', exact, ...(task ? { task } : {}) })
     return { approvalId, payloadSha256 }
   }
 
@@ -149,7 +149,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   function pending(): unknown[] {
     sweep()
     return [...records].filter(([id]) => status(id) === 'pending').map(([id, r]) => ({
-      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload), ...(r.exact ? { exact: true } : {}),
+      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload), ...(r.exact ? { exact: true } : {}), ...(r.task ? { task: cap(r.task) } : {}),
     }))
   }
 
@@ -227,6 +227,6 @@ export function startApprovals(opts: ApprovalOpts) {
     requestAutopilot: s.autopilot.request,
     aiLogin: s.aiLogin,
     extra: s.extra,
-    open: (payload: unknown, exact?: boolean): string => s.mint(payload, exact).approvalId,
+    open: (payload: unknown, exact?: boolean, task?: string): string => s.mint(payload, exact, task).approvalId,
   }
 }

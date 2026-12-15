@@ -82,7 +82,8 @@ function exactKey(call: ProviderCall, root: string): string | null {
 
 export interface ApprovalPort {
   /** `exact`: the page may offer "Allow this exact command for this task". */
-  open(payload: unknown, exact?: boolean): string
+  /** `task`: the asking task's title, shown on the card beside the payload (not part of what is hashed). */
+  open(payload: unknown, exact?: boolean, task?: string): string
   extra?(id: string): { note?: string; always?: boolean }
   status(id: string): string
   cancel?(id: string): void
@@ -993,7 +994,7 @@ export class TaskAgent implements AgentSession {
       appendDecision(this.o.dataDir, 'exact-command-allow', { task: this.id, tool: call.name, call: call.id, decision: 'allow', auto: true, detail: redact(key, this.knownKeys()).slice(0, 500) })
       return true
     }
-    const approvalId = this.o.approvals.open(approvalPayload(this.id, call), key !== null)
+    const approvalId = this.o.approvals.open(approvalPayload(this.id, call), key !== null, redact(String(this.title ?? this.goal?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), this.knownKeys()) || undefined)
     this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
     // The asker gave up (stopped, or Claude Code no longer waits): expire the card at once.
     const drop = () => this.o.approvals.cancel?.(approvalId)

@@ -8,10 +8,10 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
-import { cannotTake, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { cannotTake, modeOf, pendingAll, pendingOf, routeOf, runOfTask, stepsOf, stoppedNote, waitsOn } from './factory-steps'
 import { Checklist } from './Steps'
 
-export { waitsOn }
+export { waitsOn, stoppedNote }
 
 async function call(path, body) {
   const res = await fetch(path, body ? { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { credentials: 'same-origin' })
@@ -45,20 +45,25 @@ export function useFactory(taskId, select) {
   const mine = runs.find((r) => r.id === started)
   const planTask = mine?.planTask
   // A run that halted before its planner could start has no thread to say why in: say it here and end it.
-  const failed = !mine || planTask || ['proposed', 'planning', 'stopped'].includes(mine.state) ? '' : mine.why
+  // One the person stopped (the stop file) is theirs; one Factory ended itself (a problem only they can fix) is said.
+  const failed = !mine || planTask || ['proposed', 'planning'].includes(mine.state) || mine.stopped ? '' : mine.why
   // The thread opens only for a person still where they sent the goal: a late retry must not pull them away.
   const from = useRef()
   useEffect(() => {
     if (!planTask && !failed) return
     setStarted(null)
     if (planTask) return from.current === at.current ? select(planTask) : undefined
-    act(mine.id, 'stop').then(() => setRefusal(`Factory could not start "${mine.goal}": ${failed}`))
+    const say = () => setRefusal(`Factory could not start "${mine.goal}". ${failed}`)
+    return mine.state === 'stopped' ? say() : void act(mine.id, 'stop').then(say)
   }, [planTask, failed, select])
   // A failed read is retried by the app, so it is shown and the run is left to go on.
   const pending = pendingOf(runs)
   const last = pending?.journal?.at(-1)
-  const retrying = last?.what === 'error' ? `Factory could not write the plan yet, and will retry: ${last.why}` : ''
+  // Only a failure that waiting can mend is retried; anything else ends the run and is said above.
+  const retrying = last?.what === 'error' ? `Factory could not reach GitHub to write the plan, and will try again in a few minutes (${last.why}). Press Stop to end it.` : ''
   const run = runOfTask(runs, taskId)
+  // The mode stays picked, and the goal stays in view, while the run is only being planned in the task it was sent from.
+  const here = started && pending?.id === started && from.current === taskId ? pending : undefined
   // A picked mode is about the task it was picked in.
   useEffect(() => choose(null), [taskId])
   // A goal another program proposed (factory_propose) waits here until the person has it planned.
@@ -69,7 +74,7 @@ export function useFactory(taskId, select) {
   }
   /** True when Factory took the message. */
   const take = async (text, images = []) => {
-    const route = routeOf(chosen, run)
+    const route = routeOf(chosen, run, here)
     if (route === 'answer') return act(run.id, 'answer', { text, ...(images.length ? { images } : {}) })
     if (route === 'chat') return null
     setRefusal('')
@@ -84,11 +89,17 @@ export function useFactory(taskId, select) {
     } catch (err) { setError(describeError(err)); return false }
   }
   const cannot = (message) => {
-    const why = cannotTake(routeOf(chosen, run), message)
+    const why = cannotTake(routeOf(chosen, run, here), message)
     setRefusal(why)
     return why
   }
-  return { run, mode: modeOf(chosen, run), chosen, choose, take, cannot, act, proposed, planProposed, pending, error: refusal || error || retrying }
+  // Stop Factory ends every run still being planned, so none is left behind one press at a time.
+  const stopPending = async () => {
+    const all = pendingAll(runs)
+    for (const r of all) await act(r.id, 'stop')
+    setRefusal(`Stopped ${all.length > 1 ? `${all.length} runs` : 'the run'} being planned${all.length === 1 ? ` for "${all[0].goal.slice(0, 80)}"` : ''}. Send a goal again when you are ready.`)
+  }
+  return { run, mode: modeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
 export function FactoryProgress({ factory, busy }) {
@@ -101,6 +112,7 @@ export function FactoryProgress({ factory, busy }) {
       {run.items.length ? <Checklist items={stepsOf(run)} busy={busy && run.state === 'running'} /> : <Text color="secondary">{run.state === 'planning' ? 'Writing the plan.' : 'No plan yet.'}</Text>}
       {run.state === 'asking' && run.questions.map((q) => <Text key={q}>{q}</Text>)}
       {waitsOn(run) && <Text type="supporting">{waitsOn(run)}</Text>}
+      {stoppedNote(run) && <Text type="supporting" color="secondary">{stoppedNote(run)}</Text>}
       {run.why && run.state !== 'paused' && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
       {hits.map((x) => (
         <HStack key={x.rule} gap={1} vAlign="center" wrap="wrap">

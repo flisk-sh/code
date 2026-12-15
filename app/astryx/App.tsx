@@ -128,7 +128,7 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, useFactory, waitsOn } from './Factory'
-import { daysShown } from './factory-steps'
+import { daysShown, restateStopped, stoppedNote } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -800,7 +800,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
   }
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   // The follow-up suggestion shown as the placeholder: Tab fills the empty box with it (filled), Escape or typing clears it.
-  const suggestion = agent.activeId && !agent.willQueue ? followUps(agent.rows)[0] : undefined
+  const suggestion = agent.activeId && !agent.willQueue && !stoppedNote(factory.run) ? followUps(agent.rows)[0] : undefined
   const [filled, setFilled] = useState(null)
   const onComposerKey = (e) => {
     const act = composerKey(e.key, value, suggestion, filled, e.shiftKey, e.metaKey || e.ctrlKey)
@@ -953,8 +953,8 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           setFiles(files)
         }
       }}
-      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start'}
+      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -972,7 +972,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
-          {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={() => factory.act(factory.pending.id, 'stop')} />}
+          {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
           {factory.chosen && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
@@ -1744,7 +1744,7 @@ export function App() {
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
+            {agent.activeId ? <Thread agent={stoppedNote(factory.run) ? { ...agent, rows: restateStopped(agent.rows, factory.run) } : agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>

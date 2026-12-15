@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { cannotTake, daysShown, modeOf, pendingOf, routeOf, runOfTask, stepsOf, waitsOn } from './factory-steps'
+import { cannotTake, daysShown, modeOf, pendingAll, pendingOf, restateStopped, routeOf, runOfTask, stepsOf, stoppedNote, waitsOn } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -51,5 +51,25 @@ describe('a Factory run in the plan list', () => {
     expect(waitsOn(run)).toBe('')
     expect(waitsOn({ ...run, state: 'approval' })).toContain('approve the plan')
     expect(waitsOn({ ...run, items: [{ id: 'a', card: 'x' }] })).toContain('approvals page')
+  })
+  test('a run being planned keeps its mode picked, and every such run is stopped together', () => {
+    const planning = { id: 'r', state: 'planning', mode: 'auto', goal: 'g' }
+    expect([routeOf(null, undefined, planning), modeOf(null, undefined, planning)]).toEqual(['goal', 'auto'])
+    expect(modeOf('co', undefined, planning)).toBe('co')
+    expect(pendingAll([planning, { ...planning, id: 's' }, { state: 'planning', planTask: 'p' }]).map((r) => r.id)).toEqual(['r', 's'])
+  })
+  test('a failed planning pass is not called a question', () => {
+    expect(waitsOn({ ...run, state: 'asking', questions: ['which db?'] })).toContain('has a question')
+    const failed = waitsOn({ ...run, state: 'asking', questions: [], why: 'The planning turn failed 3 times in a row: exit 1' })
+    expect(failed).not.toContain('has a question')
+    expect(failed).toContain('exit 1')
+  })
+  test('a stopped run says what to do next and fixes the transcript line that says otherwise', () => {
+    const stopped = { ...run, state: 'stopped' }
+    expect(stoppedNote(stopped)).toContain('new task')
+    expect(stoppedNote(run)).toBe('')
+    const rows = [{ kind: 'message', role: 'assistant', text: 'Stopped. What is above is kept. Send a message to continue.' }, { kind: 'message', role: 'user', text: 'Send a message to continue' }]
+    expect(restateStopped(rows, stopped).map((r) => r.text)).toEqual(['Stopped. What is above is kept. This Factory run is stopped; start a new run from a new task.', 'Send a message to continue'])
+    expect(restateStopped(rows, run)).toBe(rows)
   })
 })

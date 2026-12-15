@@ -46,6 +46,8 @@ export interface Run {
   quietMs: number; tickedAt: number; notBefore: number; waits: number
   tokens: Record<string, number>; filed: number; followUps: number
   classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; /** How often Factory planned again because a check could not run. */ replans?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
+  /** Planning turns in a row that failed without a plan. */
+  planFails?: number
 }
 
 export interface Ran { /** null: no exit code (timeout, signal, could not start). */ code: number | null; out: string; err: string; cut?: boolean }
@@ -73,6 +75,39 @@ const json = (v: unknown, status = 200) => Response.json(v, { status, headers: {
 const LIVE: readonly Run['state'][] = ['planning', 'approval', 'running']
 const WAITING = 'every item left is waiting for you'
 const backoff = (n: number) => Math.min(3 * 2 ** n, 60) * 60_000
+const NO_REMOTE = 'Factory works through GitHub pull requests: this project has no GitHub remote called origin. Add one (git remote add origin <url>) and log in with gh, then send the goal again.'
+const NOT_GITHUB = 'Factory works through GitHub pull requests: this project\'s origin is not a GitHub repository. Point origin at one (git remote set-url origin <url>), then send the goal again.'
+const NOT_LOGGED_IN = 'Factory works through GitHub pull requests, and the GitHub command line (gh) is not logged in. Run gh auth login in a terminal, then send the goal again.'
+const NO_GH = 'Factory works through GitHub pull requests and needs the GitHub command line (gh), which could not be started. Install it from cli.github.com and run gh auth login, then send the goal again.'
+const NO_REPO = 'GitHub says the repository origin points at does not exist, or the account gh is logged in as cannot see it. Check origin and gh auth status, then send the goal again.'
+const NOT_GIT = 'Factory works in a git repository and this folder is not one. Open a project that is, then send the goal again.'
+/** A failure that only the network or GitHub's own load explains: waiting and asking again can help. */
+const TRANSIENT = /timed out|timeout|etimedout|econn|enotfound|eai_again|network|could not resolve host|connection (reset|refused|closed)|unreachable|temporar|rate limit|\b(429|500|502|503|504)\b|tls|unexpected eof|no exit code/i
+
+/** Plain words for a start-up failure only the person can fix, from the raw text of git or gh; null for anything else. */
+export function startProblem(raw: string): string | null {
+  if (/not a git repository/i.test(raw)) return NOT_GIT
+  if (/no such remote|no github remote/i.test(raw)) return NO_REMOTE
+  if (/not a github repository/i.test(raw)) return NOT_GITHUB
+  if (/gh auth login|not logged in|not logged into|authentication required|bad credentials|http 401|gh_token/i.test(raw)) return NOT_LOGGED_IN
+  if (/enoent|command not found|spawn gh/i.test(raw)) return NO_GH
+  if (/could not resolve to a repository|http 404|not found/i.test(raw)) return NO_REPO
+  return null
+}
+
+/** What the person is told when a start-up step fails: what to fix, or null when waiting may help. */
+export function explainStart(e: unknown): string | null {
+  const raw = e instanceof Error ? e.message : String(e)
+  const known = startProblem(raw)
+  if (known) return known
+  // Output gh or git gave that Factory cannot use is not something waiting fixes.
+  if (e instanceof TypeError || e instanceof SyntaxError || e instanceof UnreadableAnswer) return `GitHub gave an answer Factory could not read: ${raw.replace(/^reading [\w ]+ failed: /, '').slice(0, 160)}. Try again later; if it keeps happening, check gh auth status.`
+  if (TRANSIENT.test(raw)) return null
+  return `Factory could not read the repository: ${raw.slice(0, 200)}. Fix that, then send the goal again.`
+}
+class UnreadableAnswer extends Error {}
+
+const githubName = (url: string) => /github\.com[:/]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(url)?.[1]
 const tail = (s: string) => redact(s.trim().slice(-1500), [])
 const hashPlan = (r: Run) => createHash('sha256').update(JSON.stringify([r.goal, r.mode, r.predicates, r.optional, r.items.filter((i) => !i.rule && !i.fix).map((i) => [i.id, i.files, i.predicates])])).digest('hex')
 
@@ -208,7 +243,10 @@ export function createFactory(deps: FactoryDeps) {
     if (x.code !== 0) throw new Error(`${what} failed: ${tail(x.err || x.out) || 'no exit code'}`)
     return x.out.trim()
   }
-  const gh = async <T,>(r: Run, args: string[], what: string): Promise<T> => JSON.parse((await must(sh(r, ['gh', ...args], deps.projectRoot), what)) || 'null') as T
+  const gh = async <T,>(r: Run, args: string[], what: string): Promise<T> => {
+    const out = (await must(sh(r, ['gh', ...args], deps.projectRoot), what)) || 'null'
+    try { return JSON.parse(out) as T } catch { throw new UnreadableAnswer(`${what} gave text that is not data: ${tail(out).slice(0, 80)}`) }
+  }
 
   const view = async (r: Run, n: number): Promise<PrView | null> => {
     const [o, repo] = r.repo.split('/')
@@ -267,11 +305,13 @@ export function createFactory(deps: FactoryDeps) {
   async function repoFacts(r: Run): Promise<void> {
     const at = deps.projectRoot
     const url = await must(git(r, at, ['remote', 'get-url', '--push', 'origin']), 'reading the origin address')
-    const name = /github\.com[:/]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(url)?.[1]
+    const name = githubName(url)
     if (!name) throw new Error('the project\'s origin is not a GitHub repository')
     r.repo = name
     r.pushUrl = url
-    r.base = (await gh<{ defaultBranchRef: { name: string } }>(r, ['repo', 'view', name, '--json', 'defaultBranchRef'], 'reading the repository')).defaultBranchRef.name
+    const base = (await gh<{ defaultBranchRef?: { name?: string } } | null>(r, ['repo', 'view', name, '--json', 'defaultBranchRef'], 'reading the repository'))?.defaultBranchRef?.name
+    if (typeof base !== 'string' || !base) throw new UnreadableAnswer('reading the repository did not name its default branch')
+    r.base = base
     // What must be green is what was green on the last merged pull requests; what never ran there may be skipped.
     const merged = await gh<{ number: number }[]>(r, ['pr', 'list', '--repo', name, '--base', r.base, '--state', 'merged', '--limit', '3', '--json', 'number'], 'listing merged pull requests')
     // A check that ever failed stays strict. One that was skipped or neutral there, and never failed, may be again.
@@ -288,13 +328,28 @@ export function createFactory(deps: FactoryDeps) {
     r.protected = (await sh(r, ['gh', 'api', `repos/${name}/rules/branches/${r.base}`, '--jq', 'map(select(.type=="pull_request" or .type=="required_status_checks"))|length'], at)).out.trim().match(/^[1-9]/) !== null
   }
 
-  async function plan(r: Run): Promise<void> {
-    if ([...turns.values()].some((t) => t.run === r.id)) return
+  /** Reads the repository and its issues. Errors are the caller's to sort into "fix it" and "wait". */
+  async function readyToPlan(r: Run) {
     await repoFacts(r)
     const open = await gh<{ number: number; title: string; body: string; labels: { name: string }[]; createdAt: string }[]>(r, ['issue', 'list', '--repo', r.repo, '--state', 'open', '--limit', '200', '--json', 'number,title,body,labels,createdAt'], 'listing issues')
     const issues: Issue[] = (open ?? []).map((i) => ({ number: i.number, title: i.title, body: i.body ?? '', labels: i.labels.map((l) => l.name), createdAt: Date.parse(i.createdAt) }))
     const rated = rateIssues(issues, r.goal, now()).slice(0, 8)
     r.issues = rated.map((i) => `#${i.number} score ${i.score} (${i.why.join(', ')}): ${i.title}`)
+    return { rated, issues }
+  }
+
+  async function plan(r: Run): Promise<void> {
+    if ([...turns.values()].some((t) => t.run === r.id)) return
+    let rated: ReturnType<typeof rateIssues>, issues: Issue[]
+    try {
+      ;({ rated, issues } = await readyToPlan(r))
+    } catch (e) {
+      if (stopped(r)) return
+      const said = explainStart(e)
+      // Only the network and GitHub's load mend by themselves: anything else would be retried for nothing.
+      if (said === null) throw e
+      return halt(r, 'stopped', said)
+    }
     const made = await taskFor(r, `[factory:${r.id}:plan]`)
     // Stop can arrive while the repository is read: it stays the last word.
     if (stopped(r)) return
@@ -314,7 +369,18 @@ export function createFactory(deps: FactoryDeps) {
     turn(r, 'plan', made.id, prompt, (text, error) => {
       const record = reply(text, key)
       const got: Plan | string = record ? planFrom(record) : error ?? 'the planning turn gave no plan'
-      if (typeof got === 'string') return got.includes(' cannot run: ') && replan(r, got) ? undefined : halt(r, 'asking', got)
+      if (typeof got === 'string' && got.includes(' cannot run: ') && replan(r, got)) return
+      // A turn that gave no plan is a failed turn, not a question: it is said so, tried again, and then left to the person.
+      if (typeof got === 'string') {
+        r.planFails = (r.planFails ?? 0) + 1
+        journal(r, 'error', got)
+        if (r.planFails >= 3) return halt(r, 'asking', `The planning turn failed ${r.planFails} times in a row: ${got}`)
+        r.why = `The planning turn failed: ${got}. Factory will try again. Press Stop to end the run.`
+        r.notBefore = now() + backoff(r.waits++)
+        return
+      }
+      r.planFails = 0
+      delete r.why
       if (got.questions.length) { r.questions = got.questions; return halt(r, 'asking', 'the plan has questions for you') }
       r.questions = []
       r.predicates = got.predicates
@@ -887,6 +953,23 @@ export function createFactory(deps: FactoryDeps) {
     })().finally(() => { ticking = null }))
   }
 
+  /** Why a new run cannot start while another of this project is planning, waiting for the person or working; else ''. */
+  function another(except?: Run): string {
+    const live = [...runs.values()].find((x) => x !== except && x.project === deps.projectRoot && ['planning', 'asking', 'approval', 'running'].includes(x.state))
+    return live ? `A Factory run is already ${live.state === 'running' ? 'working' : live.state === 'planning' ? 'planning' : 'waiting for you'} on "${live.goal.slice(0, 60)}". Stop it first or wait until it is done, then send the new goal.` : ''
+  }
+
+  /** The two things every run needs, looked at once and early: a GitHub origin and a logged-in gh. '' when fine or unclear. */
+  async function preflight(): Promise<string> {
+    const at = deps.projectRoot
+    const url = await deps.exec(['git', ...GUARD, 'remote', 'get-url', '--push', 'origin'], { cwd: at, timeoutMs: 15_000 })
+    if (url.code !== null && url.code !== 0) return startProblem(`${url.err} ${url.out}`) ?? NO_REMOTE
+    if (url.code === 0 && !githubName(url.out.trim())) return NOT_GITHUB
+    const auth = await deps.exec(['gh', 'auth', 'status'], { cwd: at, timeoutMs: 15_000 })
+    // Only what says "not logged in" or "no gh" blocks: a slow or odd answer is left to the plan, which retries what waiting mends.
+    return auth.code !== 0 ? (/not logged|gh auth login|no .*hosts/i.test(`${auth.err} ${auth.out}`) ? NOT_LOGGED_IN : auth.code === null && /enoent|spawn/i.test(auth.err) ? NO_GH : '') : ''
+  }
+
   /** Whether a message from outside the app may not reach this task: a granted turn would follow it. */
   function holds(taskId: string, agentKey: boolean): boolean {
     return [...runs.values()].some((r) => (LIVE.includes(r.state) || (agentKey && r.state !== 'done' && r.state !== 'stopped'))
@@ -932,6 +1015,12 @@ export function createFactory(deps: FactoryDeps) {
         if (!goal || goal.length > 2000 || (body.mode !== undefined && body.mode !== 'auto' && body.mode !== 'co')) return json({ error: 'goal must be text of at most 2000 characters and mode auto or co' }, 400)
         const pics = picturesFrom(body.images)
         if (typeof pics === 'string') return json({ error: pics }, 400)
+        // One live run per project: a second would plan, branch and merge against the first.
+        const busy = another()
+        if (busy) return json({ error: busy }, 409)
+        // Said before the goal is taken, so it is not lost to a problem only the person can fix.
+        const problem = await preflight()
+        if (problem) return json({ error: problem }, 409)
         const r: Run = { id: randomUUID().slice(0, 8), goal, mode: body.mode === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
         runs.set(r.id, r)
         save(r)
@@ -952,13 +1041,20 @@ export function createFactory(deps: FactoryDeps) {
         await stopTurns(r)
         halt(r, 'stopped', 'you pressed Stop')
       } else if (stopped(r)) return json({ error: 'This run was stopped. Start a new one.' }, 409)
-      else if (what === 'plan' && r.state === 'proposed') r.state = 'planning'
+      else if (what === 'plan' && r.state === 'proposed') {
+        const busy = another(r)
+        if (busy) return json({ error: busy }, 409)
+        r.state = 'planning'
+      }
       else if (what === 'answer' && r.state === 'asking' && typeof body.text === 'string' && body.text.trim()) {
         const pics = picturesFrom(body.images)
         if (typeof pics === 'string') return json({ error: pics }, 400)
         keepPictures(r, pics)
         r.answers.push(body.text.trim().slice(0, 2000))
         r.state = 'planning'
+        // The reason it asked belongs to the state it left.
+        delete r.why
+        r.planFails = 0
         delete r.grant
       } else if (what === 'pause' && r.state === 'running') { halt(r, 'paused', 'you pressed Pause'); await stopTurns(r) }
       else if (what === 'resume' && r.state === 'paused' && r.startedAt) {

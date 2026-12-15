@@ -19,7 +19,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
-    threads: [] as any[], says: null as null | object[], answered: true, ...over,
+    threads: [] as any[], says: null as null | object[], answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -30,7 +30,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     const line = a.join(' ')
     if (argv[0] === 'git') {
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
-      if (a[0] === 'remote') return ok('git@github.com:o/r.git')
+      if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
       if (a[0] === 'ls-remote') return ok('tip0\trefs/heads/main')
       if (a[0] === 'rev-list') return ok(String(w.ahead))
       if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n+x`).join('\n'))
@@ -40,6 +40,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'push') w.log.push(line)
       return ok()
     }
+    if (line.startsWith('auth status')) return w.auth ?? ok()
+    if (line.startsWith('repo view') && w.repoView) return typeof w.repoView === 'function' ? w.repoView() : w.repoView
     if (line.startsWith('repo view')) { await w.onView?.(); return ok('{"defaultBranchRef":{"name":"main"}}') }
     if (line.startsWith('pr list') && a.includes('merged')) return ok('[{"number":1}]')
     if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
@@ -841,6 +843,115 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(3)
     expect((await t.get()).state).toBe('paused')
     await t.call(`/api/factory/${t.id}`, { do: 'resume' })
+    expect((await t.get()).why).toBeUndefined()
+  })
+})
+
+describe('starting a run says what is wrong before the goal is taken', () => {
+  const NO_REMOTE: Ran = { code: 128, out: '', err: "error: No such remote 'origin'" }
+
+  test('a project without a GitHub origin refuses the goal in plain words and keeps no run', async () => {
+    const t = world({ remote: NO_REMOTE })
+    const got = await t.call('/api/factory', { goal: 'g1' })
+    expect(got.status).toBe(409)
+    expect(got.body.error).toContain('no GitHub remote called origin')
+    expect(got.body.error).toContain('git remote add origin')
+    expect(got.body.error).not.toContain('error:')
+    expect((await t.call('/api/factory')).body.runs).toEqual([])
+    t.w.remote = { code: 0, out: 'https://gitlab.com/o/r.git', err: '' }
+    expect((await t.call('/api/factory', { goal: 'g1' })).body.error).toContain('not a GitHub repository')
+  })
+
+  test('a gh that is not logged in refuses the goal, and a gh that merely answers slowly does not', async () => {
+    const t = world({ auth: { code: 1, out: '', err: 'You are not logged into any GitHub hosts. To log in, run: gh auth login' } })
+    const got = await t.call('/api/factory', { goal: 'g1' })
+    expect([got.status, got.body.error]).toEqual([409, expect.stringContaining('gh auth login')])
+    t.w.auth = { code: null, out: '', err: '' }
+    expect((await t.call('/api/factory', { goal: 'g1' })).status).toBe(201)
+  })
+
+  test('a problem only the person can fix ends the run once, with the plain words, and is not retried', async () => {
+    // The origin was fine when the goal was taken and broke before the plan was read.
+    const t = world()
+    const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+    t.w.remote = NO_REMOTE
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick()
+    const r = await t.get()
+    expect(r.state).toBe('stopped')
+    expect(r.why).toContain('no GitHub remote called origin')
+    expect(r.why).not.toContain('failed:')
+    const before = t.w.prompts.length
+    await t.tick(10)
+    expect((await t.get()).journal.filter((j: any) => j.what === 'error')).toEqual([])
+    expect(t.w.prompts.length).toBe(before)
+  })
+
+  test('only a network-looking failure is retried', async () => {
+    const t = world({ repoView: { code: null, out: '', err: 'dial tcp: i/o timeout' } })
+    const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick()
+    const r = await t.get()
+    expect(r.state).toBe('planning')
+    expect(r.journal.at(-1)).toMatchObject({ what: 'error' })
+    t.w.repoView = { code: 1, out: '', err: 'something odd happened' }
+    await t.tick(10)
+    expect((await t.get()).state).toBe('stopped')
+  })
+
+  test('gh output Factory cannot read is said so, not shown as a script error', async () => {
+    for (const bad of ['<html>maintenance</html>', '{"defaultBranchRef":null}']) {
+      const t = world({ repoView: { code: 0, out: bad, err: '' } })
+      const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick()
+      const r = await t.get()
+      expect(r.state).toBe('stopped')
+      expect(r.why).toContain('GitHub gave an answer Factory could not read')
+      expect(r.why).not.toMatch(/undefined|JSON|object/)
+    }
+  })
+
+  test('a second goal while a run is live is refused, and a stopped one frees the project', async () => {
+    const t = world()
+    const id = await t.started()
+    const again = await t.call('/api/factory', { goal: 'another' })
+    expect(again.status).toBe(409)
+    expect(again.body.error).toContain('already')
+    expect((await t.call('/api/factory')).body.runs).toHaveLength(1)
+    await t.call(`/api/factory/${id}`, { do: 'stop' })
+    expect((await t.call('/api/factory', { goal: 'another' })).status).toBe(201)
+  })
+
+  test('a planning turn that fails is a failed turn that is tried again, not a question, and its reason goes when the state does', async () => {
+    const t = world()
+    t.w.sends.push({ error: 'Claude Code ended without an answer (exit 1)' })
+    const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick()
+    let r = await t.get()
+    expect(r.state).toBe('planning')
+    expect(r.why).toContain('The planning turn failed: Claude Code ended without an answer (exit 1)')
+    expect(r.questions).toEqual([])
+    t.w.clock += 4 * 60_000
+    await t.tick()
+    r = await t.get()
+    expect(r.state).toBe('approval')
+    expect(r.why).toBeUndefined()
+  })
+
+  test('three failed planning turns in a row hand the run to the person with the reason', async () => {
+    const t = world()
+    t.w.sends.push({ error: 'boom' }, { error: 'boom' }, { error: 'boom' })
+    const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    for (let n = 0; n < 3; n++) { t.w.clock += 70 * 60_000; await t.tick() }
+    const r = await t.get()
+    expect(r.state).toBe('asking')
+    expect(r.why).toContain('failed 3 times')
+    t.w.sends.push({ error: 'boom' })
+    await t.call(`/api/factory/${id}`, { do: 'answer', text: 'try this' })
     expect((await t.get()).why).toBeUndefined()
   })
 })

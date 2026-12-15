@@ -19,15 +19,23 @@ export const stepsOf = (run) =>
 export const waitsOn = (run) =>
   run.state === 'stopped' || run.state === 'done' ? ''
     : run.state === 'approval' ? 'Factory waits for you: approve the plan.'
-    : run.state === 'asking' ? 'Factory has a question. Your next message answers it.'
+    : run.state === 'asking' ? (run.questions?.length ? 'Factory has a question. Your next message answers it.' : `Factory could not go on${run.why ? `: ${run.why}` : ''}. Your next message gives it more to go on, or press Stop.`)
       : run.items.some((i) => i.card) ? 'Factory waits for you on the approvals page.'
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
 
-/** Where the next message goes. A mode the person just picked wins over a run's waiting question. */
-export const routeOf = (chosen, run) => (chosen ? 'goal' : run?.state === 'asking' ? 'answer' : 'chat')
+/** Where the next message goes. A mode the person just picked wins over a run's waiting question. A run still being
+ * planned keeps its mode picked, and a goal sent meanwhile goes to the server, which says why it cannot start another. */
+export const routeOf = (chosen, run, pending) => (chosen ? 'goal' : run?.state === 'asking' ? 'answer' : pending ? 'goal' : 'chat')
 
 /** The Factory mode the picker names, so it never names one the message will not go to. */
-export const modeOf = (chosen, run) => chosen ?? (routeOf(chosen, run) === 'answer' ? run.mode : null)
+export const modeOf = (chosen, run, pending) => chosen ?? (routeOf(chosen, run, pending) === 'answer' ? run.mode : pending?.mode ?? null)
+
+/** What a stopped Factory task offers next, or ''. */
+export const stoppedNote = (run) => (run?.state === 'stopped' ? 'This run is stopped. Start a new run from a new task.' : '')
+
+/** A stopped Factory task's transcript still ends with the generic "Send a message to continue": that is not what Factory offers. */
+export const restateStopped = (rows, run) =>
+  stoppedNote(run) ? rows.map((r) => (r.kind === 'message' && r.role !== 'user' && /Send a message to continue\.?/.test(r.text) ? { ...r, text: r.text.replace(/Send a message to continue\.?/, 'This Factory run is stopped; start a new run from a new task.') } : r)) : rows
 
 /** What the server takes as a goal or an answer. */
 export const TEXT_LIMIT = 2000
@@ -43,3 +51,6 @@ export const cannotTake = (route, message) =>
 
 /** The run that is still waiting for its plan to begin. Read from the list, so it survives a reload. */
 export const pendingOf = (runs) => runs.find((r) => r.state === 'planning' && !r.planTask)
+
+/** Every run still waiting for its plan to begin: Stop ends all of them, not one per press. */
+export const pendingAll = (runs) => runs.filter((r) => r.state === 'planning' && !r.planTask)

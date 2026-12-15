@@ -185,9 +185,11 @@ export function reply(text: string, key: string): Record<string, unknown> | null
 }
 
 export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number }
-export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; optional: string[] }
+export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; choices: string[][]; optional: string[] }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+/** An answer option: one line, cut by characters (never inside one), so it can neither forge a line of the answer nor leave half an emoji. */
+const oneLine = (v: unknown, max: number) => (typeof v === 'string' ? Array.from(v.replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '')
 const list = <T,>(v: unknown, max: number, one: (x: unknown) => T | null): T[] => (Array.isArray(v) ? v.slice(0, max).map(one).filter((x): x is T => x !== null) : [])
 const predicate = (v: unknown): Predicate | null => {
   const o = (v ?? {}) as Record<string, unknown>
@@ -211,6 +213,17 @@ export function brokenCheck(p: Predicate): string {
   }
 }
 
+/** One question: a string, or {q, options}. Options are trimmed, at most 120 characters, deduped, at most 4. */
+function question(x: unknown): { q: string; options: string[] } | null {
+  if (typeof x === 'string') return str(x, 500) ? { q: str(x, 500), options: [] } : null
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null
+  const o = x as Record<string, unknown>
+  const q = str(o.q, 500)
+  if (!q) return null
+  const options = Array.isArray(o.options) ? [...new Set(o.options.slice(0, 40).map((n) => oneLine(n, 120)).filter(Boolean))].slice(0, 4) : []
+  return { q, options }
+}
+
 /** A plan from a planning turn's record, or why it cannot be used. */
 export function planFrom(v: Record<string, unknown>): Plan | string {
   const items = list(v.items, 30, (x): PlanItem | null => {
@@ -220,7 +233,8 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
     if (!id || !str(o.title, 120) || !files.length) return null
     return { id, title: str(o.title, 120), what: str(o.what, 3000), deps: list(o.deps, 10, (d) => str(d, 40) || null), files, predicates: list(o.predicates, 8, predicate), ...(Number.isInteger(o.issue) ? { issue: o.issue as number } : {}) }
   })
-  const plan = { predicates: list(v.predicates, 12, predicate), items, questions: list(v.questions, 8, (q) => str(q, 500) || null), optional: list(v.optional, 10, (n) => str(n, 120) || null) }
+  const asked = list(v.questions, 8, question)
+  const plan = { predicates: list(v.predicates, 12, predicate), items, questions: asked.map((a) => a.q), choices: asked.map((a) => a.options), optional: list(v.optional, 10, (n) => str(n, 120) || null) }
   if (plan.questions.length) return plan
   if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
   if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'

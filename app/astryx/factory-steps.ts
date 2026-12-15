@@ -88,3 +88,173 @@ export const panelStartsOpen = (windowWidth) => windowWidth >= PANEL_MIN_WINDOW
 /** The sidebar row for a run that has no task yet: its goal, and what Factory is doing until the planning task appears. */
 export const planningRow = (run) => run ? { label: `Factory: ${run.goal.replace(/\s+/g, ' ').slice(0, 60)}`, detail: 'Reading the repository to write a plan' } : null
 
+
+// ---- The question card (ADR-158, "Update: the question card") ----
+
+/** Most options one question shows, and the longest one: the server holds the same limits, this is the second check. */
+export const MAX_OPTIONS = 4
+export const OPTION_LIMIT = 120
+
+/** One question's options as shown: text only, trimmed, no empty, no repeat, none too long to be a short answer, at most 4. */
+export const optionsOf = (list) => {
+  const seen = new Set()
+  const out = []
+  for (const raw of Array.isArray(list) ? list : []) {
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (!text || text.length > OPTION_LIMIT || seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
+    if (out.length === MAX_OPTIONS) break
+  }
+  return out
+}
+
+/** The questions of an asking run with their options, in order. `choices` may be missing (an older run), shorter or
+ * longer than `questions`: option i belongs to question i and nothing else. A blank question is not shown. */
+export const questionsOf = (run) =>
+  (run?.state === 'asking' && Array.isArray(run.questions) ? run.questions : [])
+    .map((q, i) => ({ q: typeof q === 'string' ? q.trim() : '', options: optionsOf(run.choices?.[i]) }))
+    .filter((x) => x.q)
+
+/** The card above the composer for a list of questions (a Factory run's, or a chat message's ask block): what it asks,
+ * which option is picked per question, and what Send may do. `picks` maps a question's index to its picked option;
+ * `typed` is what the composer holds. null when nothing is asked. */
+export const cardFrom = (questions, name, sendLabel, picks = {}, typed = '') => {
+  const items = questions.map((x, i) => ({ ...x, picked: x.options.includes(picks[i]) ? picks[i] : null }))
+  if (!items.length) return null
+  const single = items.length === 1
+  return {
+    name,
+    sendLabel,
+    items,
+    single,
+    // A click on an option sends at once when there is only one question; with several it picks, and Send answers.
+    clickSends: single,
+    ready: items.every((x) => x.picked) || typed.trim() !== '',
+  }
+}
+
+/** The card for an asking Factory run. */
+export const cardOf = (run, picks = {}, typed = '') => cardFrom(questionsOf(run), 'Factory question', 'Answer Factory', picks, typed)
+
+/** Every way the person can answer this card: each option, and typing their own, which is always there. */
+export const waysToAnswer = (card) => (card ? card.items.reduce((n, x) => n + x.options.length, 0) + 1 : 0)
+
+/** The one message that answers the card. One question and a pick: the option itself. Several: "Q: ... A: ..." per
+ * answered question, then the typed text on its own line when there is some. Only typed text: the text itself. */
+export const answerMessage = (card, typed = '') => {
+  const text = typed.trim()
+  const answered = card ? card.items.filter((x) => x.picked) : []
+  if (!answered.length) return text
+  if (card.single && !text) return answered[0].picked
+  const one = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${Array.from(t).slice(0, n - 1).join('')}…` : t }
+  // A question is cut, not its answer: eight answered questions stay under the 2000-character limit of a message.
+  const lines = answered.map((x) => `Q: ${one(x.q, 60)} A: ${one(x.picked, 120)}`)
+  return (text ? [...lines, `A: ${text}`] : lines).join('\n')
+}
+
+/** The composer's words for an asking run: shorter when the card is on screen. */
+export const waitsOnCard = (run, card) => (card && run?.state === 'asking' ? 'Pick an answer or type your own.' : waitsOn(run))
+
+/** Remove fenced blocks labelled `factory` whose body is a JSON object with a `key` (the plan data), and with `goalLine`
+ * the trailing `GOAL:` protocol line. Everything else, including an unclosed fence, stays as it was. */
+export const stripFactoryData = (text, { goalLine = false } = {}) => {
+  const lines = String(text ?? '').split('\n')
+  const out = []
+  let changed = false
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^ {0,3}(`{3,}|~{3,})[ \t]*factory[ \t]*$/i.exec(lines[i])
+    if (open) {
+      let end = -1
+      for (let j = i + 1; j < lines.length && end < 0; j++) if (new RegExp(`^ {0,3}\\${open[1][0]}{${open[1].length},}[ \\t]*$`).test(lines[j])) end = j
+      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end; changed = true; continue }
+    }
+    out.push(lines[i])
+  }
+  if (goalLine) {
+    let last = out.length - 1
+    while (last >= 0 && !out[last].trim()) last--
+    // The same line the server reads as a turn's outcome (ADR-164): a sentence that only starts with "goal:" stays.
+    if (last >= 0 && /^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/i.test(out[last])) { out.length = last; changed = true }
+  }
+  return changed ? out.join('\n').replace(/\n{3,}/g, '\n\n').trim() : String(text ?? '')
+}
+
+const isFactoryData = (body) => {
+  try { const v = JSON.parse(body); return v !== null && typeof v === 'object' && !Array.isArray(v) && 'key' in v } catch { return false }
+}
+
+/** The thread's rows without the plan data of a Factory task: an assistant message left empty is dropped.
+ * `planning` is true in the run's own planning task, where the GOAL: line is protocol too. */
+export const hideFactoryData = (rows, planning = false) =>
+  rows.flatMap((r) => {
+    if (r.kind !== 'message' || r.role !== 'assistant' || typeof r.text !== 'string') return [r]
+    const text = stripFactoryData(r.text, { goalLine: planning })
+    return text === r.text.trim() || text === r.text ? [r] : text ? [{ ...r, text }] : []
+  })
+
+
+// ---- The ask block of a chat task (ADR-168) ----
+
+/** At most this many questions in one ask block, the same as the server's clamp for a Factory plan's questions. */
+export const MAX_QUESTIONS = 4
+export const QUESTION_LIMIT = 500
+
+const oneLine = (v, max) => (typeof v === 'string' ? Array.from(v.replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '')
+
+/** One question as the server's Factory clamp reads it (app/server/factory/gates.ts, `question`): a string, or {q, options}. */
+const askQuestion = (x) => {
+  if (typeof x === 'string') { const q = x.trim().slice(0, QUESTION_LIMIT); return q ? { q, options: [] } : null }
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null
+  const q = typeof x.q === 'string' ? x.q.trim().slice(0, QUESTION_LIMIT) : ''
+  if (!q) return null
+  const options = Array.isArray(x.options) ? [...new Set(x.options.slice(0, 40).map((n) => oneLine(n, OPTION_LIMIT)).filter(Boolean))].slice(0, MAX_OPTIONS) : []
+  return { q, options }
+}
+
+/** The ask block a message ends with, or null. Only a CLOSED fence labelled `ask` that is the last thing in the message
+ * counts, and only when its body is a JSON object with a `questions` array holding at least one usable question. An
+ * earlier ask fence, text after the closing fence, an unclosed fence or another label is not an ask: the message is
+ * shown as it is. Returns the questions (clamped) and the text without the block. Never throws. */
+export const parseAsk = (text) => {
+  if (typeof text !== 'string') return null
+  const lines = text.split('\n')
+  let end = lines.length - 1
+  while (end >= 0 && !lines[end].trim()) end--
+  const close = end > 1 ? /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[end]) : null
+  if (!close) return null
+  let open = -1
+  for (let i = end - 1; i >= 0 && open < 0; i--) {
+    const fence = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*?)[ \t]*$/.exec(lines[i])
+    if (!fence) continue
+    // The nearest fence line above the closing one is its opening; it must be the same kind, no longer, and say `ask`.
+    if (fence[1][0] === close[1][0] && fence[1].length <= close[1].length && fence[2].toLowerCase() === 'ask') open = i
+    else return null
+  }
+  if (open < 0) return null
+  let data
+  try { data = JSON.parse(lines.slice(open + 1, end).join('\n')) } catch { return null }
+  if (data === null || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.questions)) return null
+  const questions = data.questions.slice(0, MAX_QUESTIONS).map(askQuestion).filter(Boolean)
+  if (!questions.length) return null
+  return { questions, text: lines.slice(0, open).join('\n').trimEnd() }
+}
+
+/** The thread's rows without the ask block of an assistant message (it is for the card, not for reading): a message that
+ * was only the block is dropped. Not used in a Factory-owned task, where the Factory card logic decides what is shown. */
+export const hideAsk = (rows) =>
+  rows.flatMap((r) => {
+    if (r.kind !== 'message' || r.role !== 'assistant') return [r]
+    const ask = parseAsk(r.text)
+    return !ask ? [r] : ask.text ? [{ ...r, text: ask.text }] : []
+  })
+
+/** The card for the open chat task, or null: only the LATEST message of the thread, only when it is the assistant's and ends
+ * with a valid ask block (so a later message of the person's, or of nobody, leaves nothing to answer), never while the
+ * task runs a turn, and never in a task Factory owns (its own card, or none, speaks for it). */
+export const askCardOf = (rows, { hidden = false } = {}, picks = {}, typed = '') => {
+  if (hidden) return null
+  const last = rows.findLast((r) => r.kind === 'message')
+  const ask = last && last.role === 'assistant' ? parseAsk(last.text) : null
+  return ask ? cardFrom(ask.questions, 'Question', 'Send answer', picks, typed) : null
+}

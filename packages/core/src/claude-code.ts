@@ -176,6 +176,9 @@ export const PR_LINK = 'When you open, update or mention a pull request, write i
 // Short replies answer the last question. Asking it again made the person type the same request many times.
 const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. A message that starts with "/loop 5m task" already made a routine on the Scheduled page before you see it; for any other repeat, and when a skill tells you to loop or repeat, write one line in your reply, `Schedule: every 10 minutes: <what to do>` (5 to 59 minutes, or `every 1 hour`): Flisk Code makes the routine on the Scheduled page. Do one round now.'
 
+// A question the person can answer with one click (ADR-168). No tool and no permission: the app reads the last fence.
+export const ASK = 'Only when you need a decision from the person that you cannot make yourself, end your message with one fenced block labelled ask, and nothing after it: ```ask\n{"questions":[{"q":"...","options":["...","..."]}]}\n```. One to four questions, two to four short options each, the best first. An option is plain words, never a secret or a path. Flisk Code shows the options as buttons; the person may also type their own answer. Do not use it for anything you can decide or find out yourself.'
+
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {
   return [
@@ -184,7 +187,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${SELF_CHECK}\n${PR_LINK}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${SELF_CHECK}\n${PR_LINK}\n${ACT}\n${ASK}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PR_LINK}`, '--system-prompt-snapshot', 'off'] : []),

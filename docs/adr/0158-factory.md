@@ -233,3 +233,32 @@ page still cannot be opened from the main page (ADR-105).
 
 Between the goal and the planning task there is a gap of up to a minute while Factory reads the repository. The sidebar now
 has a row for such a run, with its goal and what Factory is doing, so the goal never looks as if it was not taken.
+
+## Update: questions with answer options
+
+The planner may give each question as a string or as `{"q": "...", "options": ["...", "..."]}`: two to four short likely
+answers, the best first. The parsed plan keeps `questions` and gains `choices`, parallel to it: each option is trimmed, at
+most 120 characters, deduped and at most four per question, and an object without question text is dropped. The run stores
+`choices` beside `questions`, clears them together, and reads an older run without it as none. The planning prompt tells
+the planner to give options, never to put a file path or a secret in one, and shows the object form. The halt reason is
+now "Factory has N questions for you". Answering is unchanged: one click on an option posts its text through the same
+`answer` call as typed text, and options never limit what may be typed.
+
+## Update: the question card
+
+A planning turn that asks the person something used to show the raw plan block in the chat and only a line in the box.
+A question may now carry short likely answers (`{"q", "options"}`; a plain string still works); the run keeps them as
+`choices`, parallel to `questions`, and an older run without them reads as none. In the task chat, an asking run shows a
+"Factory question" card above the box: each question with its options as buttons, and a line that moves to the box to
+type your own answer, so a question is never without a way to answer. With one question, a click answers at once; with
+several, a click only picks (a second click unpicks) and "Answer Factory" sends one message, `Q: ... A: ...` per picked
+question plus any typed text, once every question has a pick or the box has text. The answer goes through the same
+`answer` call as before; a refusal is said in the card and stays until the next try. The box says "Pick an answer or type
+your own." while the card is shown. The fenced `factory` block whose JSON has a `key` is removed from the task's
+messages (nothing is shown in its place; an unclosed fence is left as it is), and in the run's planning task the
+trailing `GOAL:` line too. Tests: the option and answer rules, the strip, a no-dead-end check over sample runs, and a
+render of the card.
+
+## Update: how the planning turn talks when it cannot plan
+
+A first run was planned in a checkout that did not hold the code the goal was about. The reply listed guesses from the screenshots as findings, and then asked for a checkout or a path, which a run cannot be given. The planning prompt now carries three rules (`PLAN_MANNERS`): say only what was checked and mark the rest "I believe"; when the goal is about another repository, say so in two sentences and write no findings or items; never ask for a checkout, a path or access, and offer "Stop this run", "Plan it here, only what this repository has" and "Something else" instead. A test fails if a rule leaves the prompt or falls behind the fence shape.

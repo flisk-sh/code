@@ -14,6 +14,7 @@ import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import { ASK } from '../../packages/core/src/claude-code'
 import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
@@ -714,7 +715,7 @@ export class TaskAgent implements AgentSession {
     const calls = new Map<string, WireCall['function']>()
     const commands = new Map<string, Message>() // rows of commands that are running
     const stopper = (this.stopper = new AbortController())
-    const said = [this.o.prePrompt?.(), askAgain].filter(Boolean).join('\n\n')
+    const said = [ASK, this.o.prePrompt?.(), askAgain].filter(Boolean).join('\n\n')
     const pre: Msg[] = said ? [{ role: 'system', content: said }] : []
     let result: Awaited<ReturnType<typeof runAgent>>
     try {

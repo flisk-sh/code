@@ -1,4 +1,5 @@
 // Regression: a user message appended while a turn is still awaiting chat must survive into the next turn's context.
+import { ASK } from '../../packages/core/src/claude-code'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
 import { createWorktree, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
@@ -263,7 +264,7 @@ describe('TaskAgent overlapping user messages', () => {
     await p2
 
     expect(chatCalls.length).toBe(2)
-    expect(chatCalls[0]).toEqual([{ role: 'user', content: 'u1' }])
+    expect(chatCalls[0]).toEqual([{ role: 'system', content: ASK }, { role: 'user', content: 'u1' }])
     const secondContents = chatCalls[1].map((m) => m.content)
     expect(secondContents).toContain('u2')
     expect(secondContents).toContain('u1')
@@ -294,12 +295,12 @@ describe('TaskAgent sends the pre-prompt (ADR-152)', () => {
     const calls = await run('Name the task.')
     expect(calls.length).toBe(2)
     for (const c of calls) {
-      expect(c[0]).toEqual({ role: 'system', content: 'Name the task.' })
+      expect(c[0]).toEqual({ role: 'system', content: `${ASK}\n\nName the task.` })
       expect(c.filter((m) => m.role === 'system')).toHaveLength(1)
     }
   })
-  test('a cleared pre-prompt sends no system message', async () => {
-    for (const c of await run('')) expect(c.some((m) => m.role === 'system')).toBe(false)
+  test('a cleared pre-prompt leaves only the ask paragraph (ADR-168), which a pre-prompt cannot remove', async () => {
+    for (const c of await run('')) expect(c.filter((m) => m.role === 'system')).toEqual([{ role: 'system', content: ASK }])
   })
 })
 
@@ -453,7 +454,7 @@ describe('TaskAgent failed turns', () => {
     fail = false
     agent.append({ role: 'user', content: 'retry' })
     await agent.run()
-    expect(seen[1]).toEqual(['retry'])
+    expect(seen[1]).toEqual([ASK, 'retry'])
   })
 
   test('an outside agent that failed gets the message again, and an old file loads unchanged', async () => {

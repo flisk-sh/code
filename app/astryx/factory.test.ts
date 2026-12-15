@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
-import { planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { planFrom } from '../server/factory/gates'
+import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -111,5 +113,295 @@ describe('a Factory run in the plan list', () => {
   test('the side panel starts closed where it would leave no room for the message box', () => {
     expect([375, 768, 899].map(panelStartsOpen)).toEqual([false, false, false])
     expect([900, 1400].map(panelStartsOpen)).toEqual([true, true])
+  })
+})
+
+const asking = (questions: unknown, choices?: unknown) => ({ ...run, state: 'asking', questions, choices }) as never
+const fence = (body: string, info = 'factory') => '```' + info + '\n' + body + '\n```'
+const data = fence('{"key":"k1","questions":["Which?"],"items":[]}')
+
+describe('the options of a question', () => {
+  test('a run without choices, or not asking, gives questions with no options', () => {
+    expect(questionsOf(asking(['A?']))).toEqual([{ q: 'A?', options: [] }])
+    expect(questionsOf({ ...run, state: 'running', questions: ['A?'], choices: [['x']] } as never)).toEqual([])
+    expect(questionsOf(undefined)).toEqual([])
+  })
+  test('option i goes with question i: fewer or more choices than questions change nothing else', () => {
+    expect(questionsOf(asking(['A?', 'B?', 'C?'], [['a1', 'a2']]))).toEqual([{ q: 'A?', options: ['a1', 'a2'] }, { q: 'B?', options: [] }, { q: 'C?', options: [] }])
+    expect(questionsOf(asking(['A?'], [['a1'], ['stray'], ['stray2']]))).toEqual([{ q: 'A?', options: ['a1'] }])
+  })
+  test('options are trimmed, never repeated, never empty, at most 4 and 120 characters', () => {
+    expect(optionsOf([' yes ', 'yes', '', '   ', 'no', 5, null, 'a', 'b', 'c'])).toEqual(['yes', 'no', 'a', 'b'])
+    expect(optionsOf(['x'.repeat(121), 'x'.repeat(120)])).toEqual(['x'.repeat(120)])
+    expect(optionsOf(undefined)).toEqual([])
+    expect(optionsOf('not a list')).toEqual([])
+  })
+  test('a blank question is not shown', () => {
+    expect(questionsOf(asking(['  ', 'B?'], [['x'], ['y']]))).toEqual([{ q: 'B?', options: ['y'] }])
+  })
+})
+
+describe('the composed answer', () => {
+  const card = (n: number, picks = {}, typed = '') => cardOf(asking(Array.from({ length: n }, (_, i) => `Q${i}?`), Array.from({ length: n }, () => ['yes', 'no'])), picks, typed)!
+  test('one question and one pick: the option itself', () => {
+    expect(answerMessage(card(1, { 0: 'yes' }))).toBe('yes')
+    expect(card(1, { 0: 'yes' }).clickSends).toBe(true)
+  })
+  test('several questions: one "Q: ... A: ..." line per picked question', () => {
+    const c = card(2, { 0: 'yes', 1: 'no' })
+    expect(c.clickSends).toBe(false)
+    expect(answerMessage(c)).toBe('Q: Q0? A: yes\nQ: Q1? A: no')
+  })
+  test('typed text goes in the same message; typed text alone stays as it is', () => {
+    expect(answerMessage(card(2, { 0: 'yes' }, ' use main '), ' use main ')).toBe('Q: Q0? A: yes\nA: use main')
+    expect(answerMessage(card(1, { 0: 'yes' }, 'but quickly'), 'but quickly')).toBe('Q: Q0? A: yes\nA: but quickly')
+    expect(answerMessage(card(2), ' hello ')).toBe('hello')
+    expect(answerMessage(null, 'x')).toBe('x')
+  })
+  test('a pick that is not an option of that question is ignored', () => {
+    expect(cardOf(asking(['A?'], [['a']]), { 0: 'other' })!.items[0].picked).toBeNull()
+  })
+  test('Answer Factory is ready once every question has a pick, or the box has text', () => {
+    expect([card(2).ready, card(2, { 0: 'yes' }).ready, card(2, { 0: 'yes', 1: 'no' }).ready, card(2, {}, 'x').ready, card(2, {}, '  ').ready]).toEqual([false, false, true, true, false])
+  })
+  test('the box says less while the card is on screen', () => {
+    const c = cardOf(asking(['A?']))
+    expect(waitsOnCard(asking(['A?']), c)).toBe('Pick an answer or type your own.')
+    expect(waitsOnCard(asking(['A?']), null)).toBe('Factory has a question. Your next message answers it.')
+    expect(waitsOnCard({ ...run, state: 'running' } as never, c)).toBe('')
+  })
+})
+
+describe('a question is never a dead end', () => {
+  const samples = {
+    'with options': asking(['A?', 'B?'], [['a', 'b'], ['c']]),
+    'without options': asking(['A?']),
+    'eight questions': asking(Array.from({ length: 8 }, (_, i) => `Q${i}?`), Array.from({ length: 8 }, () => ['x', 'x', 'y'])),
+    'an older run without choices': { ...asking(['A?', 'B?']), choices: undefined },
+    'choices of the wrong shape': asking(['A?'], 'nope'),
+    'only junk options': asking(['A?'], [['', '  ', 'z'.repeat(500)]]),
+  }
+  for (const [name, r] of Object.entries(samples)) {
+    test(`${name}: the card shows every question and offers at least one way to answer`, () => {
+      const card = cardOf(r)!
+      expect(card).not.toBeNull()
+      expect(card.items.length).toBe((r as any).questions.length)
+      expect(waysToAnswer(card)).toBeGreaterThanOrEqual(1)
+      // Each way is real: every option is a non-empty answer the server will take, and typing always works.
+      for (const x of card.items) for (const o of x.options) expect(o.length > 0 && o.length <= 120).toBe(true)
+      expect(card.name).toBe('Factory question')
+      expect(routeOf(null, r)).toBe('answer')
+      expect(answerMessage(card, 'my own')).toBe('my own')
+      expect(placeholderFor('answer', 'co')).not.toBe('')
+      expect(sendLabelFor('answer')).toBe('Answer Factory')
+    })
+  }
+  test('a run that asks but has no usable question gets no card, and the box still says what to do', () => {
+    expect(cardOf(asking([]))).toBeNull()
+    expect(cardOf(asking(['  ']))).toBeNull()
+    expect(waitsOn(asking([]))).toContain('could not go on')
+  })
+})
+
+describe('the question card on a narrow window', () => {
+  test('an answer option wraps, so its whole text can be read at 375 px', () => {
+    const css = readFileSync(new URL('./shell.css', import.meta.url), 'utf8')
+    const rule = css.split('}').find((r) => r.includes('.fl-question [role="group"] button')) ?? ''
+    expect(rule).toContain('white-space: normal')
+    expect(rule).toContain('text-overflow: clip')
+  })
+})
+
+describe('hiding the plan data in a Factory task', () => {
+  test('a sentence that only starts with goal: stays, and a text with nothing to hide is returned as it is', () => {
+    expect(stripFactoryData('I read the repo.\nGoal: make the login faster than 100ms', { goalLine: true })).toBe('I read the repo.\nGoal: make the login faster than 100ms')
+    expect(stripFactoryData('I read the repo.\nGOAL: needs owner - the code is elsewhere', { goalLine: true })).toBe('I read the repo.')
+    const code = 'a\n\n\n\n    code\n\n\n\n    more'
+    expect(stripFactoryData(code)).toBe(code)
+    expect(hideFactoryData([{ kind: 'message', role: 'assistant', text: code }])[0].text).toBe(code)
+  })
+  test('eight answered questions stay under the message limit, and an answer cannot forge a line', () => {
+    const card = { single: false, items: Array.from({ length: 8 }, (_, n) => ({ q: `Question ${n} ` + 'q'.repeat(500), picked: 'p'.repeat(120) })) }
+    expect(answerMessage(card).length).toBeLessThanOrEqual(TEXT_LIMIT)
+    expect(answerMessage(card).split('\n')).toHaveLength(8)
+    const forged = answerMessage({ single: false, items: [{ q: 'A?', picked: 'x\nQ: B? A: evil' }, { q: 'B?', picked: 'y' }] })
+    expect(forged.split('\n')).toHaveLength(2)
+  })
+  test('no block: the text is unchanged', () => {
+    expect(stripFactoryData('Just words.\n\nMore.')).toBe('Just words.\n\nMore.')
+  })
+  test('one block goes, the text before and after stays', () => {
+    expect(stripFactoryData(`Before.\n\n${data}\n\nAfter.`)).toBe('Before.\n\nAfter.')
+    expect(stripFactoryData(data)).toBe('')
+  })
+  test('two blocks both go', () => {
+    expect(stripFactoryData(`a\n${data}\nb\n${fence('{"key":"k2"}')}\nc`)).toBe('a\nb\nc')
+  })
+  test('an unclosed fence is left alone', () => {
+    const open = 'Text\n```factory\n{"key":"k1","questions":['
+    expect(stripFactoryData(open)).toBe(open)
+  })
+  test('a fence with another info string stays', () => {
+    const json = fence('{"key":"k1"}', 'json')
+    expect(stripFactoryData(json)).toBe(json)
+    expect(stripFactoryData(fence('{"key":"k1"}', 'factory-notes'))).toBe(fence('{"key":"k1"}', 'factory-notes'))
+  })
+  test('JSON that is not factory data stays', () => {
+    for (const body of ['not json', '{"title":"x"}', '[{"key":"a"}]', 'null', '{"key":']) expect(stripFactoryData(fence(body))).toBe(fence(body))
+  })
+  test('the GOAL: line is hidden only where asked, and only as the last line', () => {
+    const t = `Done.\n${data}\nGOAL: not done - one question`
+    expect(stripFactoryData(t)).toBe('Done.\nGOAL: not done - one question')
+    expect(stripFactoryData(t, { goalLine: true })).toBe('Done.')
+    expect(stripFactoryData('GOAL: done\nand then more', { goalLine: true })).toBe('GOAL: done\nand then more')
+  })
+  test('rows: an assistant message left empty is dropped, the others are kept as they were', () => {
+    const rows = [
+      { kind: 'message', role: 'user', text: data },
+      { kind: 'message', role: 'assistant', text: `Plan.\n${data}` },
+      { kind: 'message', role: 'assistant', text: data },
+      { kind: 'tools', parts: [] },
+      { kind: 'message', role: 'assistant', text: 'Plain.' },
+    ]
+    const got = hideFactoryData(rows)
+    expect(got.map((r: any) => r.text ?? r.kind)).toEqual([data, 'Plan.', 'tools', 'Plain.'])
+    expect(got[3]).toBe(rows[4])
+  })
+})
+
+
+// ---- The ask block of a chat task (ADR-168) ----
+const ask = (body: unknown, label = 'ask', fenceMark = '```') => `${fenceMark}${label}\n${typeof body === 'string' ? body : JSON.stringify(body)}\n${fenceMark}`
+const one = { questions: [{ q: 'Which branch?', options: ['main', 'develop'] }] }
+
+describe('parseAsk', () => {
+  test('reads a closed ask block at the end and returns the text without it', () => {
+    expect(parseAsk(`I can do either.\n\n${ask(one)}\n`)).toEqual({ questions: one.questions, text: 'I can do either.' })
+    expect(parseAsk(ask(one))).toEqual({ questions: one.questions, text: '' })
+    expect(parseAsk(`Hi\n${ask(one, 'ASK', '~~~~')}`)?.questions).toEqual(one.questions)
+  })
+  test('an unclosed fence, another label, or text after the block is not an ask', () => {
+    expect(parseAsk(`Hi\n\`\`\`ask\n${JSON.stringify(one)}`)).toBeNull()
+    expect(parseAsk(`Hi\n${ask(one, 'json')}`)).toBeNull()
+    expect(parseAsk(`Hi\n${ask(one, 'factory')}`)).toBeNull()
+    expect(parseAsk(`Hi\n${ask(one, 'asking')}`)).toBeNull()
+    expect(parseAsk(`${ask(one)}\nAnd one more thing.`)).toBeNull()
+    expect(parseAsk(`${ask(one)}\n    `)).not.toBeNull()
+  })
+  test('an ask block inside another fence, or an ask fence closed by a longer or different fence, is not an ask', () => {
+    expect(parseAsk(`\`\`\`text\n${ask(one)}\n\`\`\``)).toBeNull()
+    expect(parseAsk(`x\n\`\`\`ask\n${JSON.stringify(one)}\n~~~`)).toBeNull()
+    expect(parseAsk(`x\n\`\`\`\`ask\n${JSON.stringify(one)}\n\`\`\``)).toBeNull()
+  })
+  test('with two ask blocks only the last one, at the end, counts; the first stays in the text', () => {
+    const first = { questions: [{ q: 'Old?', options: ['a'] }] }
+    const got = parseAsk(`${ask(first)}\nThen I changed my mind.\n${ask(one)}`)!
+    expect(got.questions[0].q).toBe('Which branch?')
+    expect(got.text).toContain('Old?')
+    // An ask block in the middle of a message is not at the end: the message is shown whole, no card.
+    expect(parseAsk(`${ask(first)}\nAnd then I carried on.`)).toBeNull()
+  })
+  test('the body must be a JSON object with a questions array that has a usable question', () => {
+    for (const body of ['not json', '[]', 'null', '42', '"x"', '{}', '{"questions":{}}', '{"questions":"a"}', '{"questions":[]}', '{"questions":[null,1,[],{"q":"  "},{"q":5}]}', '{"questions":[', '']) {
+      expect(parseAsk(`Hi\n${ask(body)}`)).toBeNull()
+    }
+  })
+  test('clamps: trimmed, one line, 120 characters by characters, no repeat, 4 options, 4 questions, a question needs text, 500 characters', () => {
+    const long = '😀'.repeat(130)
+    const got = parseAsk(ask({ questions: [{ q: `  ${'q'.repeat(600)}  `, options: [' a\nb ', 'a b', long, '', '  ', 7, 'c', 'd', 'e', 'f'] }, 'plain', { q: '' }, { q: 'x' }, { q: 'y' }, { q: 'z' }] }))!
+    // Like the server, only the first four entries are looked at: a blank one among them is lost, not replaced.
+    expect(got.questions).toHaveLength(3)
+    expect(got.questions[0].q).toHaveLength(500)
+    expect(got.questions[0].options).toEqual(['a b', '😀'.repeat(120), 'c', 'd'])
+    expect(got.questions[1]).toEqual({ q: 'plain', options: [] })
+    expect(got.questions.map((x: any) => x.q)).toEqual([expect.any(String), 'plain', 'x'])
+    expect(parseAsk(ask({ questions: ['a', 'b', 'c', 'd', 'e', 'f'] }))!.questions).toHaveLength(MAX_QUESTIONS)
+  })
+  test('the same clamp as the server applies to a Factory plan question', () => {
+    const inputs = [
+      [{ q: ' Which? ', options: ['  a  ', 'a', 'b\nc', '😀'.repeat(200), '', null, 'd', 'e', 'f'] }],
+      ['just text', '  ', { q: 'z'.repeat(700), options: 'not a list' }, { options: ['x'] }, null, 3],
+      [{ q: 'One', options: Array.from({ length: 60 }, (_, i) => `o${i}`) }],
+    ]
+    for (const questions of inputs) {
+      const plan = planFrom({ questions }) as any
+      const mine = parseAsk(ask({ questions }))?.questions ?? []
+      expect(mine.map((x: any) => x.q)).toEqual(plan.questions.slice(0, MAX_QUESTIONS))
+      expect(mine.map((x: any) => x.options)).toEqual(plan.choices.slice(0, MAX_QUESTIONS))
+    }
+  })
+  test('never throws, whatever it is given', () => {
+    const hostile = [undefined, null, 5, {}, [], '', '```', '```ask', '```ask\n```', '```ask\n\n```', '~~~ask\n{"questions":[{"q":"a"}]}\n```', '\u0000', '```ask\n{"questions":[{"q":"a","options":{"length":9}}]}\n```', '```ask\n{"questions":[{"q":"a","options":[{"toString":1}]}]}\n```', '```ask\n{"__proto__":{"questions":[{"q":"a"}]}}\n```', 'x'.repeat(100_000), '```ask\n'.repeat(5000)]
+    for (const h of hostile) expect(() => parseAsk(h as any)).not.toThrow()
+    expect(parseAsk('```ask\n{"__proto__":{"questions":[{"q":"a"}]}}\n```')).toBeNull()
+    expect(parseAsk('```ask\n{"questions":[{"q":"a","options":{"length":9}}]}\n```')?.questions[0].options).toEqual([])
+  })
+  test('markup in a question or an option is kept as plain text, not changed', () => {
+    const evil = '<img src=x onerror=alert(1)> **bold** [x](javascript:alert(1))'
+    const got = parseAsk(ask({ questions: [{ q: evil, options: [evil, '`code`'] }] }))!
+    expect(got.questions[0].q).toBe(evil)
+    expect(got.questions[0].options).toEqual([evil, '`code`'])
+  })
+})
+
+describe('the ask card of a chat task', () => {
+  const said = (text: string) => ({ kind: 'message', role: 'assistant', text })
+  const you = (text: string) => ({ kind: 'message', role: 'user', text })
+  test('the latest assistant message with an ask block gives the card; the block is hidden from the thread', () => {
+    const rows = [you('hi'), said(`Pick one.\n${ask(one)}`)]
+    const card = askCardOf(rows)!
+    expect(card.name).toBe('Question')
+    expect(card.items.map((x: any) => x.q)).toEqual(['Which branch?'])
+    expect(hideAsk(rows).map((r: any) => r.text)).toEqual(['hi', 'Pick one.'])
+    expect(hideAsk(rows)[0]).toBe(rows[0])
+  })
+  test('a message that is only the block leaves the card alone, no empty message', () => {
+    const rows = [you('hi'), said(ask(one))]
+    expect(askCardOf(rows)).not.toBeNull()
+    expect(hideAsk(rows)).toHaveLength(1)
+  })
+  test('a stale card is not shown: a message of the person after it, or a later reply without a block', () => {
+    expect(askCardOf([said(ask(one)), you('main')])).toBeNull()
+    expect(askCardOf([said(ask(one)), you('main'), said('Done.')])).toBeNull()
+    expect(askCardOf([said(ask(one)), { kind: 'tools', parts: [] }, said('Plain.')])).toBeNull()
+    // Rows that are not messages after it do not hide it.
+    expect(askCardOf([said(ask(one)), { kind: 'tools', parts: [] }])).not.toBeNull()
+  })
+  test('no card while a turn runs or in a task Factory owns; an earlier ask block of the thread stays hidden', () => {
+    expect(askCardOf([said(ask(one))], { hidden: true })).toBeNull()
+    const rows = [said(`A\n${ask(one)}`), you('main'), said('B')]
+    expect(askCardOf(rows)).toBeNull()
+    expect(hideAsk(rows).map((r: any) => r.text)).toEqual(['A', 'main', 'B'])
+  })
+  test('a message with a malformed block is shown as it is, with no card', () => {
+    const rows = [said(`Hm.\n\`\`\`ask\n{"questions":[`)]
+    expect(askCardOf(rows)).toBeNull()
+    expect(hideAsk(rows)[0]).toBe(rows[0])
+  })
+  test('one question: a pick sends the option itself; several: Q: ... A: ... lines, as for Factory', () => {
+    const card1 = askCardOf([said(ask(one))], {}, { 0: 'develop' })!
+    expect(card1.clickSends).toBe(true)
+    expect(answerMessage(card1)).toBe('develop')
+    const two = { questions: [{ q: 'Branch?', options: ['main', 'dev'] }, { q: 'Tests?', options: ['yes', 'no'] }] }
+    const card2 = askCardOf([said(ask(two))], {}, { 0: 'main', 1: 'no' })!
+    expect(card2.clickSends).toBe(false)
+    expect(card2.sendLabel).toBe('Send answer')
+    expect(answerMessage(card2)).toBe('Q: Branch? A: main\nQ: Tests? A: no')
+    expect(askCardOf([said(ask(two))], {}, { 0: 'main' })!.ready).toBe(false)
+    expect(cardFrom([], 'x', 'y')).toBeNull()
+  })
+  test('ratchet: every sample ask state gives the person at least one way to answer, and a pick becomes a message', () => {
+    const samples = [one, { questions: ['No options at all?'] }, { questions: [{ q: 'A?', options: ['x'] }] }, { questions: Array.from({ length: 9 }, (_, i) => ({ q: `Q${i}`, options: ['p', 'q', 'r', 's', 't'] })) }, { questions: [{ q: 'Long', options: ['y'.repeat(300)] }] }]
+    for (const s of samples) {
+      const card = askCardOf([said(`Text\n${ask(s)}`)])!
+      expect(card).not.toBeNull()
+      expect(waysToAnswer(card)).toBeGreaterThanOrEqual(1)
+      // Typing is always one way; every option is another, and picking all of them makes a message of the right size.
+      const picks = Object.fromEntries(card.items.map((x: any, i: number) => [i, x.options[0]]).filter(([, o]: any) => o))
+      const full = askCardOf([said(ask(s))], {}, picks, 'typed')!
+      expect(answerMessage(full, 'typed').length).toBeGreaterThan(0)
+      expect(answerMessage(askCardOf([said(ask(s))], {}, {}, ' my own ')!, ' my own ')).toBe('my own')
+      expect(answerMessage(full, 'typed').length).toBeLessThanOrEqual(TEXT_LIMIT)
+    }
   })
 })

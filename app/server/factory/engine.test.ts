@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { planFrom } from './gates'
 import { createFactory, parsePr, picturesFrom, type FactoryDeps, type Ran } from './engine'
 import { agentApi } from '../agent-api'
 import { exec } from './host'
@@ -19,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
-    threads: [] as any[], says: null as null | object[], answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -74,7 +75,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         w.prompts.push(content)
         const fail = w.sends.shift()
         if (fail) return fail
-        if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
+        if (content.startsWith('Factory planning') && w.plan) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), ...w.plan })}\n\`\`\``)
+        else if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
         else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
           if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
@@ -191,6 +193,9 @@ describe('factory runs (ADR-158)', () => {
     expect(r.items[0].files).toEqual(['src/'])
     expect(r.required).toEqual([{ name: 'test', app: 'gha' }])
     expect(t.w.prompts[0]).toContain('untrusted data')
+    // How the planner must talk when the goal does not fit the repository.
+    for (const rule of ['keep it short', 'I believe', 'about another repository', 'Never ask the person for a checkout', 'Stop this run, I will open the right project']) expect(t.w.prompts[0]).toContain(rule)
+    expect(t.w.prompts[0]!.indexOf('How to answer')).toBeLessThan(t.w.prompts[0]!.indexOf('End your answer with one fenced block'))
     expect(t.w.prompts[0]!.match(/<\/issue>/g)).toHaveLength(1)
     expect(merges(t.w.log)).toBe(0)
   })
@@ -978,5 +983,88 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     t.w.sends.push({ error: 'boom' })
     await t.call(`/api/factory/${id}`, { do: 'answer', text: 'try this' })
     expect((await t.get()).why).toBeUndefined()
+  })
+
+  describe('questions with answer options', () => {
+    const asked = { questions: [{ q: 'Which database?', options: ['SQLite', ' Postgres ', 'SQLite'] }, 'Any deadline?', { q: '', options: ['x'] }] }
+    const ask = async () => {
+      const t = world()
+      t.w.plan = asked
+      const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick()
+      return { t, id }
+    }
+
+    test('a planning turn with options ends in asking, with choices parallel to questions', async () => {
+      const { t } = await ask()
+      const r = await t.get()
+      expect(r.state).toBe('asking')
+      expect(r.why).toBe('Factory has 2 questions for you')
+      expect(r.questions).toEqual(['Which database?', 'Any deadline?'])
+      expect(r.choices).toEqual([['SQLite', 'Postgres'], []])
+      expect(r.choices).toHaveLength(r.questions.length)
+    })
+
+    test('the planning prompt asks for options and its example round-trips through the plan parser', async () => {
+      const { t } = await ask()
+      const prompt = t.w.prompts.find((x) => x.startsWith('Factory planning'))!
+      expect(prompt).toContain('2 to 4 short likely answers')
+      expect(prompt).toContain('Never put a file path or a secret in an option')
+      const example = JSON.parse(/```factory\n([\s\S]*?)\n```/.exec(prompt)![1]!)
+      expect(typeof example.questions[0]).toBe('object')
+      expect(Array.isArray(example.questions[0].options)).toBe(true)
+      // The placeholders filled in, the example is a question the parser keeps whole.
+      example.questions[0] = { q: 'Which?', options: ['a', 'b'] }
+      expect(planFrom(example)).toMatchObject({ questions: ['Which?'], choices: [['a', 'b']] })
+      // And its other half, the plan, is read without an error once its blanks are filled.
+      example.questions = []
+      example.predicates = [{ id: 'g', argv: ['true'] }]
+      example.items = [{ ...example.items[0], id: 'a', title: 'A', files: ['src/'], predicates: [] }]
+      expect(typeof planFrom(example)).toBe('object')
+    })
+
+    test('an asking run restored from a file without choices reads them as none and still answers', async () => {
+      const { t, id } = await ask()
+      const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+      const saved = JSON.parse(readFileSync(file, 'utf8'))
+      delete saved.choices
+      writeFileSync(file, JSON.stringify(saved))
+      t.restart()
+      expect((await t.get()).choices).toEqual([])
+      expect((await t.call(`/api/factory/${id}`, { do: 'answer', text: 'SQLite' })).status).toBe(200)
+      expect((await t.get()).state).toBe('planning')
+    })
+
+    test('a long goal and many long answers cut the prompt, never the closing shape the reply is read by', async () => {
+      const { t, id } = await ask()
+      const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+      const saved = JSON.parse(readFileSync(file, 'utf8'))
+      saved.answers = Array.from({ length: 12 }, (_, n) => `answer ${n} ` + 'x'.repeat(1900))
+      writeFileSync(file, JSON.stringify(saved))
+      t.restart()
+      expect((await t.call(`/api/factory/${id}`, { do: 'answer', text: 'one more' })).status).toBe(200)
+      await t.tick(3)
+      const prompt = t.w.prompts.filter((p) => p.startsWith('Factory planning')).at(-1)!
+      expect(prompt.length).toBeLessThanOrEqual(19_000)
+      expect(prompt.endsWith('\n```')).toBe(true)
+      expect(prompt).toContain('End your answer with one fenced block')
+      expect(prompt).toMatch(/"key":"[0-9a-f]{16}"/)
+    })
+
+    test('options never change what an answer accepts: free text works, empty text is refused', async () => {
+      const { t, id } = await ask()
+      const before = (await t.get()).state
+      await t.call(`/api/factory/${id}`, { do: 'answer', text: '   ' })
+      expect((await t.get()).state).toBe(before)
+      await t.call(`/api/factory/${id}`, { do: 'answer', text: 'something nobody listed' })
+      expect((await t.get()).state).toBe('planning')
+      t.w.plan = null
+      await t.tick()
+      const r = await t.get()
+      expect(r.state).toBe('approval')
+      expect(r.choices).toEqual([])
+      expect(t.w.prompts.at(-1)).toContain('something nobody listed')
+    })
   })
 })

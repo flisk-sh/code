@@ -258,3 +258,7 @@ your own." while the card is shown. The fenced `factory` block whose JSON has a 
 messages (nothing is shown in its place; an unclosed fence is left as it is), and in the run's planning task the
 trailing `GOAL:` line too. Tests: the option and answer rules, the strip, a no-dead-end check over sample runs, and a
 render of the card.
+
+## Update: how the planning turn talks when it cannot plan
+
+A first run was planned in a checkout that did not hold the code the goal was about. The reply listed guesses from the screenshots as findings, and then asked for a checkout or a path, which a run cannot be given. The planning prompt now carries three rules (`PLAN_MANNERS`): say only what was checked and mark the rest "I believe"; when the goal is about another repository, say so in two sentences and write no findings or items; never ask for a checkout, a path or access, and offer "Stop this run", "Plan it here, only what this repository has" and "Something else" instead. A test fails if a rule leaves the prompt or falls behind the fence shape.

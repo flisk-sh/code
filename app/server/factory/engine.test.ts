@@ -193,6 +193,9 @@ describe('factory runs (ADR-158)', () => {
     expect(r.items[0].files).toEqual(['src/'])
     expect(r.required).toEqual([{ name: 'test', app: 'gha' }])
     expect(t.w.prompts[0]).toContain('untrusted data')
+    // How the planner must talk when the goal does not fit the repository.
+    for (const rule of ['keep it short', 'I believe', 'about another repository', 'Never ask the person for a checkout', 'Stop this run, I will open the right project']) expect(t.w.prompts[0]).toContain(rule)
+    expect(t.w.prompts[0]!.indexOf('How to answer')).toBeLessThan(t.w.prompts[0]!.indexOf('End your answer with one fenced block'))
     expect(t.w.prompts[0]!.match(/<\/issue>/g)).toHaveLength(1)
     expect(merges(t.w.log)).toBe(0)
   })

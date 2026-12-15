@@ -1,6 +1,8 @@
 // Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import { Meter, type Ceilings, type TurnUse } from './task-usage'
+import type { Tokens } from './usage'
 import { commandLine } from '../../packages/core/src/task-git'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
@@ -108,6 +110,8 @@ export interface RuntimeOpts {
   pollMs?: number
   /** A Factory run's grant (ADR-158): allow without a card, refuse with a reason, or null to leave it to the card. */
   unattended?: (taskId: string, call: { name: string; args: unknown }) => 'allow' | { note: string } | null
+  /** Token warning and stop ceilings of a task (ADR-166); 0 is off. Read when asked. Absent: both off. */
+  ceilings?: () => Ceilings
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
@@ -230,7 +234,7 @@ export class TaskAgent implements AgentSession {
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
   private taint: TaintState = CLEAN
-  private readonly claudeSession = { id: randomUUID() as string, started: false }
+  private readonly claudeSession: ClaudeTurn['session'] = { id: randomUUID() as string, started: false }
   // How much of the history Claude's session already holds.
   private claudeSeen = 0
   // The same in transcript messages: this is what is saved, because the history is rebuilt at a restart.
@@ -264,7 +268,7 @@ export class TaskAgent implements AgentSession {
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
   private outside = false
   // Tokens this task has spent, as reported (ADR-145). Saved with the thread.
-  private spent = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  private meter: Meter
   // Other folders the person allowed for this task (ADR-135). Never saved: a command could write the thread file.
   private readonly folders: string[] = []
   // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
@@ -281,7 +285,8 @@ export class TaskAgent implements AgentSession {
     this.o = o
     this.id = id
     TaskAgent.all.set(o, (TaskAgent.all.get(o) ?? new Set()).add(this))
-    // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `spent`, not charged to a ceiling.
+    this.meter = new Meter(o.ceilings ?? (() => ({ warn: 0, stop: 0 })), saved)
+    // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `meter`, not charged to a ceiling.
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
     // The loop's gate is authoritative; the executor re-checks it and runs only what the loop allowed.
     // The stored paste key is masked by exact value in every tool output (ADR-106, ADR-114 point 7), read per call.
@@ -327,9 +332,8 @@ export class TaskAgent implements AgentSession {
       this.wt = trusted(o.root, o.dataDir, saved.worktree) ?? undefined
       if (!this.wt) this.lost = 'This task\'s worktree is not in a folder Flisk Code makes worktrees in, so it is not used. Delete the task, or start a new one.'
     }
-    this.spent = { input: saved.usage?.input ?? 0, output: saved.usage?.output ?? 0, cacheRead: saved.usage?.cacheRead ?? 0, cacheWrite: saved.usage?.cacheWrite ?? 0 }
     this.stamp = saved.stamp ?? null
-    Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started })
+    Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started, ...(saved.claude.used ? { used: saved.claude.used } : {}) })
     // Older files do not say: a started session is taken to hold everything.
     this.claudeRows = saved.claude.seen ?? (saved.claude.started ? saved.messages.length : 0)
     for (const m of saved.messages) this.session.append(m)
@@ -372,7 +376,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', usage: this.spent, ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -434,6 +438,7 @@ export class TaskAgent implements AgentSession {
     const next = this.queue.then(async () => {
       this.running = true
       this.lastStop = undefined
+      this.meter.begin()
       // The step in progress belonged to the last turn: none is marked until this turn's own list says so.
       if (this.goal) this.goal = { ...this.goal, checklist: this.goal.checklist.map(({ active: _, ...item }) => item) }
       this.keep()
@@ -540,8 +545,8 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { lastStop?: StopWhy; failure?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
-    return { usage: { ...this.spent }, ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}), ...(this.outcome ? { outcome: this.outcome } : {}) }
+  meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: Tokens; turns: TurnUse[]; tokenWarning?: string; failure?: string; worktree?: ReturnType<typeof view> } {
+    return { ...this.meter.meta(), ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}), ...(this.outcome ? { outcome: this.outcome } : {}) }
   }
 
   // An empty title takes the name away.
@@ -643,7 +648,8 @@ export class TaskAgent implements AgentSession {
         halt: () => { finished = false },
         stopped: (why) => { this.lastStop = why },
         notSent: () => { unsent = true },
-        onUsage: (u) => this.spend(u),
+        onUsage: (u, steps = 0) => this.spend(u, steps),
+        checkpoint: () => { this.stopAtCeiling() },
       })
       if (unsent) {
         this.pendingUser.unshift(...turn)
@@ -787,28 +793,43 @@ export class TaskAgent implements AgentSession {
     this.history = result.messages.slice(pre.length)
     this.stopped = result.stopReason === 'done' ? undefined : result.stopReason
     if (result.stopReason === 'done') return true
-    const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
+    const note = { role: 'assistant' as const, content: this.meter.stopped ? this.meter.stopNote() : STOP_NOTES[result.stopReason] }
     this.history.push(note)
     this.say(note)
     return false
   }
 
-  private spend(u: { input: number; output: number; cacheRead: number; cacheWrite: number }): void {
-    for (const f of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) this.spent[f] += u[f]
+  private spend(u: Tokens, steps: number): void {
+    this.meter.add(u, steps)
     this.keep()
+  }
+
+  // Past the stop ceiling: ends the running turn the way Stop does, with the reason (ADR-166). Asked before each
+  // further model request, so a reply that finishes the work is kept.
+  private stopAtCeiling(): boolean {
+    if (!this.stopper || this.stopper.signal.aborted || !this.meter.over()) return false
+    this.meter.stopped = true
+    this.stopper.abort(this.meter.stopNote())
+    this.keep()
+    return true
   }
 
   // The chat function, adding what each reply reports to this task. A reply with no usage adds nothing.
   private readonly counted: ChatFn = async (req) => {
     // One row per request, updated in place. It is not a reply and never enters the history.
     let row: Message | undefined
+    if (this.stopAtCeiling()) {
+      // Answered a tick later, so the loop sees the stop first.
+      await new Promise((r) => setTimeout(r, 0))
+      return { text: '', toolCalls: [], model: '' }
+    }
     const onWait = (ms: number) => {
       const content = `${WAITING}, trying again in ${Math.ceil(ms / 1000)} s`
       if (row) Object.assign(row, { content }), this.keep()
       else this.say((row = { role: 'tool', content }))
     }
     const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait })
-    if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 })
+    if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 }, 1)
     return r
   }
 

@@ -45,6 +45,8 @@ export function toTask(summary) {
     ...(summary?.archived === true ? { archived: true } : {}),
     ...(summary?.pinned === true ? { pinned: true } : {}),
     ...(summary?.usage && typeof summary.usage === 'object' ? { usage: summary.usage } : {}),
+    ...(Array.isArray(summary?.turns) ? { turns: summary.turns } : {}),
+    ...(typeof summary?.tokenWarning === 'string' ? { tokenWarning: summary.tokenWarning } : {}),
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
     ...(Array.isArray(summary?.pullRequests) && summary.pullRequests.length ? { pullRequests: summary.pullRequests } : {}),
     ...(summary?.cancelled === true ? { cancelled: true } : {}),

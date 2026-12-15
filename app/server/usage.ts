@@ -60,6 +60,26 @@ export function claudeUsage(result: Record<string, any> | null): { model: string
   return [{ model: 'unknown', tokens: { input: count(u.input_tokens), output: count(u.output_tokens), cacheRead: count(u.cache_read_input_tokens), cacheWrite: count(u.cache_creation_input_tokens) } }]
 }
 
+/**
+ * What one run spent. `modelUsage` of a resumed session is the session's running total (seen in 2.1.332), so the last
+ * total, kept on the session, is taken off; adding it as it is counted every earlier turn again.
+ */
+export function runUsage(result: Record<string, any> | null, session: { used?: Record<string, Tokens> }, resumed: boolean): { model: string; tokens: Tokens }[] {
+  // A new session starts from nothing, also when its first run ends with no result.
+  if (!resumed) session.used = {}
+  const rows = claudeUsage(result)
+  if (!result?.modelUsage || !rows.length) return rows
+  const last = session.used
+  session.used = { ...last, ...Object.fromEntries(rows.map((r) => [r.model, r.tokens])) }
+  // Resumed with no total kept (a task from before this): only the run's own `usage`.
+  if (!last) return claudeUsage({ usage: result.usage }).map((r) => ({ ...r, model: rows[0]!.model }))
+  return rows.map(({ model, tokens }) => {
+    const p = last[model]
+    if (!p || tokens.input < p.input || tokens.output < p.output || tokens.cacheRead < p.cacheRead || tokens.cacheWrite < p.cacheWrite) return { model, tokens }
+    return { model, tokens: { input: tokens.input - p.input, output: tokens.output - p.output, cacheRead: tokens.cacheRead - p.cacheRead, cacheWrite: tokens.cacheWrite - p.cacheWrite } }
+  })
+}
+
 /** The 5-hour and weekly windows of a `rate_limit_event` (utilization can pass 1 when a window is overrun; kept, not hidden), or null unless at least one is well formed. */
 export function claudeLimits(ev: Record<string, any> | null): Omit<Limits, 'seenAt'> | null {
   const w = ev?.rate_limit_info?.unifiedWindows

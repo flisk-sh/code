@@ -48,7 +48,7 @@ export interface AgentSession {
   /** The goal as the routes moved it, so it is saved with the task. */
   setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { lastStop?: string; failure?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
+  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }; turns?: unknown[]; tokenWarning?: string; failure?: string }
   /** Saves why the last turn failed with the thread; undefined clears it (ADR-160). */
   setFailure?(why: string | undefined): void
   setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void

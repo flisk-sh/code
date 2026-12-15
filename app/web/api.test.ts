@@ -468,6 +468,11 @@ describe('a page that lost its server, and a freshly loaded page', () => {
   })
 })
 
+test('a task carries its turns and its token warning to the page (ADR-166)', () => {
+  const turns = [{ steps: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }]
+  expect(toTask({ id: 't', turns, tokenWarning: 'w' })).toMatchObject({ turns, tokenWarning: 'w' })
+})
+
 test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-167)', () => {
   const task = toTask({ id: 't', working: false, waiting: true, asked: 'Bash: ls', goal: { text: 'x', state: 'running' } })
   expect(sidebarTasks([task])[0]).toMatchObject({ waiting: true, stateLabel: 'Waiting for you: Bash: ls' })

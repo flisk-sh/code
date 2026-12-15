@@ -408,3 +408,13 @@ test('open PRs are proposed again only when no watch holds them', () => {
   expect(unwatched(['a', 'c'], [watch('a')])).toEqual(['c'])
   expect(unwatched(['a'], [watch('a', 'done')])).toEqual([])
 })
+
+test('an image is what its first bytes say, not what its name says', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0])
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])
+  const pdf = new TextEncoder().encode('%PDF-1.4 ...')
+  const got = await addFiles([], [new File([pdf], 'fake.png', { type: 'image/png' }), new File([png], 'real.png', { type: 'image/png' }), new File([jpeg], 'photo.png', { type: 'image/png' })])
+  expect(got.refused).toHaveLength(1)
+  expect(got.refused[0]).toContain('fake.png is not really')
+  expect(got.files.map((f: any) => [f.name, f.image.mediaType])).toEqual([['real.png', 'image/png'], ['photo.png', 'image/jpeg']])
+})

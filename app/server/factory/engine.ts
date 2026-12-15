@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
+import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
 import { brokenCheck, noRatchet, LIMITS, mergeGate, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 export type ItemState = 'ready' | 'owning' | 'proving' | 'pushing' | 'checking' | 'verifying' | 'watching' | 'done' | 'person'
@@ -127,7 +128,10 @@ export function picturesFrom(v: unknown): Picture[] | string {
     if (typeof o.name !== 'string' || !o.name.trim()) return 'each image needs a name'
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(o.mediaType as string)) return 'each image must be png, jpeg, webp or gif'
     if (typeof o.base64 !== 'string' || o.base64.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.base64)) return 'each image must be base64, under 5,600,000 characters'
-    got.push({ name: o.name.slice(0, 120), mediaType: o.mediaType as string, base64: o.base64 })
+    // The type is the sender's word; the first bytes are the file's. A renamed PDF is refused here, not shown as a grey box later.
+    const kind = imageKindOfBase64(o.base64)
+    if (!kind) return `image ${o.name.slice(0, 120)} is not a png, jpeg, webp or gif picture`
+    got.push({ name: o.name.slice(0, 120), mediaType: kind, base64: o.base64 })
   }
   return got
 }

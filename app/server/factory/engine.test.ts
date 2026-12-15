@@ -1078,6 +1078,30 @@ describe('starting a run says what is wrong before the goal is taken', () => {
       expect(prompt).toMatch(/"key":"[0-9a-f]{16}"/)
     })
 
+    test('the planning prompt carries the bug rules and keeps its closing block when the goal is very long', async () => {
+      const t = world()
+      const id = (await t.call('/api/factory', { goal: 'bug: ' + 'x'.repeat(1990) })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick()
+      const prompt = t.w.prompts.find((x) => x.startsWith('Factory planning'))!
+      expect(prompt).toContain('cannot point to the code')
+      expect(prompt).toContain('fails before the change because of that bug')
+      expect(prompt.length).toBeLessThanOrEqual(19_000)
+      expect(prompt.endsWith('\n```')).toBe(true)
+    })
+
+    test('a plan reply with one question and no items ends the run in asking', async () => {
+      const t = world()
+      t.w.plan = { questions: [{ q: 'Which screen shows the bug?', options: ['A', 'B'] }], items: [], predicates: [] }
+      const id = (await t.call('/api/factory', { goal: 'bug: it drops' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick()
+      const r = await t.get()
+      expect(r.state).toBe('asking')
+      expect(r.items).toHaveLength(0)
+      expect(r.choices).toEqual([['A', 'B']])
+    })
+
     test('options never change what an answer accepts: free text works, empty text is refused', async () => {
       const { t, id } = await ask()
       const before = (await t.get()).state

@@ -79,7 +79,8 @@ export function useFactory(taskId, select) {
     if (route === 'chat') return null
     setRefusal('')
     try {
-      const made = await call('/api/factory', { goal: text, mode: chosen, ...(images.length ? { images } : {}) })
+      // Not `chosen`: a goal sent while a run is only being planned has no pick of its own, and the server refuses a mode that is not co or auto.
+      const made = await call('/api/factory', { goal: text, mode: modeOf(chosen, run, here), ...(images.length ? { images } : {}) })
       await call(`/api/factory/${made.id}`, { do: 'plan' })
       choose(null)
       from.current = taskId

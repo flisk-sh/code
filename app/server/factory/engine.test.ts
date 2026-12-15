@@ -780,6 +780,32 @@ describe('factory runs (ADR-158)', () => {
     expect(fetched).toContain('tip0')
   })
 
+  test('the merge is asked for again after a turn without a commit and after Resume, until GitHub says it can merge', async () => {
+    const t = world({ mergeable: 'CONFLICTING' })
+    const id = await t.started()
+    await t.tick(8)
+    const at = t.w.prompts.findIndex((p) => p.includes('conflicts with its base'))
+    const after = t.w.prompts.slice(at).filter((p) => p.startsWith('Factory item'))
+    expect(after.length).toBeGreaterThan(1)
+    for (const p of after) expect(p).toContain('git merge --no-edit')
+    const run = await t.get()
+    if (run.state === 'paused') {
+      const seen = t.w.prompts.length
+      await t.call(`/api/factory/${id}`, { do: 'resume' })
+      t.w.clock += 60_000
+      await t.tick(8)
+      const next = t.w.prompts.slice(seen).filter((p) => p.startsWith('Factory item'))
+      expect(next.length).toBeGreaterThan(0)
+      for (const p of next) expect(p).toContain('git merge --no-edit')
+    }
+    t.w.mergeable = 'MERGEABLE'
+    t.w.clock += 60_000
+    await t.tick(3)
+    const seen = t.w.prompts.length
+    await t.tick(3)
+    for (const p of t.w.prompts.slice(seen)) expect(p).not.toContain('git merge --no-edit')
+  })
+
   test('a run the person paused is not picked up by itself', async () => {
     const t = await opened()
     await t.call(`/api/factory/${t.id}`, { do: 'pause' })

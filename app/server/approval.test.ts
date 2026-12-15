@@ -325,6 +325,12 @@ describe('approval page and pending list', () => {
     const list = await (await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': SECRET } })).json() as any
     expect(list.approvals[0]).toMatchObject({ approvalId, payloadSha256, payload })
     expect((await post('/deny', { approvalId, payloadSha256, nonce: SECRET })).status).toBe(200)
+    const named = s.mint(payload, false, 'Fix the build')
+    expect(named.payloadSha256).toBe(payloadHash(payload))
+    const rows = await (await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': SECRET } })).json() as any
+    expect(rows.approvals.find((r: any) => r.approvalId === named.approvalId)).toMatchObject({ task: 'Fix the build', payload })
+    expect(rows.approvals[0]).not.toHaveProperty('payload.task')
+    s.cancel(named.approvalId)
     expect((await post('/approve', { approvalId, payloadSha256, nonce: 'b'.repeat(64) }, { 'x-approval-nonce': 'b'.repeat(64) })).status).toBe(403)
     const after = await (await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': SECRET } })).json() as any
     expect(after.approvals).toEqual([])

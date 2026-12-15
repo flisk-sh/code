@@ -711,7 +711,7 @@ function Thread({ agent, onOpen, onPaste }) {
       {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">
-          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(link in your terminal).'}</span></span></span>
+          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(the “approvals:” line printed in your terminal).'}</span></span></span>
           <div className="s20-waiting-cmd"><CodeBlock code={waiting.summary} isWrapped maxHeight={160} size="sm" width="100%" /></div>
           {openApprovals && <HStack><Button label="Open approvals" variant="secondary" size="sm" onClick={openApprovals} /></HStack>}
           {/* The Mac app draws the card in a native view over the bottom of the thread (ADR-105): keep room under the last row so nothing stays covered. */}
@@ -1285,7 +1285,7 @@ export function Details({ agent, factory, onOpen }) {
           </Fragment>
         ))}
         {approvals.map((a) => (
-          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(link in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
+          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(the “approvals:” line printed in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
         ))}
       </VStack>
       {hasTask && (

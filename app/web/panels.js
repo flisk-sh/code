@@ -641,7 +641,7 @@ export function renderApprovals(pending) {
         el('strong', {}, c.title),
         el('code', {}, c.summary),
         el('span', { class: 'muted small' }, approvalExpiry(c)),
-        el('span', { class: 'muted small' }, 'Decide on the approvals page (link in your terminal).'),
+        el('span', { class: 'muted small' }, 'Decide on the approvals page (the “approvals:” line printed in your terminal).'),
       ),
     ),
   )

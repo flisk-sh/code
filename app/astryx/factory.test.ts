@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { answerMessage, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -202,6 +202,20 @@ describe('a question is never a dead end', () => {
 })
 
 describe('hiding the plan data in a Factory task', () => {
+  test('a sentence that only starts with goal: stays, and a text with nothing to hide is returned as it is', () => {
+    expect(stripFactoryData('I read the repo.\nGoal: make the login faster than 100ms', { goalLine: true })).toBe('I read the repo.\nGoal: make the login faster than 100ms')
+    expect(stripFactoryData('I read the repo.\nGOAL: needs owner - the code is elsewhere', { goalLine: true })).toBe('I read the repo.')
+    const code = 'a\n\n\n\n    code\n\n\n\n    more'
+    expect(stripFactoryData(code)).toBe(code)
+    expect(hideFactoryData([{ kind: 'message', role: 'assistant', text: code }])[0].text).toBe(code)
+  })
+  test('eight answered questions stay under the message limit, and an answer cannot forge a line', () => {
+    const card = { single: false, items: Array.from({ length: 8 }, (_, n) => ({ q: `Question ${n} ` + 'q'.repeat(500), picked: 'p'.repeat(120) })) }
+    expect(answerMessage(card).length).toBeLessThanOrEqual(TEXT_LIMIT)
+    expect(answerMessage(card).split('\n')).toHaveLength(8)
+    const forged = answerMessage({ single: false, items: [{ q: 'A?', picked: 'x\nQ: B? A: evil' }, { q: 'B?', picked: 'y' }] })
+    expect(forged.split('\n')).toHaveLength(2)
+  })
   test('no block: the text is unchanged', () => {
     expect(stripFactoryData('Just words.\n\nMore.')).toBe('Just words.\n\nMore.')
   })

@@ -1036,6 +1036,22 @@ describe('starting a run says what is wrong before the goal is taken', () => {
       expect((await t.get()).state).toBe('planning')
     })
 
+    test('a long goal and many long answers cut the prompt, never the closing shape the reply is read by', async () => {
+      const { t, id } = await ask()
+      const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+      const saved = JSON.parse(readFileSync(file, 'utf8'))
+      saved.answers = Array.from({ length: 12 }, (_, n) => `answer ${n} ` + 'x'.repeat(1900))
+      writeFileSync(file, JSON.stringify(saved))
+      t.restart()
+      expect((await t.call(`/api/factory/${id}`, { do: 'answer', text: 'one more' })).status).toBe(200)
+      await t.tick(3)
+      const prompt = t.w.prompts.filter((p) => p.startsWith('Factory planning')).at(-1)!
+      expect(prompt.length).toBeLessThanOrEqual(19_000)
+      expect(prompt.endsWith('\n```')).toBe(true)
+      expect(prompt).toContain('End your answer with one fenced block')
+      expect(prompt).toMatch(/"key":"[0-9a-f]{16}"/)
+    })
+
     test('options never change what an answer accepts: free text works, empty text is refused', async () => {
       const { t, id } = await ask()
       const before = (await t.get()).state

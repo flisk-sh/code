@@ -154,6 +154,12 @@ describe('limits, issues, ratchets and records', () => {
     expect((planFrom({ questions: Array.from({ length: 20 }, (_, n) => ({ q: `q${n}`, options: ['a'] })) }) as any).questions).toHaveLength(8)
   })
 
+  test('an option is one line and is cut by characters, never inside one', () => {
+    const got = planFrom({ questions: [{ q: 'q', options: ['x\nQ: B? A: evil', '😀'.repeat(200), '  a \t  b  '] }] }) as Exclude<ReturnType<typeof planFrom>, string>
+    expect(got.choices[0]![0]).toBe('x Q: B? A: evil')
+    expect(got.choices[0]![1]).toBe('😀'.repeat(120))
+    expect(got.choices[0]![2]).toBe('a b')
+  })
   test('malformed questions never throw and the clamps always hold', () => {
     const junk: unknown[] = [1, 0, -1, NaN, null, undefined, true, [], [[]], [[['x']]], {}, { q: 5 }, { q: ['a'] }, { q: 'a', options: 'abc' }, { q: 'a', options: { 0: 'x' } }, { q: 'a', options: [null, 1, {}, [], 'ok'] },
       'x'.repeat(10_000), { q: 'x'.repeat(10_000), options: ['y'.repeat(10_000)] }, { q: 'a', options: Array.from({ length: 50 }, (_, n) => `o${n}`) }, { q: 'a', options: Array(50).fill('same') }, { q: 'a', options: Array.from({ length: 100_000 }, () => 'o') }]

@@ -188,6 +188,8 @@ export interface PlanItem { id: string; title: string; what: string; deps: strin
 export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; choices: string[][]; optional: string[] }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+/** An answer option: one line, cut by characters (never inside one), so it can neither forge a line of the answer nor leave half an emoji. */
+const oneLine = (v: unknown, max: number) => (typeof v === 'string' ? Array.from(v.replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '')
 const list = <T,>(v: unknown, max: number, one: (x: unknown) => T | null): T[] => (Array.isArray(v) ? v.slice(0, max).map(one).filter((x): x is T => x !== null) : [])
 const predicate = (v: unknown): Predicate | null => {
   const o = (v ?? {}) as Record<string, unknown>
@@ -218,7 +220,7 @@ function question(x: unknown): { q: string; options: string[] } | null {
   const o = x as Record<string, unknown>
   const q = str(o.q, 500)
   if (!q) return null
-  const options = Array.isArray(o.options) ? [...new Set(o.options.slice(0, 40).map((n) => str(n, 120)).filter(Boolean))].slice(0, 4) : []
+  const options = Array.isArray(o.options) ? [...new Set(o.options.slice(0, 40).map((n) => oneLine(n, 120)).filter(Boolean))].slice(0, 4) : []
   return { q, options }
 }
 

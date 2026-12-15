@@ -142,7 +142,9 @@ export const answerMessage = (card, typed = '') => {
   const answered = card ? card.items.filter((x) => x.picked) : []
   if (!answered.length) return text
   if (card.single && !text) return answered[0].picked
-  const lines = answered.map((x) => `Q: ${x.q} A: ${x.picked}`)
+  const one = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${Array.from(t).slice(0, n - 1).join('')}…` : t }
+  // A question is cut, not its answer: eight answered questions stay under the 2000-character limit of a message.
+  const lines = answered.map((x) => `Q: ${one(x.q, 60)} A: ${one(x.picked, 120)}`)
   return (text ? [...lines, `A: ${text}`] : lines).join('\n')
 }
 
@@ -154,21 +156,23 @@ export const waitsOnCard = (run, card) => (card && run?.state === 'asking' ? 'Pi
 export const stripFactoryData = (text, { goalLine = false } = {}) => {
   const lines = String(text ?? '').split('\n')
   const out = []
+  let changed = false
   for (let i = 0; i < lines.length; i++) {
     const open = /^ {0,3}(`{3,}|~{3,})[ \t]*factory[ \t]*$/i.exec(lines[i])
     if (open) {
       let end = -1
       for (let j = i + 1; j < lines.length && end < 0; j++) if (new RegExp(`^ {0,3}\\${open[1][0]}{${open[1].length},}[ \\t]*$`).test(lines[j])) end = j
-      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end; continue }
+      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end; changed = true; continue }
     }
     out.push(lines[i])
   }
   if (goalLine) {
     let last = out.length - 1
     while (last >= 0 && !out[last].trim()) last--
-    if (last >= 0 && /^[ \t>*_-]*GOAL:/i.test(out[last])) out.length = last
+    // The same line the server reads as a turn's outcome (ADR-164): a sentence that only starts with "goal:" stays.
+    if (last >= 0 && /^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/i.test(out[last])) { out.length = last; changed = true }
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return changed ? out.join('\n').replace(/\n{3,}/g, '\n\n').trim() : String(text ?? '')
 }
 
 const isFactoryData = (body) => {

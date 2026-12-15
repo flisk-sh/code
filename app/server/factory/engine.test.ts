@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
-    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, because: 'ran it', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -77,7 +77,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         if (fail) return fail
         if (content.startsWith('Factory planning') && w.plan) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), ...w.plan })}\n\`\`\``)
         else if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
-        else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
+        else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":${JSON.stringify(w.because)},"threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
           if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
           if (content.includes('<thread ')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), threads: w.says ?? [...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), fixed: true })) })}\n\`\`\``)
@@ -439,6 +439,28 @@ describe('factory runs (ADR-158)', () => {
     expect(readFileSync(join(t.deps.projectRoot, '.factory-change.diff'), 'utf8')).toContain('diff --git a/src/a.ts')
     expect(git.some((c) => c.endsWith('checkout --detach h2'))).toBe(true)
     expect(git.find((c) => c.includes('--src-prefix'))).toContain('--no-ext-diff --no-textconv --no-color --text')
+  })
+
+  test('the verifier is given the goal as data and told what to check; a pass with no why is no verdict', async () => {
+    const t = world({ because: '' })
+    const id = await t.started()
+    await t.tick(8)
+    const prompt = t.w.prompts.find((x) => x.startsWith('Factory verification'))!
+    expect(prompt).toContain('<goal>')
+    expect(prompt).toContain('does what the goal asks')
+    expect(prompt).toContain('always runs')
+    expect(prompt).toContain('true for that reader')
+    const r = await t.get()
+    expect(r.journal.map((j: any) => j.what)).not.toContain('verdict: pass')
+    expect(r.items[0].failures).toContain('no verdict')
+    expect(r.id).toBe(id)
+  })
+
+  test('the why of a pass is kept in the journal', async () => {
+    const t = world()
+    await t.started()
+    await t.tick(8)
+    expect((await t.get()).journal.find((j: any) => j.what === 'verdict: pass')).toMatchObject({ why: 'ran it' })
   })
 
   test('planning again ships new work under new tasks, never the merged pull request of the last plan', async () => {

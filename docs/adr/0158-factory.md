@@ -48,7 +48,7 @@ its own in code.
 6. **A separate verifier.** After the checks pass, another task, which has not seen the owner's transcript, reviews the
    diff against the item and returns a typed record bound to the head commit. The app checks that commit out in the
    verifier's worktree and writes the whole diff to a file there, so reading it needs no card. It has no grant: it can read, and any
-   write waits for a card. An unreadable or missing record is not a verdict. A verdict covers a new head only if
+   write waits for a card. It is given the person's goal, as data, and told to check that the change does what the goal asks, that new assertions always run and that new user-facing text is true for its reader. An unreadable or missing record is not a verdict, and neither is a pass with an empty "why" (three such missing verdicts end on the person); the "why" of a pass is kept in the journal. A verdict covers a new head only if
    `git patch-id --verbatim` of the change is the same, so a change of
    indentation needs a new review.
 7. **The merge gate is a pure function in the app.** Every condition must hold, or the PR is not merged:

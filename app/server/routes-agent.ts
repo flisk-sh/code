@@ -35,6 +35,8 @@ export interface AgentSession {
   /** Drops transcript entries after `length`; used only when there was no key to send with. */
   truncate?(length: number): void
   pending(): readonly PendingApproval[]
+  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-167). */
+  expiredAsk?(): string | undefined
   /** True while a turn that can be stopped is running. */
   busy?(): boolean
   /** Stops that turn. False when there was nothing to stop. */
@@ -233,7 +235,7 @@ function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?:
   const madeBranch = taskGit(t.session.messages).branches.at(-1)
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0 || (t.turns === 0 && !!t.session.expiredAsk?.()), ...(t.session.expiredAsk?.() && t.turns === 0 ? { asked: t.session.expiredAsk() } : {}), archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {

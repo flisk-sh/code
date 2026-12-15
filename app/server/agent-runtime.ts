@@ -228,6 +228,8 @@ export class TaskAgent implements AgentSession {
   private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
+  /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
+  private unasked?: string
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
@@ -325,6 +327,7 @@ export class TaskAgent implements AgentSession {
     this.failure = saved.failure
     this.startedWith = saved.pin
     this.outside = saved.outside === true
+    this.unasked = saved.unasked
     if (saved.worktree) {
       this.wt = trusted(o.root, o.dataDir, saved.worktree) ?? undefined
       if (!this.wt) this.lost = 'This task\'s worktree is not in a folder Flisk Code makes worktrees in, so it is not used. Delete the task, or start a new one.'
@@ -373,7 +376,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -486,6 +489,10 @@ export class TaskAgent implements AgentSession {
     this.wt = wt
     const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
     if (text) this.say({ role: 'tool', content: text })
+  }
+
+  expiredAsk(): string | undefined {
+    return this.unasked
   }
 
   /** Why the last turn failed, saved with the thread so a restart still shows the task as stopped (ADR-160). */
@@ -609,7 +616,7 @@ export class TaskAgent implements AgentSession {
     return [`Earlier in this task, not in your session (another model, or a turn that did not finish). What the person asked there still holds:\n\n${text}\n\nThe new message:`]
   }
 
-  private async runExternal(external: ExternalTurn): Promise<boolean> {
+  private async runExternal(external: ExternalTurn, askAgain: string): Promise<boolean> {
     let finished = true
     let unsent = false
     const turn = this.pendingUser.splice(0)
@@ -617,7 +624,7 @@ export class TaskAgent implements AgentSession {
     this.stopper = new AbortController()
     // Claude's own session still believes its edits are on disk.
     const told = [...this.undonePaths]
-    const note = told.length ? [`Note from Flisk Code: the person used Undo. These files are back as they were before your changes (a file you created is gone): ${told.join(', ')}`] : []
+    const note = [...(askAgain ? [askAgain] : []), ...(told.length ? [`Note from Flisk Code: the person used Undo. These files are back as they were before your changes (a file you created is gone): ${told.join(', ')}`] : [])]
     try {
       const text = await external({
         taskId: this.id,
@@ -674,7 +681,20 @@ export class TaskAgent implements AgentSession {
     if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
   }
 
+  // The message after an expired approval card asks that step again (ADR-167). A turn that throws keeps it for the retry.
   private async runOnce(): Promise<boolean> {
+    const asked = this.unasked
+    this.unasked = undefined
+    try {
+      return await this.runAsking(asked ? `Note from Flisk Code: the approval card for this step expired, so it was not run: ${asked}. A new message has come since. Unless it says otherwise, ask for that step again.` : '')
+    } catch (err) {
+      this.unasked ??= asked
+      this.keep()
+      throw err
+    }
+  }
+
+  private async runAsking(askAgain: string): Promise<boolean> {
     // A full disk fails commands and saves with no visible reason (ADR-162): do not start, and say so.
     const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
     if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
@@ -684,7 +704,7 @@ export class TaskAgent implements AgentSession {
     // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
     if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(rate limiting this key|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
     const external = this.o.external?.(this.startedWith)
-    if (external) return this.runExternal(external)
+    if (external) return this.runExternal(external, askAgain)
     const snapshot = [...this.history]
     // A resend after a turn that produced nothing: the unanswered copy is already there.
     for (const m of this.pendingUser.splice(0).map(wire)) if (!same(this.history.at(-1), m)) this.history.push(m)
@@ -693,7 +713,7 @@ export class TaskAgent implements AgentSession {
     const calls = new Map<string, WireCall['function']>()
     const commands = new Map<string, Message>() // rows of commands that are running
     const stopper = (this.stopper = new AbortController())
-    const said = this.o.prePrompt?.() ?? ''
+    const said = [this.o.prePrompt?.(), askAgain].filter(Boolean).join('\n\n')
     const pre: Msg[] = said ? [{ role: 'system', content: said }] : []
     let result: Awaited<ReturnType<typeof runAgent>>
     try {
@@ -956,6 +976,9 @@ export class TaskAgent implements AgentSession {
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
     // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
     const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'
+    const step = redact([call.name, commandLine(String((call.args as { command?: unknown; file_path?: unknown } | undefined)?.command ?? (call.args as { file_path?: unknown } | undefined)?.file_path ?? targetOf(call.args))).slice(0, 120)].filter(Boolean).join(': '), this.knownKeys())
+    // Asked again, so it is no longer waiting from before.
+    if (this.unasked === step) this.unasked = undefined
     const granted = this.o.unattended?.(this.id, call)
     if (granted) return gone?.aborted ? false : granted === 'allow' ? 'auto' : { note: granted.note, system: true }
     if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
@@ -984,7 +1007,14 @@ export class TaskAgent implements AgentSession {
           if (extra?.always && key !== null) this.grants.add(key)
           return true
         }
-        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', expired: true }
+        if (st === 'expired') {
+          // Stop also expires the card; the person who pressed it is not being waited for.
+          if (!this.stopper?.signal.aborted) {
+            this.unasked = step
+            this.keep()
+          }
+          return { note: 'the approval card expired before anyone answered it, so nothing was run', expired: true }
+        }
         if (st !== 'pending') return extra?.note ? { note: extra.note } : false
         await sleep(this.o.pollMs ?? 250)
       }

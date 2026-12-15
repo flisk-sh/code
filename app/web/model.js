@@ -84,11 +84,12 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         id: String(t.id),
         title: readableTitle(t.title || t.goal?.text) || 'Untitled task',
         state,
-        stateLabel: state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : saidLabel ? `${saidLabel}${goalSaid.note && goalSaid.state !== 'done' ? `: ${goalSaid.note}` : ''}` : TASK_LABEL[state],
+        stateLabel: state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : t.asked && !t.working ? `Waiting for you: ${t.asked}` : saidLabel ? `${saidLabel}${goalSaid.note && goalSaid.state !== 'done' ? `: ${goalSaid.note}` : ''}` : TASK_LABEL[state],
         ...(saidLabel ? { outcome: saidLabel } : {}),
         active: t.id === activeId,
         working: t.working === true,
         ...(t.failure ? { failure: String(t.failure) } : {}),
+        ...(t.asked ? { asked: String(t.asked) } : {}),
         waiting: t.waiting === true,
         archived: t.archived === true,
         pinned: t.pinned === true,
@@ -378,7 +379,7 @@ function tokensLabel(n) {
 // What the person asked after the first message of a task, newest last: the Goal card shows the last three (ADR-149).
 export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/\n*Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
 
-export function goalCard(goal, taskState = null, asks = [], failure = '') {
+export function goalCard(goal, taskState = null, asks = [], failure = '', asked = '') {
   if (!goal) return null
   const items = goal.checklist ?? []
   const done = items.filter((i) => i.done).length
@@ -389,7 +390,8 @@ export function goalCard(goal, taskState = null, asks = [], failure = '') {
   // With steps still open the turn ended mid-work, mostly to ask the person: "Idle" read as "nothing left" (ADR-149).
   const settled = goal.state === 'running' && taskState === 'idle'
   // A turn that failed for the machine (disk full, folder gone, limit) is not idle: say why (ADR-160).
-  const known = goal.state === 'running' && taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  // A step nobody answered for is waiting, whatever the goal says (ADR-167).
+  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : goal.state === 'running' && taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''

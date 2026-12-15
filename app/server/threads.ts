@@ -30,6 +30,8 @@ export interface Thread {
   pinned?: boolean
   /** Content from outside the project reached this task (ADR-132). */
   outside?: boolean
+  /** The step whose approval card expired and was not asked again yet (ADR-167). */
+  unasked?: string
   /** Tokens this task has spent, as its providers reported them. Absent in older files. */
   usage?: Tokens
   /** One record per turn, newest last, and where the token ceilings count from (ADR-166). */
@@ -101,7 +103,7 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
         for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
         messages.push({ role: 'assistant', content: `${INTERRUPTED} Send a message to continue.` })
       }
-      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, outcome: t.running ? undefined : outcomeIn(t.outcome), title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, failure: typeof t.failure === 'string' && t.failure ? t.failure.slice(0, 120) : undefined, pinned: t.pinned === true, outside: t.outside === true, mode: t.mode === 'autopilot' ? 'autopilot' : 'ask', usage: sane(t.usage), turns: Array.isArray(t.turns) ? t.turns.map((u) => ({ ...sane(u), at: n(u?.at), steps: n(u?.steps) })) : undefined, limit: typeof t.limit?.base === 'number' ? { base: n(t.limit.base), stopped: t.limit.stopped === true } : undefined, pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, outcome: t.running ? undefined : outcomeIn(t.outcome), title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, failure: typeof t.failure === 'string' && t.failure ? t.failure.slice(0, 120) : undefined, pinned: t.pinned === true, outside: t.outside === true, mode: t.mode === 'autopilot' ? 'autopilot' : 'ask', unasked: typeof t.unasked === 'string' ? t.unasked : undefined, usage: sane(t.usage), turns: Array.isArray(t.turns) ? t.turns.map((u) => ({ ...sane(u), at: n(u?.at), steps: n(u?.steps) })) : undefined, limit: typeof t.limit?.base === 'number' ? { base: n(t.limit.base), stopped: t.limit.stopped === true } : undefined, pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {
       // The name only: a parse error can quote the content.
       console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)

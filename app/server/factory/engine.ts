@@ -845,9 +845,15 @@ export function createFactory(deps: FactoryDeps) {
     for (const i of r.items.filter((x) => x.state === 'watching')) await watchBase(r, i)
     if (repair(r)) return
     if ([...turns.values()].some((t) => t.run === r.id)) return
+    // A check that cannot run cannot be met: its item waits for the new plan, which comes once nothing is in flight.
+    const parked = (i: Item) => {
+      const why = i.predicates.map(brokenCheck).find(Boolean)
+      if (why && i.why !== `waits for a new plan: ${why}`) { i.why = `waits for a new plan: ${why}`; journal(r, 'parked', i.why, i) }
+      return !!why
+    }
     // One owner at a time: what was interrupted first, then the next item whose dependencies are merged.
     const open = r.items.filter((i) => ['pushing', 'checking', 'verifying'].includes(i.state)).length
-    const next = r.items.find((i) => i.state === 'owning') ?? (open < LIMITS.openPrs ? r.items.find((i) => i.state === 'ready' && i.deps.every((d) => r.items.some((x) => x.id === d && x.state === 'done'))) : undefined)
+    const next = r.items.find((i) => i.state === 'owning' && !parked(i)) ?? (open < LIMITS.openPrs ? r.items.find((i) => i.state === 'ready' && !parked(i) && i.deps.every((d) => r.items.some((x) => x.id === d && x.state === 'done'))) : undefined)
     if (next) return start(r, next)
     if (r.items.every((i) => i.state === 'done')) return finish(r)
     if (!r.items.some((i) => ['proving', 'pushing', 'checking', 'verifying', 'watching'].includes(i.state))) halt(r, 'paused', WAITING)
@@ -957,6 +963,7 @@ export function createFactory(deps: FactoryDeps) {
       } else if (what === 'pause' && r.state === 'running') { halt(r, 'paused', 'you pressed Pause'); await stopTurns(r) }
       else if (what === 'resume' && r.state === 'paused' && r.startedAt) {
         r.state = 'running'
+        delete r.why
         r.quietMs = 0
         r.notBefore = 0
         // A merged item has nothing left to redo: its red default branch was the person's to settle.

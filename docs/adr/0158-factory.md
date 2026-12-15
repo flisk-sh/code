@@ -206,4 +206,5 @@ pull request is in flight; merged items stay, and the new plan takes a new appro
 ## Update: a conflict with the base
 
 A task cannot fetch. On a conflict the app fetches the newest base into the item's worktree and tells the next turn the
-commit to merge.
+commit to merge. The item remembers the conflict until GitHub says the pull request can merge, so every turn is
+told, also one after a turn without a commit and the first one after Resume.

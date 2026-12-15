@@ -28,6 +28,8 @@ export interface Item extends PlanItem {
   resolved?: string[]
   /** When an item that waits for the person was last looked at. */
   lookedAt?: number
+  /** GitHub last said the pull request conflicts with its base. Kept through other failures and a resume, until GitHub says it can merge. */
+  conflict?: boolean
   failures: string[]
 }
 export interface Run {
@@ -427,7 +429,7 @@ export function createFactory(deps: FactoryDeps) {
     if (i.turns >= 8) return toPerson(r, i, 'eight turns without a mergeable result')
     // A task cannot fetch, so a conflict is settled with the base the app fetched for it. Fetched before the turn is
     // counted: a fetch that fails costs no turn.
-    const base = i.turns > 0 && i.why?.includes('conflicts with its base')
+    const base = i.conflict
       ? `\n\nThe app fetched the newest ${r.base} into this worktree. Run \`git merge --no-edit ${await baseTip(r, i.dir!)}\`, resolve every conflict keeping what both sides meant, run the item's checks and commit the merge. Do not stop with the merge unfinished.`
       : ''
     i.turns++
@@ -448,7 +450,7 @@ export function createFactory(deps: FactoryDeps) {
           i.rule ? `Write a check under scripts/factory-checks/ that takes a directory as its last argument, exits non-zero there when the mistake "${i.rule}" is present and 0 when it is not. Say its command in your last line as: CHECK: <command without the directory>` : `Change only: ${i.files.join(', ')}.`,
           i.predicates.length ? `It is done when these pass: ${i.predicates.map((p) => p.argv.join(' ')).join(' ; ')}` : '',
           'Edit, test and commit on the current branch. Do not push, do not open a pull request, do not merge: the app does that after its own checks.',
-        ].filter(Boolean).join('\n\n')
+        ].filter(Boolean).join('\n\n') + base
       : `Factory item "${i.title}": it is not done yet. ${i.why?.slice(0, 2000) ?? 'Continue where you stopped.'}${base}\n\nFix it, commit, and stop. Do not push.`
     // The threads and their record stay whole; what comes before them gives way.
     turn(r, 'own', i.task!, [prompt.slice(0, 19_000 - review.length), review].filter(Boolean).join('\n\n'), (text, error) => publish(r, i, text, error, asked))
@@ -599,6 +601,8 @@ export function createFactory(deps: FactoryDeps) {
   async function watchPr(r: Run, i: Item): Promise<void> {
     const pr = await view(r, i.pr!)
     if (!pr) return
+    if (pr.mergeable === 'CONFLICTING') i.conflict = true
+    else if (pr.mergeable === 'MERGEABLE') delete i.conflict
     const tip = await baseTip(r, i.dir!)
     const behind = (await git(r, i.dir!, ['merge-base', '--is-ancestor', tip, i.head!])).code !== 0
     const read = await changes(r, i, tip)

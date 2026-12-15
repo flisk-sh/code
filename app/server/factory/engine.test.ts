@@ -293,6 +293,29 @@ describe('factory runs (ADR-158)', () => {
     expect(t.w.cards.filter((c) => c.tool === 'factory-grant')).toHaveLength(2)
   })
 
+  test('an item whose check cannot run takes no turns: it waits while another is in flight, then the plan is made again', async () => {
+    const t = world({ check: 'IN_PROGRESS' })
+    const id = await t.started()
+    await t.tick(2)
+    const file = join(t.deps.dataDir, 'factory', `${id}.json`)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    saved.items.push({ deps: [], files: ['src/'], attempts: 0, turns: 0, failures: [], id: 'bad', title: 'Bad', what: 'x', predicates: [{ id: 'p', argv: BROKEN }], state: 'ready' })
+    writeFileSync(file, JSON.stringify(saved))
+    t.restart()
+    const seen = t.w.prompts.length
+    t.w.clock += 60_000
+    await t.tick(6)
+    expect(t.w.prompts.slice(seen).filter((p) => p.includes('"Bad"'))).toHaveLength(0)
+    const r = await t.get()
+    expect(r.items.find((i: any) => i.id === 'bad').why).toContain('waits for a new plan')
+    expect(r.journal.some((j: any) => j.what === 'parked')).toBe(true)
+    t.w.check = 'SUCCESS'
+    t.w.clock += 60_000
+    await t.tick(12)
+    expect(t.w.prompts.slice(seen).filter((p) => p.includes('"Bad"'))).toHaveLength(0)
+    expect(t.w.prompts.slice(seen).some((p) => p.startsWith('Factory planning'))).toBe(true)
+  })
+
   test('a paused run whose only open items are dropped finishes after a restart', async () => {
     const t = world({ check: 'IN_PROGRESS' })
     const id = await t.started()
@@ -817,5 +840,7 @@ describe('factory runs (ADR-158)', () => {
     t.w.clock += 5 * 60_000
     await t.tick(3)
     expect((await t.get()).state).toBe('paused')
+    await t.call(`/api/factory/${t.id}`, { do: 'resume' })
+    expect((await t.get()).why).toBeUndefined()
   })
 })

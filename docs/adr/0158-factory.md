@@ -208,3 +208,9 @@ pull request is in flight; merged items stay, and the new plan takes a new appro
 A task cannot fetch. On a conflict the app fetches the newest base into the item's worktree and tells the next turn the
 commit to merge. The item remembers the conflict until GitHub says the pull request can merge, so every turn is
 told, also one after a turn without a commit and the first one after Resume.
+
+## Update: an item whose check cannot run
+
+A check that cannot be parsed cannot be met, so its item takes no turns: it waits with the reason, and the plan is made
+again once nothing else is in flight. Before, each turn ran the same broken check and failed. Resume also clears the
+reason the run was paused for.

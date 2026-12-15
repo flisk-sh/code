@@ -549,13 +549,22 @@ describe('factory runs (ADR-158)', () => {
     await t.tick()
     const r = await t.get()
     expect(r.state).toBe('asking')
-    const said = t.factory().refusal(r.planTask)
-    expect(said).toContain('question card')
-    expect(said).toContain('Answer')
-    expect(t.factory().refusal('some-other-task')).toBeNull()
+    const f = t.factory()
+    // The agent key is refused with the card wording; the person is not (holds() only refuses them in a live state).
+    expect(f.holds(r.planTask, true)).toBe(true)
+    expect(f.refusal(r.planTask, true)).toBe("This Factory run is waiting for your answer, so its task takes no messages. Answer through the run's question card.")
+    expect(f.holds(r.planTask, false)).toBe(false)
+    expect(f.refusal(r.planTask, false)).toBeNull()
+    expect(f.refusal('some-other-task', true)).toBeNull()
     await t.call(`/api/factory/${id}`, { do: 'answer', text: 'SQLite' })
-    const planning = (await t.get()).state === 'planning' ? t.factory().refusal(r.planTask) : null
-    if (planning) { expect(planning).toContain('planning'); expect(planning).toContain('stop the run') }
+    expect((await t.get()).state).toBe('planning')
+    for (const key of [true, false]) {
+      expect(f.holds(r.planTask, key)).toBe(true)
+      const said = f.refusal(r.planTask, key)!
+      expect(said).toContain('is planning')
+      expect(said).toContain('stop the run')
+      expect(said).not.toContain('Not sent')
+    }
   })
 
   test('output past the limit is marked, and an aborted command has no exit code', async () => {

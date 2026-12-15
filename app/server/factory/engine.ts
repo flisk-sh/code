@@ -990,20 +990,20 @@ export function createFactory(deps: FactoryDeps) {
     return auth.code !== 0 ? (!NETWORK.test(said) && /not logged|gh auth login|no .*hosts/i.test(said) ? NOT_LOGGED_IN : auth.code === null && /enoent|spawn/i.test(auth.err) ? NO_GH : '') : ''
   }
 
-  /** Whether a message from outside the app may not reach this task: a granted turn would follow it. */
-  function holds(taskId: string, agentKey: boolean): boolean {
-    return [...runs.values()].some((r) => (LIVE.includes(r.state) || (agentKey && r.state !== 'done' && r.state !== 'stopped'))
+  /** The run that keeps a message from outside the app away from this task: a granted turn would follow it. */
+  function holder(taskId: string, agentKey: boolean): Run | undefined {
+    return [...runs.values()].find((r) => (LIVE.includes(r.state) || (agentKey && r.state !== 'done' && r.state !== 'stopped'))
       && (r.planTask === taskId || r.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
   }
+  /** Whether a message from outside the app may not reach this task. */
+  function holds(taskId: string, agentKey: boolean): boolean { return !!holder(taskId, agentKey) }
 
-  /** Why a message to this task would be dropped: a run that is planning or asking reads only its question card. Null for any other task. */
-  function refusal(taskId: string): string | null {
-    const r = [...runs.values()].find((x) => (x.state === 'asking' || x.state === 'planning')
-      && (x.planTask === taskId || x.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
-    if (!r) return null
-    return r.state === 'asking'
-      ? 'Not sent: this Factory run is waiting for an answer, and a message to its task is never read. Answer through the run\'s question card (or take it as the answer).'
-      : 'Not sent: this Factory run is planning, and a message to its task is never read. Wait for the plan and its question card, or stop the run.'
+  /** What to tell a sender that `holds` refuses when the run is planning or asking (the sender's tool adds "Not sent: "); else null. */
+  function refusal(taskId: string, agentKey: boolean): string | null {
+    const state = holder(taskId, agentKey)?.state
+    if (state === 'asking') return "This Factory run is waiting for your answer, so its task takes no messages. Answer through the run's question card."
+    if (state === 'planning') return 'This Factory run is planning, so its task takes no messages. Wait for the plan and its question card, or stop the run.'
+    return null
   }
 
   /** One app instance per repository: a lock file in the common git folder. */

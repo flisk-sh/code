@@ -990,10 +990,20 @@ export function createFactory(deps: FactoryDeps) {
     return auth.code !== 0 ? (!NETWORK.test(said) && /not logged|gh auth login|no .*hosts/i.test(said) ? NOT_LOGGED_IN : auth.code === null && /enoent|spawn/i.test(auth.err) ? NO_GH : '') : ''
   }
 
-  /** Whether a message from outside the app may not reach this task: a granted turn would follow it. */
-  function holds(taskId: string, agentKey: boolean): boolean {
-    return [...runs.values()].some((r) => (LIVE.includes(r.state) || (agentKey && r.state !== 'done' && r.state !== 'stopped'))
+  /** The run that keeps a message from outside the app away from this task: a granted turn would follow it. */
+  function holder(taskId: string, agentKey: boolean): Run | undefined {
+    return [...runs.values()].find((r) => (LIVE.includes(r.state) || (agentKey && r.state !== 'done' && r.state !== 'stopped'))
       && (r.planTask === taskId || r.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
+  }
+  /** Whether a message from outside the app may not reach this task. */
+  function holds(taskId: string, agentKey: boolean): boolean { return !!holder(taskId, agentKey) }
+
+  /** What to tell a sender that `holds` refuses when the run is planning or asking (the sender's tool adds "Not sent: "); else null. */
+  function refusal(taskId: string, agentKey: boolean): string | null {
+    const state = holder(taskId, agentKey)?.state
+    if (state === 'asking') return "This Factory run is waiting for your answer, so its task takes no messages. Answer through the run's question card."
+    if (state === 'planning') return 'This Factory run is planning, so its task takes no messages. Wait for the plan and its question card, or stop the run.'
+    return null
   }
 
   /** One app instance per repository: a lock file in the common git folder. */
@@ -1098,7 +1108,7 @@ export function createFactory(deps: FactoryDeps) {
     }
   }
 
-  return { handle, tick, allows, holds, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
+  return { handle, tick, allows, holds, refusal, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
 }
 
 const RED_MAIN = new Set(['failure', 'timed_out', 'startup_failure'])

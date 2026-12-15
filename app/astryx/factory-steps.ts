@@ -43,3 +43,33 @@ export const cannotTake = (route, message) =>
 
 /** The run that is still waiting for its plan to begin. Read from the list, so it survives a reload. */
 export const pendingOf = (runs) => runs.find((r) => r.state === 'planning' && !r.planTask)
+
+const NAMES = { co: 'Co-Factory', auto: 'Auto-Factory' }
+
+/** What the empty box says in a Factory mode: the message is a goal (or the answer to Factory's question), not a chat turn. */
+export const placeholderFor = (route, mode) =>
+  route === 'answer' ? 'Answer Factory’s question' : route === 'goal' && NAMES[mode] ? `Describe a goal for ${NAMES[mode]}` : ''
+
+/** The send button's name when the message is not a chat turn, else ''. */
+export const sendLabelFor = (route) => (route === 'goal' ? 'Start Factory' : route === 'answer' ? 'Answer Factory' : '')
+
+/** The composer reports a box of only spaces as empty, so the box's own text is asked: spaces typed, nothing to send. */
+export const onlySpaces = (boxText, value) => value === '' && boxText.length > 0 && !boxText.trim()
+
+/** Shown under the box in a Factory mode as the text nears the limit, or when only spaces were typed. */
+export const goalHint = (route, text, size = text.length, blank = false) =>
+  route === 'chat' ? ''
+    : blank || (text.length > 0 && !text.trim()) ? 'A goal needs words: spaces alone cannot be sent.'
+      : size > TEXT_LIMIT ? `${size - TEXT_LIMIT} over the ${TEXT_LIMIT}-character limit of a Factory goal. Shorten it to send.`
+        : size >= TEXT_LIMIT - 200 ? `${size} of ${TEXT_LIMIT} characters.` : ''
+
+/** The Autopilot confirmation is only about Autopilot: a Factory mode does not use it. */
+export const waitsOnAutopilot = (confirming, factoryMode) => confirming && !factoryMode
+
+/** The row a key moves to in a list of `count` rows, or `at` when the key does not move. */
+export const rovingNext = (key, at, count) =>
+  key === 'ArrowDown' ? (at + 1) % count : key === 'ArrowUp' ? (at - 1 + count) % count : key === 'Home' ? 0 : key === 'End' ? count - 1 : at
+
+/** Whether the side panel starts open: below this width it would leave the message box no room. */
+export const PANEL_MIN_WINDOW = 900
+export const panelStartsOpen = (windowWidth) => windowWidth >= PANEL_MIN_WINDOW

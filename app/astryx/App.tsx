@@ -10,7 +10,7 @@ import { Card } from '@astryxdesign/core/Card'
 import { Token } from '@astryxdesign/core/Token'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { ComposerQueueButton } from './ComposerQueue'
-import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
+import { ChatComposer, ChatSendButton, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -128,7 +128,7 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, useFactory, waitsOn } from './Factory'
-import { daysShown } from './factory-steps'
+import { daysShown, goalHint, onlySpaces, panelStartsOpen, placeholderFor, rovingNext, sendLabelFor, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -378,13 +378,29 @@ function PlusMenu({ onAttach, extra = [] }) {
 // Co-pilot or Autopilot (ADR-126). Both chips are drawn neutral; the mode is named on the chip.
 function ModePicker({ value, onChange, days, onDays }) {
   const [open, setOpen] = useState(false)
+  const menu = useRef(null)
   const mode = MODES.find((m) => m.value === value) ?? MODES[0]
+  const rows = () => [...(menu.current?.querySelectorAll('[role="menuitemradio"]') ?? [])]
+  // The chosen row takes the focus when the list opens, and the arrows move it (Tab leaves the list).
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => (rows().find((b) => b.getAttribute('aria-checked') === 'true') ?? rows()[0])?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); return }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const all = rows()
+    const at = all.indexOf(document.activeElement)
+    all[rovingNext(e.key, at < 0 ? 0 : at, all.length)]?.focus()
+  }
   return (
     <span className="fl-mode-wrap">
     <Popover placement="top" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
-      <VStack gap={0} className="fl-mode-menu">
+      <VStack gap={0} className="fl-mode-menu" ref={menu} role="menu" aria-label="Mode" onKeyDown={onKeyDown}>
         {MODES.map((m) => (
-          <button key={m.value} type="button" className={`fl-mode-row fl-mode-${m.value}`} aria-pressed={m.value === mode.value} onClick={() => { setOpen(false); onChange(m.value) }}>
+          <button key={m.value} type="button" role="menuitemradio" aria-checked={m.value === mode.value} tabIndex={m.value === mode.value ? 0 : -1} className={`fl-mode-row fl-mode-${m.value}`} onClick={() => { setOpen(false); onChange(m.value) }}>
             <Icon icon={m.icon} size="sm" />
             <span className="fl-mode-text"><span>{m.label}</span><span className="fl-mode-sub">{m.sub}</span></span>
             {m.value === mode.value && <Icon icon={CheckIcon} size="sm" />}
@@ -795,7 +811,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
   const pickMode = (v) => {
     babysit.choose(v === 'babysit')
     factory.choose(v.startsWith('factory-') ? v.slice(8) : null)
-    if (v.startsWith('factory-')) return
+    if (v.startsWith('factory-')) return agent.dropConfirm()
     agent.setMode(v === 'babysit' ? 'autopilot' : v)
   }
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
@@ -889,6 +905,8 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
     document.addEventListener('beforeinput', onBefore, true)
     return () => document.removeEventListener('beforeinput', onBefore, true)
   }, [])
+  const [blank, setBlank] = useState(false)
+  const hint = goalHint(factory.route, value, withFiles(value, files).length, blank && value === '')
   const pictures = files.filter((f) => f.image).map((f) => f.image)
   const blind = pictures.length ? visionNote(agent.status.provider, agent.status.model) : undefined
   const notes = [...refused, ...(blind ? [blind] : [])]
@@ -903,7 +921,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
-      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onPaste={(_e, text) => tooBig(text.length)} />}
+      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
       drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}
@@ -920,7 +938,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           {notes.length > 0 && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{notes.join(' ')}</Text>}
         </ChatComposerDrawer>
       ) : undefined}
-      sendButton={agent.willQueue ? <ComposerQueueButton /> : undefined}
+      sendButton={sendLabelFor(factory.route) ? <ChatSendButton label={sendLabelFor(factory.route)} title={sendLabelFor(factory.route)} /> : agent.willQueue ? <ComposerQueueButton /> : undefined}
       value={value}
       onChange={setValue}
       onSubmit={async (text) => {
@@ -953,8 +971,8 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           setFiles(files)
         }
       }}
-      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start')}
+      status={agent.notice ? { type: 'error', message: agent.notice } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: 'Factory is reading the repository to write a plan.' } : factory.run && waitsOn(factory.run) ? { type: 'warning', message: waitsOn(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : hint ? { type: 'warning', message: hint } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -976,7 +994,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
           {factory.chosen && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
-          {agent.confirming && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
+          {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
         </>
       }
     />
@@ -1555,7 +1573,7 @@ export function App() {
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
-  const [previewOpen, setPreviewOpen] = useState(true)
+  const [previewOpen, setPreviewOpen] = useState(() => panelStartsOpen(window.innerWidth))
   const railRef = useRef(null)
   const panel = usePanelTabs()
   const { view } = panel

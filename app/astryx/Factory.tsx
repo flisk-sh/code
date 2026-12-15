@@ -88,7 +88,7 @@ export function useFactory(taskId, select) {
     setRefusal(why)
     return why
   }
-  return { run, mode: modeOf(chosen, run), chosen, choose, take, cannot, act, proposed, planProposed, pending, error: refusal || error || retrying }
+  return { run, mode: modeOf(chosen, run), route: routeOf(chosen, run), chosen, choose, take, cannot, act, proposed, planProposed, pending, error: refusal || error || retrying }
 }
 
 export function FactoryProgress({ factory, busy }) {

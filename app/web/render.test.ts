@@ -516,6 +516,15 @@ describe('astryx details panel', () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Send answer/)
     expect(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf([{ kind: 'message', role: 'user', text: 'x' }]) }, value: '', onType: () => {}, onSent: () => {} })).toBe('')
   })
+  test('QuestionCard offers Stop with a run, and none for a chat question', async () => {
+    const { cardOf, askCardOf } = await import('../astryx/factory-steps')
+    const run = { id: 'r', state: 'asking', questions: ['What next?'] }
+    const stops = (h: string) => (h.match(/<button[^>]*>[\s\S]*?<\/button>/g) || []).filter((b) => words(b).trim() === 'Stop').length
+    const props = { value: '', onType: () => {}, onSent: () => {} }
+    expect(stops(await renderOf('Factory', 'QuestionCard', { factory: { card: cardOf(run), run, picks: {}, act: () => {} }, ...props }))).toBe(1)
+    const rows = [{ kind: 'message', role: 'assistant', text: 'Need.\n```ask\n{"questions":[{"q":"Which?","options":["a"]}]}\n```' }]
+    expect(stops(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf(rows), recard: (t: string) => askCardOf(rows, {}, {}, t) }, ...props }))).toBe(0)
+  })
   test('a question without options still shows, with only the typing line; no card when nothing is asked', async () => {
     const { cardOf } = await import('../astryx/factory-steps')
     const run = { id: 'r', state: 'asking', questions: ['What next?'] }

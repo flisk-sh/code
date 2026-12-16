@@ -164,9 +164,15 @@ describe('the composed answer', () => {
   test('Answer Factory is ready once every question has a pick, or the box has text', () => {
     expect([card(2).ready, card(2, { 0: 'yes' }).ready, card(2, { 0: 'yes', 1: 'no' }).ready, card(2, {}, 'x').ready, card(2, {}, '  ').ready]).toEqual([false, false, true, true, false])
   })
+  test('no options: Type your answer.', () => {
+    const c = cardOf(asking(['A?', 'B?']))
+    expect(waitsOnCard(asking(['A?', 'B?']), c)).toBe('Type your answer.')
+    const mixed = asking(['A?', 'B?'], [[], ['x']])
+    expect(waitsOnCard(mixed, cardOf(mixed))).toBe('Pick an answer or type your own.')
+  })
   test('the box says less while the card is on screen', () => {
-    const c = cardOf(asking(['A?']))
-    expect(waitsOnCard(asking(['A?']), c)).toBe('Pick an answer or type your own.')
+    const c = cardOf(asking(['A?'], [['a']]))
+    expect(waitsOnCard(asking(['A?'], [['a']]), c)).toBe('Pick an answer or type your own.')
     expect(waitsOnCard(asking(['A?']), null)).toBe('Factory has a question. Your next message answers it.')
     expect(waitsOnCard({ ...run, state: 'running' } as never, c)).toBe('')
   })

@@ -207,6 +207,15 @@ test('the Mac app is told while messages wait, and asks before it drops them', a
   for (const action of ['Quit', 'Restart', 'Choose Folder', 'Reload']) expect(app).toContain(`mayDropQueue("${action}")`)
 })
 
+test('the Mac app opens the folder chooser from the sidebar row', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
+  expect(page).toContain('messageHandlers?.chooseProject')
+  expect(page).toContain('nativeChooser.postMessage')
+  expect(app).toContain('userContentController.add(self, name: "chooseProject")')
+  expect(app).toMatch(/message\.name == "chooseProject" \{ chooseProject\(\); return \}/)
+})
+
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))

@@ -21,6 +21,9 @@ const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-o
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
 // Its web view shows no leave-page prompt, so the app is told while messages wait, and asks itself (ADR-142).
+const nativeChooser = (window as any).webkit?.messageHandlers?.chooseProject
+// Only the Mac app has a folder chooser (its menu's Choose Project Folder); a plain browser tab gets no row.
+export const chooseFolder = nativeChooser ? () => nativeChooser.postMessage('') : null
 const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.

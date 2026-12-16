@@ -14,7 +14,7 @@ cannot reach it.
 Drag the app to /Applications to keep it. `./mac/build.sh --release` builds a universal app (Apple Silicon and Intel)
 with flisk-code compiled in (no Bun needed) and zips it to `mac/build/Flisk-Code-macOS.zip`.
 
-Menu: Choose Project Folder (remembered), Provider settings (base URL, model, key file; the key file defaults to
+Menu: Choose Project Folder (remembered; the sidebar row Open Workspace opens the same chooser through the chooseProject message), Provider settings (base URL, model, key file; the key file defaults to
 `~/.flisk-code/key`, else `~/.flisk-code/openrouter-key`), Restart, Quit. Quitting stops the server.
 
 Claude (this computer) is off by default. To turn it on (ADR-125), pick one of its models in the model picker and

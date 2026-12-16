@@ -441,6 +441,39 @@ describe('factory runs (ADR-158)', () => {
     expect(git.find((c) => c.includes('--src-prefix'))).toContain('--no-ext-diff --no-textconv --no-color --text')
   })
 
+  test('the verifier is given the goal as the person\'s words and the three checks', async () => {
+    const t = world()
+    await t.started()
+    await t.tick(4)
+    const p = t.w.prompts.find((x) => x.startsWith('Factory verification'))!
+    expect(p).toContain('The person\'s goal')
+    expect(p).toContain('does what this goal asks')
+    expect(p).toContain('every new assertion always runs')
+    expect(p).toContain('is true for that reader')
+    expect(p.indexOf('The person\'s goal')).toBeLessThan(p.indexOf('```factory'))
+  })
+
+  test('a pass with an empty why is no verdict, and the third one hands the item to the person', async () => {
+    const t = world()
+    const read = t.deps.tasks.read
+    t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text.replace('"why":"ran it"', '"why":"  "') } }
+    await t.started()
+    await t.tick(14)
+    const r = await t.get()
+    expect(r.journal.map((j: any) => j.what)).not.toContain('verdict: pass')
+    expect(r.items[0].failures.filter((f: string) => f === 'no verdict').length).toBeGreaterThan(0)
+    expect(r.items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('no readable verdict three times') })
+    expect(merges(t.w.log)).toBe(0)
+  })
+
+  test('the why of a pass is kept in the journal', async () => {
+    const t = world()
+    await t.started()
+    await t.tick(6)
+    const r = await t.get()
+    expect(r.journal.find((j: any) => j.what === 'verdict: pass')).toMatchObject({ why: 'ran it' })
+  })
+
   test('planning again ships new work under new tasks, never the merged pull request of the last plan', async () => {
     const t = world({ goalPasses: false })
     const id = await t.started()

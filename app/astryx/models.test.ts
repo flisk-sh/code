@@ -216,6 +216,23 @@ test('the Mac app opens the folder chooser from the sidebar row', async () => {
   expect(app).toMatch(/message\.name == "chooseProject" \{ chooseProject\(\); return \}/)
 })
 
+test('page tells the Mac app where the sidebar ends', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
+  expect(app).toContain('userContentController.add(self, name: "sidebar")')
+  expect(app).toContain('message.name == "sidebar"')
+  // guarded: nothing runs when the handler is missing (a normal browser)
+  expect(page).toContain('messageHandlers?.sidebar')
+  expect(page).toMatch(/if \(nativeSidebar\) \{/)
+  // posts a number: the right edge times the CSS zoom, 0 without a sidebar
+  expect(page).toMatch(/nativeSidebar\.postMessage\(right\)/)
+  expect(page).toMatch(/getBoundingClientRect\(\)\.right \* zoom\) : 0/)
+  // on load, on resize of the sidebar or window
+  expect(page).toContain("window.addEventListener('resize'")
+  expect(page).toContain('resizes.observe(side)')
+  expect(page).toMatch(/\n  soon\(\)\n\}/)
+})
+
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))

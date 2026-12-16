@@ -60,7 +60,8 @@ function app(deps: Partial<Deps> = {}) {
       body: JSON.stringify({ approvalId: a.approvalId, payloadSha256: a.payloadSha256, nonce: s.approval.secret }),
     })
   const nextCard = async () => {
-    for (let i = 0; i < 500; i++) {
+    // Two programs start before the first card: 5 seconds was too short on a busy CI machine.
+    for (const until = Date.now() + 20_000; Date.now() < until; ) {
       const [a] = await approvals()
       if (a) return a
       await Bun.sleep(10)

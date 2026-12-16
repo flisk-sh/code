@@ -50,7 +50,9 @@ its own in code.
    verifier's worktree and writes the whole diff to a file there, so reading it needs no card. It has no grant: it can read, and any
    write waits for a card. An unreadable or missing record is not a verdict. A verdict covers a new head only if
    `git patch-id --verbatim` of the change is the same, so a change of
-   indentation needs a new review.
+   indentation needs a new review. A file whose own diff is too large to read is not in that diff: the verifier is told
+   its name in the prompt and at the top of the file, as not read, and its blob at the head is part of the patch id, so a
+   changed version needs a new review.
 7. **The merge gate is a pure function in the app.** Every condition must hold, or the PR is not merged:
    - every changed path (from the local `git diff --no-renames` against the base commit the remote names, with replacement refs
      and grafts off) is inside the paths the item declared;
@@ -83,8 +85,13 @@ its own in code.
    migration or deploy paths; `.gitattributes`; lockfiles, `.npmrc`, `bunfig.toml`, Makefiles, test helpers and snapshots, and any file a
    predicate names; budgets, baselines, check scripts, guards, lint, type and test configuration,
    `package.json`, `AGENTS.md` and `CLAUDE.md`; and any removed or changed line in an existing test file, or an added
-   skip. The click is a card on the approval page showing the files, and counts for that commit only. A diff too large
-   to read whole goes to the person.
+   skip, and any file whose own diff is too large to read. The click is a card on the approval page showing the files,
+   and counts for that commit only. The whole diff is read first; if it is too large, each file is read on its own with a
+   literal pathspec, and size alone decides (never `.gitattributes`, which the pull request controls). A file whose own
+   diff is too large is skipped, never hidden: it counts as taking lines out and adding a skip, the card marks it
+   as not read, and the click is asked for in Auto-Factory too. If what is left is still too large, the item goes to the person.
+   Pushing passes over `core.hooksPath` alone (a package install sets it); `GUARD` makes git ignore it on that push, and
+   every other redirecting setting still stops it.
 9. **Picking issues is deterministic.** Open issues are scored from labels, age, words of the goal, reproduction steps,
    a wanted test and whether they block others, and the score's reasons are shown. Titles and bodies are untrusted
    data: the planner sees them quoted, and no text in them changes the goal, the grant or the gate. Factory may open

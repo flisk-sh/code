@@ -18,7 +18,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
+    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
@@ -27,7 +27,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const no = (): Ran => ({ code: 1, out: '', err: '' })
   const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
-    if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses : w.itemPasses) ? ok() : no()
+    if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
+    if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
     const line = a.join(' ')
     if (argv[0] === 'git') {
@@ -47,6 +48,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
       if (a[0] === 'push') w.log.push(line)
+      if (a[0] === 'worktree' && a[1] === 'add' && w.lock) { mkdirSync(a.at(-2)!, { recursive: true }); writeFileSync(join(a.at(-2)!, 'bun.lock'), '') }
       return ok()
     }
     if (line.startsWith('auth status')) return w.auth ?? ok()
@@ -1309,5 +1311,35 @@ describe('starting a run says what is wrong before the goal is taken', () => {
       expect(r.choices).toEqual([])
       expect(t.w.prompts.at(-1)).toContain('something nobody listed')
     })
+  })
+})
+
+describe('goal check installs locked packages', () => {
+  test('a lockfile project is installed without scripts and then passes', async () => {
+    const t = world({ lock: true })
+    await t.started()
+    await finish(t)
+    const r = await t.get()
+    expect(t.w.installs).toEqual([['bun', 'install', '--frozen-lockfile', '--ignore-scripts']])
+    expect(r).toMatchObject({ state: 'done', results: { g: 'pass' } })
+  })
+
+  test('a failed install is inconclusive with its reason, not fail and not done', async () => {
+    const t = world({ lock: true, installOk: false })
+    await t.started()
+    await finish(t)
+    const r = await t.get()
+    expect(r.results.g).toBe('inconclusive')
+    expect(r.state).not.toBe('done')
+    expect(r.why).toContain('lockfile had changes')
+    expect(r.journal.map((j: any) => j.what)).toContain('goal predicate g: inconclusive')
+  })
+
+  test('no lockfile runs no install', async () => {
+    const t = world()
+    await t.started()
+    await finish(t)
+    expect(t.w.installs).toEqual([])
+    expect(await t.get()).toMatchObject({ state: 'done', results: { g: 'pass' } })
   })
 })

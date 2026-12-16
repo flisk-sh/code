@@ -380,6 +380,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
 - [ADR-167](docs/adr/0167-an-expired-approval-card-waits-for-the-person.md) A task whose approval card expired is waiting for you, and the next message asks that step again (proposed)
 - [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card (proposed)
+- [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000 (accepted)
 
 </details>
 

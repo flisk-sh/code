@@ -258,3 +258,6 @@ export const askCardOf = (rows, { hidden = false } = {}, picks = {}, typed = '')
   const ask = last && last.role === 'assistant' ? parseAsk(last.text) : null
   return ask ? cardFrom(ask.questions, 'Question', 'Send answer', picks, typed) : null
 }
+
+/** What a click on Skills does: leave any page (which mounts the Composer) and open the skill menu at once. */
+export const skillsClick = (_page) => ({ page: null, skillsOpen: true })

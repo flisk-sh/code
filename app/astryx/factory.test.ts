@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -404,5 +404,11 @@ describe('the ask card of a chat task', () => {
       expect(answerMessage(askCardOf([said(ask(s))], {}, {}, ' my own ')!, ' my own ')).toBe('my own')
       expect(answerMessage(full, 'typed').length).toBeLessThanOrEqual(TEXT_LIMIT)
     }
+  })
+})
+
+describe('the Skills row', () => {
+  test('Skills on a page leaves it and opens the menu', () => {
+    for (const page of ['usage', 'scheduled', null]) expect(skillsClick(page)).toEqual({ page: null, skillsOpen: true })
   })
 })

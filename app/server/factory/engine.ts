@@ -910,15 +910,22 @@ export function createFactory(deps: FactoryDeps) {
 
   async function finish(r: Run): Promise<void> {
     const dir = await checkout(r, await baseTip(r, deps.projectRoot), 'base')
+    // A fresh checkout has no packages: install the locked ones, without package scripts (prepare changes shared git settings). No lockfile: as before.
+    let why = ''
+    if (existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb'))) {
+      const x = await sh(r, ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'], dir, { write: true, timeoutMs: 10 * 60_000, signal: aborter(r).signal }).catch((e) => ({ code: null, out: '', err: (e as Error).message }))
+      if (x.code !== 0) why = `installing the locked packages failed: ${tail(`${x.err}\n${x.out}`).trim() || 'no exit code'}`
+    }
     const got = []
     for (const p of r.predicates) {
-      const c = await check(r, p, dir)
+      const c = why ? { result: 'inconclusive' as Result, out: why } : await check(r, p, dir)
       r.results[p.id] = c.result
       journal(r, `goal predicate ${p.id}: ${c.result}`, `${p.argv.join(' ')}\n${c.out}`)
       got.push(c.result)
     }
     r.doneAt = now()
     if (got.every((x) => x === 'pass')) return halt(r, 'done', `every predicate passes on ${r.base}`)
+    if (why) return halt(r, 'asking', `the goal could not be checked: ${why}. Answer to check again or plan again.`)
     halt(r, 'asking', `the items are merged but the goal is not met: ${r.predicates.filter((p) => r.results[p.id] !== 'pass').map((p) => p.id).join(', ')}. Answer to plan again.`)
   }
 

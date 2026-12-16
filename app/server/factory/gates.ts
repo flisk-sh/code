@@ -3,7 +3,7 @@
 
 export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
 export interface CheckName { name: string; app?: string }
-export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number }
+export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number; /** Its own diff was too large to read: it is never hidden, and always needs a click. */ unread?: boolean }
 export type Result = 'pass' | 'fail' | 'inconclusive'
 export interface Predicate { id: string; argv: string[] }
 export interface Verdict { head: string; patchId: string; pass: boolean; why: string; /** What it found for each review thread the owner said it fixed. */ threads?: Record<string, { answered: boolean; why: string; /** It was shown the thread whole. */ whole?: boolean }> }
@@ -114,6 +114,7 @@ export function needsPerson(changed: readonly Change[], files: readonly string[]
   const out: string[] = []
   const named = new Set(predicates.flatMap((p) => p.argv.map((a) => a.replace(/^\.\//, ''))))
   if (!changed.length) out.push('the change could not be read')
+  for (const c of changed) if (c.unread) out.push(`${c.path} was too large to read`)
   for (const c of changed) {
     const hit = PROTECTED.find(([re]) => re.test(c.path))
     if (hit) out.push(`${c.path} is ${hit[1]}`)

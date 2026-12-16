@@ -80,6 +80,7 @@ describe('the merge gate (ADR-158)', () => {
     expect(c('other.ts')[0]).toContain('outside')
     expect(c('xy.ts')).toEqual([])
     expect(needsPerson([], [], [])).toHaveLength(1)
+    expect(needsPerson([{ status: 'M', path: 'src/big.js', removed: 1, skips: 1, unread: true }], ['src/'], [])).toContain('src/big.js was too large to read')
   })
 })
 

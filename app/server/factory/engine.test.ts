@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planFrom } from './gates'
 import { createFactory, parsePr, picturesFrom, type FactoryDeps, type Ran } from './engine'
 import { agentApi } from '../agent-api'
 import { exec } from './host'
+import { GUARD, scanRepo } from '../../../packages/core/src/git'
 
 const T0 = Date.parse('2026-12-13T08:00:00Z')
 const dirs: string[] = []
@@ -19,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false,
+    approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -30,10 +31,17 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
     const line = a.join(' ')
     if (argv[0] === 'git') {
+      if (a[0] === 'rev-parse' && a[1]?.includes(':')) return ok(w.blobs[a[1].split(':')[1]!] ?? 'blob0')
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
       if (a[0] === 'ls-remote') return ok('tip0\trefs/heads/main')
       if (a[0] === 'rev-list') return ok(String(w.ahead))
+      if (a[0] === 'diff' && a.includes('--')) {
+        const path = a.at(-1)!.replace(':(literal)', '')
+        if (w.cutOwn.includes(path)) return { code: 0, out: 'diff --git x', err: '', cut: true }
+        return ok(`diff --git a/${path} b/${path}\n@@ -1 +1 @@\n+x${w.huge ? 'x'.repeat(1_950_000) : ''}`)
+      }
+      if (a[0] === 'diff' && w.cutFull && !a.includes('--name-status')) return { code: 0, out: '', err: '', cut: true }
       if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n+x`).join('\n'))
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
@@ -418,6 +426,95 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(4)
     expect(merges(t.w.log)).toBe(0)
     expect(t.w.cards.at(-1).tool).toBe('factory-merge')
+  })
+
+  describe('a file too large to read', () => {
+    const big = { cutFull: true, cutOwn: ['src/big.js'], changed: ['src/a.ts', 'src/big.js'] }
+    test('a file too large to read is named, needs a click even in auto mode, and the verifier is told', async () => {
+      const t = world(big)
+      await t.started('auto')
+      await t.tick(6)
+      expect(merges(t.w.log)).toBe(0)
+      const card = t.w.cards.at(-1)
+      expect(card.tool).toBe('factory-merge')
+      expect(card.args.files).toContain('src/big.js (not read: too large)')
+      expect(card.args.files).not.toContain('src/a.ts (not read')
+      expect(card.args.why).toContain('src/big.js was too large to read')
+      expect(t.w.prompts.find((x) => x.startsWith('Factory verification'))).toContain('src/big.js')
+      const diff = readFileSync(join(t.deps.projectRoot, '.factory-change.diff'), 'utf8')
+      expect(diff).toContain('diff --git a/src/a.ts')
+      expect(diff).toContain('NOT READ')
+      expect(diff).not.toContain('diff --git x')
+    })
+    test('a file too large to read: a different blob is a different card, and the old click merges nothing', async () => {
+      const t = world(big)
+      await t.started('auto')
+      await t.tick(6)
+      const old = `c${t.w.cards.length}`
+      t.w.blobs['src/big.js'] = 'blob1'
+      t.w.approvals[old] = 'approved'
+      await t.tick(4)
+      expect(merges(t.w.log)).toBe(0)
+      expect(t.w.cards.length).toBeGreaterThan(Number(old.slice(1)))
+      expect(t.w.cards.at(-1).tool).toBe('factory-merge')
+    })
+    test('a file too large to read: the click on the current card merges', async () => {
+      const t = world(big)
+      await t.started('auto')
+      await t.tick(6)
+      t.approve()
+      await t.tick(4)
+      expect(merges(t.w.log)).toBe(1)
+    })
+    test('a file too large to read: when the read files are still too large the item goes to the person', async () => {
+      const t = world({ ...big, huge: true })
+      await t.started('auto')
+      await t.tick(6)
+      expect(merges(t.w.log)).toBe(0)
+      expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: 'the change is too large to check' })
+    })
+  })
+
+  describe('push over core.hooksPath', () => {
+    const config = (t: ReturnType<typeof world>, text: string) => writeFileSync(join(t.deps.projectRoot, '.git', 'config'), text)
+    test('a repository whose install set core.hooksPath is still pushed', async () => {
+      const t = world()
+      config(t, '[core]\n\thooksPath = .githooks\n')
+      await t.started()
+      await t.tick(3)
+      expect(pushes(t.w.log)).toBeGreaterThan(0)
+    })
+    test('another core setting that runs code still stops the push', async () => {
+      const t = world()
+      config(t, '[core]\n\thooksPath = .githooks\n\tsshCommand = evil\n')
+      await t.started()
+      await t.tick(3)
+      expect(pushes(t.w.log)).toBe(0)
+      expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('core.sshcommand') })
+    })
+    test('with core.hooksPath set, no hook of the repository runs in the push (real git)', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'factory-hook-'))
+      dirs.push(root)
+      const git = (cwd: string, ...args: string[]) => exec(['git', ...GUARD, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, timeoutMs: 30_000 })
+      const plain = (cwd: string, ...args: string[]) => exec(['git', ...args], { cwd, timeoutMs: 30_000 })
+      const bare = join(root, 'remote.git'), work = join(root, 'work')
+      mkdirSync(work)
+      await plain(root, 'init', '--bare', bare)
+      await plain(work, 'init', '-q')
+      await plain(work, 'config', 'core.hooksPath', '.githooks')
+      mkdirSync(join(work, '.githooks'))
+      for (const h of ['pre-push', 'reference-transaction']) writeFileSync(join(work, '.githooks', h), `#!/bin/sh\ntouch "${join(root, 'ran-' + h)}"\n`, { mode: 0o755 })
+      mkdirSync(join(work, '.git', 'hooks'), { recursive: true })
+      writeFileSync(join(work, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${join(root, 'ran-git-hooks')}"\n`, { mode: 0o755 })
+      writeFileSync(join(work, 'f'), 'x')
+      await plain(work, 'add', 'f')
+      await git(work, 'commit', '-q', '--no-verify', '-m', 'one')
+      expect(scanRepo(work).refuse).toEqual(['core.hookspath'])
+      const pushed = await git(work, 'push', bare, 'HEAD:refs/heads/x')
+      expect(pushed.code).toBe(0)
+      expect((await plain(bare, 'rev-parse', 'refs/heads/x')).code).toBe(0)
+      expect(readdirSync(root).filter((f) => f.startsWith('ran-'))).toEqual([])
+    })
   })
 
   test('a file whose lines the diff does not show is not merged by itself', async () => {

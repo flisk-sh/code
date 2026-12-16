@@ -91,7 +91,7 @@ its own in code.
    diff is too large is skipped, never hidden: it counts as taking lines out and adding a skip, the card marks it
    as not read, and the click is asked for in Auto-Factory too. If what is left is still too large, the item goes to the person.
    Pushing passes over `core.hooksPath` alone (a package install sets it); `GUARD` makes git ignore it on that push, and
-   every other redirecting setting still stops it.
+   every other redirecting setting (`core.fsmonitor`, `core.sshcommand`, url, include, http, credential, pushurl, receivepack, proxy) still stops it. A real-git test proves no hook runs in that push.
 9. **Picking issues is deterministic.** Open issues are scored from labels, age, words of the goal, reproduction steps,
    a wanted test and whether they block others, and the score's reasons are shown. Titles and bodies are untrusted
    data: the planner sees them quoted, and no text in them changes the goal, the grant or the gate. Factory may open

@@ -475,31 +475,43 @@ describe('factory runs (ADR-158)', () => {
     })
   })
 
-  describe('push over core.hooksPath', () => {
+  describe('push passes over core.hookspath', () => {
     const config = (t: ReturnType<typeof world>, text: string) => writeFileSync(join(t.deps.projectRoot, '.git', 'config'), text)
-    test('a repository whose install set core.hooksPath is still pushed', async () => {
+    test('push passes over core.hookspath: a repository whose install set it is still pushed', async () => {
       const t = world()
       config(t, '[core]\n\thooksPath = .githooks\n')
       await t.started()
       await t.tick(3)
       expect(pushes(t.w.log)).toBeGreaterThan(0)
+      expect((await t.get()).items[0].state).not.toBe('person')
     })
-    test('another core setting that runs code still stops the push', async () => {
+    test('push passes over core.hookspath: core.fsmonitor and core.sshcommand still hand the item to the person', async () => {
+      for (const [key, name] of [['fsmonitor', 'core.fsmonitor'], ['sshCommand', 'core.sshcommand']]) {
+        const t = world()
+        config(t, `[core]\n\thooksPath = .githooks\n\t${key} = evil\n`)
+        await t.started()
+        await t.tick(3)
+        expect(pushes(t.w.log)).toBe(0)
+        expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: expect.stringContaining(name) })
+      }
+    })
+    test('push passes over core.hookspath: a url setting in the config output still hands the item to the person', async () => {
       const t = world()
-      config(t, '[core]\n\thooksPath = .githooks\n\tsshCommand = evil\n')
+      const run = t.deps.exec
+      t.deps.exec = async (argv, opts) => argv[0] === 'git' && argv.includes('--get-regexp') ? { code: 0, out: 'url.evil.insteadof x\n', err: '' } : run(argv, opts)
       await t.started()
       await t.tick(3)
       expect(pushes(t.w.log)).toBe(0)
-      expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('core.sshcommand') })
+      expect((await t.get()).items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('url.evil') })
     })
-    test('with core.hooksPath set, no hook of the repository runs in the push (real git)', async () => {
+    test('push passes over core.hookspath: no hook of the repository runs in the push (real git)', async () => {
+      const t = world()
+      const work = t.deps.projectRoot
       const root = mkdtempSync(join(tmpdir(), 'factory-hook-'))
       dirs.push(root)
-      const git = (cwd: string, ...args: string[]) => exec(['git', ...GUARD, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, timeoutMs: 30_000 })
+      const bare = join(root, 'remote.git')
       const plain = (cwd: string, ...args: string[]) => exec(['git', ...args], { cwd, timeoutMs: 30_000 })
-      const bare = join(root, 'remote.git'), work = join(root, 'work')
-      mkdirSync(work)
-      await plain(root, 'init', '--bare', bare)
+      await plain(root, 'init', '-q', '--bare', bare)
       await plain(work, 'init', '-q')
       await plain(work, 'config', 'core.hooksPath', '.githooks')
       mkdirSync(join(work, '.githooks'))
@@ -508,11 +520,28 @@ describe('factory runs (ADR-158)', () => {
       writeFileSync(join(work, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${join(root, 'ran-git-hooks')}"\n`, { mode: 0o755 })
       writeFileSync(join(work, 'f'), 'x')
       await plain(work, 'add', 'f')
-      await git(work, 'commit', '-q', '--no-verify', '-m', 'one')
+      await plain(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '-m', 'one')
+      // The commit above ran the hooks itself; only the push is under test.
+      for (const f of readdirSync(root).filter((f) => f.startsWith('ran-'))) rmSync(join(root, f))
+      const sha = (await plain(work, 'rev-parse', 'HEAD')).out.trim()
       expect(scanRepo(work).refuse).toEqual(['core.hookspath'])
-      const pushed = await git(work, 'push', bare, 'HEAD:refs/heads/x')
-      expect(pushed.code).toBe(0)
-      expect((await plain(bare, 'rev-parse', 'refs/heads/x')).code).toBe(0)
+      const fake = t.deps.exec
+      let real = 0
+      t.deps.exec = async (argv, opts) => {
+        const a = argv.filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c')
+        if (argv[0] === 'git' && a[1] === 'push') {
+          real++
+          const at = argv.indexOf('push')
+          return exec([...argv.slice(0, at + 1), bare, `${sha}:${argv[at + 2]!.split(':')[1]}`], opts)
+        }
+        if (argv[0] === 'git' && a[1] === 'config') return exec(argv, opts)
+        return fake(argv, opts)
+      }
+      await t.started()
+      await t.tick(3)
+      expect(real).toBeGreaterThan(0)
+      const branch = (await t.get()).items[0].branch
+      expect((await plain(bare, 'rev-parse', `refs/heads/${branch}`)).out.trim()).toBe(sha)
       expect(readdirSync(root).filter((f) => f.startsWith('ran-'))).toEqual([])
     })
   })

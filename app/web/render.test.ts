@@ -460,6 +460,16 @@ describe('astryx details panel', () => {
     expect(text).not.toMatch(/this task|"Goal"|Goal\n|Progress\n|No goal for this task|Nothing to show yet/)
   })
 
+  test('Rail Open Workspace opens the Mac folder chooser', async () => {
+    const props = { agent: { demo: false, status: {}, tasks: [] }, planning: null, handleRef: null, routineCount: 0 }
+    const rail = (extra: Record<string, unknown>) => renderOf('App', 'Rail', { ...props, ...extra }).catch((e) => `ERR ${e}`)
+    const withRow = words(await rail({ onChooseFolder: () => {} }))
+    const without = words(await rail({}))
+    expect(withRow).not.toContain('ERR ')
+    expect(withRow).toContain('Open Workspace')
+    expect(without).not.toContain('Open Workspace')
+  })
+
   test('a selected task keeps the Goal and Progress cards and the Changes label', async () => {
     const text = words(await render({ ...base, active: { id: '1' }, activeId: '1' }))
     expect(text).toContain('Changes')

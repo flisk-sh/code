@@ -215,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   // The page may ask for the approval card to be shown (the page never learns the link), and says whether messages wait.
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
     if message.name == "sidebar" { fitSwitcher(sidebarRight: CGFloat(message.body as? Double ?? 0)); return }
+    if message.name == "chooseProject" { chooseProject(); return }
     if message.name == "unsent" { unsent = message.body as? Bool ?? false } else { openApprovals() }
   }
 
@@ -276,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let cfg = WKWebViewConfiguration()
     cfg.userContentController.addUserScript(nativeMark)
     cfg.userContentController.add(self, name: "openApprovals")
+    cfg.userContentController.add(self, name: "chooseProject")
     cfg.userContentController.add(self, name: "unsent")
     cfg.userContentController.add(self, name: "sidebar")
     cfg.userContentController.addUserScript(WKUserScript(source: "new ResizeObserver(() => { const s = document.querySelector('.fl-sidehead'); const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1; const r = s ? s.closest('nav,aside,[class*=SideNav]')?.getBoundingClientRect() : null; webkit.messageHandlers.sidebar.postMessage(r ? r.right * z : 0) }).observe(document.documentElement)", injectionTime: .atDocumentEnd, forMainFrameOnly: true))

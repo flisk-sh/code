@@ -205,6 +205,9 @@ function parseEffort(v: unknown): Effort | undefined {
 
 const MAX_TITLE_CHARS = 200
 
+/** Stops that say nothing about the work: Factory, Babysit and routines ask again later (turnEnd). */
+const STOP_KINDS: Record<string, { kind: string }> = { limit: { kind: 'rate-limit' }, 'not-started': { kind: 'not-started' } }
+
 /** A few words for why a failed turn stopped, shown beside "Stopped" in the task list and by list_tasks (ADR-160). */
 export function failureOf(err: unknown): string {
   const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown } | null
@@ -218,6 +221,7 @@ export function failureOf(err: unknown): string {
     const at = text.match(/\bresets (?:at )?(.+?)(?:\.(?:\s|$)|$)/)?.[1]
     return `Claude limit used up${at ? `, resets ${at.slice(0, 40)}` : ''}`
   }
+  if (/^Claude Code did not answer/.test(text)) return 'Claude Code did not answer'
   return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
 }
 
@@ -391,7 +395,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (task.failure?.startsWith('disk almost full') && e.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'disk-full' }, 502)
       if (task.failure === 'disk full') return json({ error: 'The disk is full, so the turn could not run. Free some space, then send your message again.', code: 'disk-full' }, 502)
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
-      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(task.session.meta?.().lastStop === 'limit' ? { kind: 'rate-limit' } : {}) } }, 502)
+      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(STOP_KINDS[task.session.meta?.().lastStop ?? ''] ?? {}) } }, 502)
       const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined
       return json({ error: e?.name === 'InferenceError' ? explainInference(e) : 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     } finally {

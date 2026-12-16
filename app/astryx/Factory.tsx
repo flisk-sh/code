@@ -8,7 +8,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
-import { answerMessage, askCardOf, cannotTake, cardOf, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cannotTake, cardOf, heldNote, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn, waitsOnCard, stoppedNote }
@@ -41,6 +41,8 @@ export function useFactory(taskId, select) {
   const act = useCallback(async (id, what, extra) => {
     try { await call(`/api/factory/${id}`, { do: what, ...extra }); await load(); return true } catch (err) { setError(describeError(err)); return false }
   }, [load])
+  // The person typed to a live run that takes no message: the note follows the run, so it never outlives what it says.
+  const [typedTo, setTypedTo] = useState(null)
   const at = useRef(taskId)
   at.current = taskId
   // The planner's task is made on the app's next pass; the new run's thread opens as soon as it exists.
@@ -104,11 +106,15 @@ export function useFactory(taskId, select) {
       setStarted(made.id)
       await load()
       return true
-    } catch (err) { setError(describeError(err)); return false }
+    } catch (err) { setRefusal(describeError(err)); return false }
   }
+  const held = routeOf(chosen, run, here) === 'held'
   const cannot = (message) => {
-    const why = cannotTake(routeOf(chosen, run, here), message)
-    setRefusal(why)
+    const why = cannotTake(routeOf(chosen, run, here), message, run, !!openApprovals)
+    setRefusal(held ? '' : why)
+    setTypedTo(held ? taskId : null)
+    // The one thing such a message can mean is "go on": take the person to where they can say so.
+    if (held && asksCard(run)) openApprovals?.()
     return why
   }
   // Stop Factory ends every run still being planned, so none is left behind one press at a time.
@@ -122,7 +128,8 @@ export function useFactory(taskId, select) {
   const pick = (i, option) => setPicks((p) => ({ ...p, [i]: p[i] === option ? undefined : option }))
   /** One click on an option of a single question answers it. */
   const answerWith = async (text) => { setRefusal(''); return post(text, []) }
-  return { card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
+  const note = held && typedTo === taskId ? heldNote(run, !!openApprovals) : ''
+  return { note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
 /** The question card of a chat task (ADR-168): the open task's latest assistant message ends with an ask block, nothing
@@ -214,7 +221,7 @@ export function FactoryProgress({ factory, busy }) {
       ))}
       {factory.error && <Text type="supporting" color="error">{factory.error}</Text>}
       <HStack gap={1} wrap="wrap">
-        {(run.state === 'approval' || run.items.some((i) => i.card)) && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
+        {asksCard(run) && !run.stopped && run.state !== 'done' && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
         {run.state === 'running' && <Button label="Pause" variant="secondary" size="sm" onClick={to('pause')} />}
         {run.state === 'paused' && <Button label="Resume" variant="secondary" size="sm" onClick={to('resume')} />}
         {!run.stopped && run.state !== 'done' && <Button label="Stop" variant="destructive" size="sm" onClick={to('stop')} />}

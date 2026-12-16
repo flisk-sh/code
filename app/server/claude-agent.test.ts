@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { readDecisions } from '../../packages/core/src/journal'
 import { startHookServer } from './agent-hook'
 import { isAccountLimit, resetIn } from './claude-agent'
-import { start, type Deps } from './index'
+import { start, turnEnd, type Deps } from './index'
 
 const FAKE = resolve(import.meta.dir, '../../scripts/fake-claude.mjs')
 // Every test here starts the fake claude one to four times (about a second each when the machine is busy): 5 s is too tight under load.
@@ -416,6 +416,18 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(error).toContain('went silent before it started')
     expect(error).not.toContain('hooks')
     expect(jsonl('calls.jsonl')).toHaveLength(2)
+  })
+
+  test('a version check that gets no answer is not called an old or missing Claude Code, and is asked again later', async () => {
+    configure({ slowVersion: 5000 })
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, preflightMs: 300 } })
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const body = (await res.json()) as { error: string }
+    expect(body.error).toContain('did not answer')
+    expect(body.error).not.toContain('or later is needed')
+    // Nothing was sent, so Factory must not count it as a failed attempt.
+    expect(turnEnd({ ok: res.ok, body }).retry).toBe(true)
+    expect(jsonl('calls.jsonl')).toEqual([])
   })
 
   test('a program that ends before it starts is started once more', async () => {

@@ -69,7 +69,7 @@ export function resetIn(text: string, now = Date.now()): number | null {
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000
 export const RUN_CAP_MS = 4 * 3600_000
 /** Why a run ended before it was done: shown in the task summary as `lastStop`. */
-export type StopWhy = 'timeout-idle' | 'timeout-cap' | 'stopped' | 'closed' | 'limit'
+export type StopWhy = 'timeout-idle' | 'timeout-cap' | 'stopped' | 'closed' | 'limit' | 'not-started'
 const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
@@ -325,11 +325,17 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   // Version and sign-in, checked before any prompt is sent. Only two fields of the status are read. These two commands
   // take no --restricted, so they run outside the project: its settings files must not be loaded.
-  async function checkProgram(bin: string, cwd: string, signal: AbortSignal): Promise<{ version: string; auth: string; account: Account | null }> {
+  async function checkProgram(bin: string, cwd: string, signal: AbortSignal, notStarted?: () => void): Promise<{ version: string; auth: string; account: Account | null }> {
     const ask = async (args: string[]) => {
       const lines: string[] = []
-      const r = await launch(bin, args, claudeEnv(o.env, searchPath()), '', (l) => (lines.push(l), null), signal, PREFLIGHT_TIMEOUT_MS, cwd)
-      return { ...r, text: lines.join('\n') }
+      const r = await launch(bin, args, claudeEnv(o.env, searchPath()), '', (l) => (lines.push(l), null), signal, o.preflightMs ?? PREFLIGHT_TIMEOUT_MS, cwd)
+      const text = lines.join('\n')
+      // No answer says nothing about the version or the sign-in: on a busy computer the program is only slow to start.
+      if (text.trim() === '') {
+        notStarted?.()
+        throw new AgentError(`Claude Code did not answer (${args.join(' ')}): ${r.failure ?? `it ended with exit ${r.code}`}. This computer may be too busy. Nothing was sent. Try again in a moment.`)
+      }
+      return { ...r, text }
     }
     const version = (await ask(['--version'])).text.trim().split(' ')[0] ?? ''
     if (!versionAtLeast(version, definition.minVersion)) {
@@ -379,6 +385,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!began && again) return await preflight(bin, server, settingsPath, model, t, version, false)
       if (!began && (r.failure === null || r.why === 'timeout-idle')) {
         const how = r.failure === null ? `ended before it started (exit ${r.code})` : 'went silent before it started'
+        t.stopped?.('not-started')
         throw new AgentError(`Claude Code ${how}. Check free disk space, then send your message again.`)
       }
       if (r.failure !== null) throw new AgentError(`${r.failure}.`)
@@ -722,7 +729,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     }
     const settingsDir = join(o.dataDir, 'claude-agent')
     mkdirSync(settingsDir, { recursive: true, mode: 0o700 })
-    const info = await checkProgram(bin, settingsDir, t.signal).catch((e) => {
+    const info = await checkProgram(bin, settingsDir, t.signal, () => t.stopped?.('not-started')).catch((e) => {
       if (t.signal.aborted) return null
       throw e
     })

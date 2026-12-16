@@ -466,6 +466,40 @@ describe('factory runs (ADR-158)', () => {
     expect(merges(t.w.log)).toBe(0)
   })
 
+  test('the closing block shows no empty why for the pass', async () => {
+    const t = world()
+    await t.started()
+    await t.tick(4)
+    const p = t.w.prompts.find((x) => x.startsWith('Factory verification'))!
+    const block = p.slice(p.lastIndexOf('```factory'))
+    expect(block).toContain('"why":"<what you checked>"')
+    expect(block).not.toContain('"why":""')
+  })
+
+  test('verifier copies the closing block', async () => {
+    const t = world()
+    const read = t.deps.tasks.read
+    t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text.replace('"why":"ran it"', '"why":"<what you checked>"') } }
+    await t.started()
+    await t.tick(14)
+    const r = await t.get()
+    expect(r.journal.map((j: any) => j.what)).not.toContain('verdict: pass')
+    expect(r.items[0].failures.filter((f: string) => f === 'no verdict').length).toBeGreaterThan(0)
+    expect(r.items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('no readable verdict three times') })
+    expect(merges(t.w.log)).toBe(0)
+  })
+
+  test('2000-character goal reaches the verifier whole', async () => {
+    const t = world()
+    await t.started('auto', 'a'.repeat(1980) + ' LAST WORDS HERE')
+    await t.tick(4)
+    const p = t.w.prompts.find((x) => x.startsWith('Factory verification'))!
+    expect(p).toContain('LAST WORDS HERE')
+    expect(p.indexOf('LAST WORDS HERE')).toBeLessThan(p.lastIndexOf('```factory'))
+    expect(p.endsWith('}\n```')).toBe(true)
+    expect(p).toMatch(/\{"key":"\w+","pass":true,"why":"<what you checked>"\}\n```$/)
+  })
+
   test('the why of a pass is kept in the journal', async () => {
     const t = world()
     await t.started()

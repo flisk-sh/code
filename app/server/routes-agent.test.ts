@@ -1546,6 +1546,7 @@ describe('how a turn the server started really ended', () => {
     expect(turnEnd({ ok: true, body: { ended: 'ok' } })).toEqual({})
     expect(turnEnd({ ok: false, body: { error: 'limited', code: 'turn-failed', detail: { kind: 'rate-limit' } } })).toEqual({ error: 'limited', retry: true })
     expect(turnEnd({ ok: false, body: { error: 'x', code: 'busy' } }).retry).toBe(true)
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'agent-failed', detail: { kind: 'not-started' } } }).retry).toBe(true)
     expect(turnEnd({ ok: false, body: { error: 'x', code: 'turn-failed' } }).retry).toBe(false)
     expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'limit' } }).retry).toBe(true)
     expect(turnEnd({ ok: true, body: { ended: 'halted', cancelled: true } })).toEqual({ error: 'You stopped the turn.' })

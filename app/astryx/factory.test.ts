@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, heldNote, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -29,8 +29,29 @@ describe('a Factory run in the plan list', () => {
     const running = { ...run, mode: 'auto' }
     expect([routeOf(null, running), modeOf(null, running)]).toEqual(['chat', null])
     expect([routeOf(null, asking), modeOf(null, asking)]).toEqual(['answer', 'auto'])
-    expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['goal', 'co'])
+    // One run per project: while it asks, its thread's message is the answer, also with a Factory mode picked.
+    expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['answer', 'auto'])
     expect([routeOf(null, undefined), modeOf(null, undefined)]).toEqual(['chat', null])
+  })
+  test('a message in the thread of a live run is never sent as a new goal, and says what the run is doing', () => {
+    for (const state of ['planning', 'approval', 'running', 'paused']) {
+      const live = { ...run, state, mode: 'co', why: state === 'paused' ? 'the limit of tokens' : undefined }
+      expect([state, routeOf('auto', live), modeOf('auto', live)]).toEqual([state, 'held', 'co'])
+      expect(cannotTake('held', 'ok', live)).toBe(heldNote(live))
+      expect([sendLabelFor('held'), goalHint('held', 'x'.repeat(5000))]).toEqual(['', ''])
+    }
+    expect(heldNote({ ...run, state: 'running' })).toContain('1 of 4 merged')
+    expect(heldNote({ ...run, state: 'running' })).toContain('No reply is needed')
+    // Typing never approves (ADR-105): it says where to.
+    expect(heldNote({ ...run, state: 'approval' })).toContain('Start the run')
+    expect(heldNote({ ...run, state: 'approval' })).toContain('approvals page')
+    expect(heldNote({ ...run, items: [{ id: 'a', state: 'checking', card: 'x' }] })).toContain('approvals page')
+    expect(heldNote({ ...run, state: 'paused', why: 'the limit of tokens' })).toContain('the limit of tokens')
+    // A run that ended, or another thread, takes a new goal as before.
+    for (const state of ['done', 'stopped']) expect(routeOf('auto', { ...run, state })).toBe('goal')
+    expect(routeOf('auto', undefined)).toBe('goal')
+    // A normal mode the person picked is still a chat turn.
+    expect(routeOf('chat', { ...run, state: 'running' })).toBe('chat')
   })
   test('the watch length shows only where something keeps running for it', () => {
     expect(['copilot', 'autopilot', 'factory-co', 'factory-auto'].map(daysShown)).toEqual([false, false, false, false])
@@ -53,6 +74,18 @@ describe('a Factory run in the plan list', () => {
     expect(waitsOn(run)).toBe('')
     expect(waitsOn({ ...run, state: 'approval' })).toContain('approve the plan')
     expect(waitsOn({ ...run, items: [{ id: 'a', card: 'x' }] })).toContain('approvals page')
+  })
+  test('an answered card is not asked for again while Factory has not read it yet', () => {
+    const merge = { ...run, items: [{ id: 'a', state: 'checking', decided: true }] }
+    const plan = { ...run, state: 'approval', decided: true }
+    for (const r of [merge, plan]) {
+      expect(asksCard(r)).toBe(false)
+      expect(waitsOn(r)).toContain('Your answer is in')
+      expect(heldNote(r)).toContain('Your answer is in')
+    }
+    // Another card still waits: that one is asked for.
+    const both = { ...run, items: [{ id: 'a', decided: true }, { id: 'b', card: 'x' }] }
+    expect([asksCard(both), waitsOn(both)]).toEqual([true, 'Factory waits for you on the approvals page.'])
   })
   test('a run being planned keeps its mode picked, and every such run is stopped together', () => {
     const planning = { id: 'r', state: 'planning', mode: 'auto', goal: 'g' }

@@ -191,6 +191,13 @@ describe('factory runs (ADR-158)', () => {
     await t.tick(6)
     expect(merges(t.w.log)).toBe(0)
     expect(t.w.cards.at(-1).args.why).toContain('Co-Factory')
+    // The page asks only while the card is unanswered, not until the next pass reads the answer.
+    expect((await t.get()).items[0]).toMatchObject({ card: `c${t.w.cards.length}`, decided: false })
+    t.approve()
+    const answered = (await t.get()).items[0]
+    expect([answered.card, answered.decided]).toEqual([undefined, true])
+    await finish(t)
+    expect(merges(t.w.log)).toBe(1)
   })
 
   test('instructions in an issue change nothing about the goal, the grant or the gate', async () => {

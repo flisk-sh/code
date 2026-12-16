@@ -15,20 +15,45 @@ export const stepsOf = (run) =>
     active: !['ready', 'done', 'person'].includes(i.state),
   }))
 
+/** Whether a card of this run still needs an answer. One already answered is `decided` until Factory's next pass reads it. */
+export const asksCard = (run) => (run.state === 'approval' ? !run.decided : run.items.some((i) => i.card))
+const DECIDED = 'Your answer is in. Factory reads it by itself within a minute.'
+const decided = (run) => !asksCard(run) && (run.state === 'approval' || run.items.some((i) => i.decided))
+
 /** The one thing a run waits on the person for, or ''. */
 export const waitsOn = (run) =>
   run.state === 'stopped' || run.state === 'done' ? ''
+    : decided(run) ? DECIDED
     : run.state === 'approval' ? 'Factory waits for you: approve the plan.'
     : run.state === 'asking' ? (run.questions?.length ? 'Factory has a question. Your next message answers it.' : `Factory could not go on${run.why ? `: ${run.why}` : ''}. Your next message gives it more to go on, or press Stop.`)
-      : run.items.some((i) => i.card) ? 'Factory waits for you on the approvals page.'
+      : asksCard(run) ? 'Factory waits for you on the approvals page.'
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
 
-/** Where the next message goes. A mode the person just picked wins over a run's waiting question. A run still being
- * planned keeps its mode picked, and a goal sent meanwhile goes to the server, which says why it cannot start another. */
-export const routeOf = (chosen, run, pending) => (chosen === 'chat' ? (run?.state === 'asking' ? 'answer' : 'chat') : chosen ? 'goal' : run?.state === 'asking' ? 'answer' : pending ? 'goal' : 'chat')
+/** A run that goes on or waits for the person, other than with a question: its thread takes no new goal. */
+const HELD = ['planning', 'approval', 'running', 'paused']
+
+/** Where the next message goes. In the thread of an asking run it is the answer, whatever mode is picked. With a Factory
+ * mode picked in the thread of another live run it goes nowhere ('held'): a project has one run at a time, so it could
+ * only be refused as a second goal, and the person meant this run. A run still being planned keeps its mode picked, and
+ * a goal sent meanwhile goes to the server, which says why it cannot start another. */
+export const routeOf = (chosen, run, pending) =>
+  run?.state === 'asking' ? 'answer' : chosen === 'chat' ? 'chat' : chosen ? (HELD.includes(run?.state) ? 'held' : 'goal') : pending ? 'goal' : 'chat'
+
+/** What a message typed to a live run gets instead of being sent. Typing never approves a plan (ADR-105). */
+export const heldNote = (run, native = false) => {
+  const page = `on the approvals page ${native ? '(⇧⌘A)' : '(the “approvals:” link in your terminal)'}`
+  const kept = 'Your message was not sent.'
+  if (decided(run)) return `${DECIDED} ${kept}`
+  if (run.state === 'approval') return `The plan waits for your approval: press Start the run ${page}. ${kept}`
+  if (asksCard(run)) return `Factory waits for your decision ${page}. ${kept}`
+  if (run.state === 'paused') return `Factory is paused${run.why ? `: ${run.why}` : ''}. Press Resume in the Progress list to go on. ${kept}`
+  if (run.state === 'planning') return `Factory is writing the plan. No reply is needed until it asks or the plan is ready. ${kept}`
+  return `Factory is working on this goal: ${run.items.filter((i) => i.state === 'done').length} of ${run.items.length} merged. No reply is needed. ${kept}`
+}
 
 /** The Factory mode the picker names, so it never names one the message will not go to. */
-export const modeOf = (chosen, run, pending) => (chosen === 'chat' ? null : chosen) ?? (routeOf(chosen, run, pending) === 'answer' ? run.mode : chosen === 'chat' ? null : pending?.mode ?? null)
+export const modeOf = (chosen, run, pending) =>
+  ['answer', 'held'].includes(routeOf(chosen, run, pending)) ? run.mode : chosen === 'chat' ? null : chosen ?? pending?.mode ?? null
 
 /** What a stopped Factory task offers next, or ''. */
 export const stoppedNote = (run) => (run?.state === 'stopped' ? 'This run is stopped. Start a new run from a new task.' : '')
@@ -44,8 +69,8 @@ export const TEXT_LIMIT = 2000
 export const daysShown = (mode) => mode === 'babysit'
 
 /** Why Factory cannot take this message whole, or ''. Nothing is dropped or cut without saying so. Images go with it. */
-export const cannotTake = (route, message) =>
-  route === 'chat' ? ''
+export const cannotTake = (route, message, run, native) =>
+  route === 'chat' ? '' : route === 'held' ? heldNote(run, native)
     : message.length > TEXT_LIMIT ? `A Factory goal or answer is at most ${TEXT_LIMIT} characters. This one has ${message.length}.`
         : ''
 
@@ -59,7 +84,7 @@ const NAMES = { co: 'Co-Factory', auto: 'Auto-Factory' }
 
 /** What the empty box says in a Factory mode: the message is a goal (or the answer to Factory's question), not a chat turn. */
 export const placeholderFor = (route, mode) =>
-  route === 'answer' ? 'Answer Factory’s question' : route === 'goal' && NAMES[mode] ? `Describe a goal for ${NAMES[mode]}` : ''
+  route === 'answer' ? 'Answer Factory’s question' : route === 'held' ? 'This Factory run takes no message now' : route === 'goal' && NAMES[mode] ? `Describe a goal for ${NAMES[mode]}` : ''
 
 /** The send button's name when the message is not a chat turn, else ''. */
 export const sendLabelFor = (route) => (route === 'goal' ? 'Start Factory' : route === 'answer' ? 'Answer Factory' : '')
@@ -69,7 +94,7 @@ export const onlySpaces = (boxText, value) => value === '' && boxText.length > 0
 
 /** Shown under the box in a Factory mode as the text nears the limit, or when only spaces were typed. */
 export const goalHint = (route, text, size = text.length, blank = false) =>
-  route === 'chat' ? ''
+  route === 'chat' || route === 'held' ? ''
     : blank || (text.length > 0 && !text.trim()) ? 'A goal needs words: spaces alone cannot be sent.'
       : size > TEXT_LIMIT ? `${size - TEXT_LIMIT} over the ${TEXT_LIMIT}-character limit of a Factory goal. Shorten it to send.`
         : size >= TEXT_LIMIT - 200 ? `${size} of ${TEXT_LIMIT} characters.` : ''

@@ -1068,8 +1068,13 @@ export function createFactory(deps: FactoryDeps) {
     }
   }
 
+  // A card is answered at once but read on the next pass: until then the page must not ask for it again.
+  const cardNow = (card?: string) => {
+    const status = card ? deps.approve.status(card) : ''
+    return { card: status === 'pending' ? card : undefined, decided: status === 'approved' || status === 'denied' }
+  }
   const show = (r: Run) => ({
-    ...r, grant: r.grant && { until: r.grant.until }, stopped: stopped(r), tokensUsed: Object.values(r.tokens).reduce((a, b) => a + b, 0),
+    ...r, ...cardNow(r.card), items: r.items.map((i) => ({ ...i, ...cardNow(i.card) })), grant: r.grant && { until: r.grant.until }, stopped: stopped(r), tokensUsed: Object.values(r.tokens).reduce((a, b) => a + b, 0),
     scorecard: scorecard(r), journal: read(r).slice(-40),
   })
 

@@ -34,7 +34,7 @@ type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: 
 /** How a turn that Babysit or a routine started really ended. `retry`: nothing was wrong with the work, so ask again later. */
 export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean } {
   const { body } = sent
-  if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' }
+  if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.kind === 'not-started' }
   if (body.ended !== 'halted') return {}
   if (body.cancelled) return { error: 'You stopped the turn.' }
   return { error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }

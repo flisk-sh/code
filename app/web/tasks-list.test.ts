@@ -4,7 +4,7 @@ import { isoOrEmpty, renderTasks } from './panels.js'
 import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
-import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, repeatTasks, scheduleFields, similar, typedText } from './routines.js'
 import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
@@ -264,6 +264,23 @@ describe('repeat detection', () => {
     expect(findRepeat(prompts, { dismissed: [normalizePrompt('Summarize the open issues in this repo now')] })).toBeNull()
     expect(findRepeat(prompts, { routines: [{ prompt: 'summarize the open issues in this repo' }] })).toBeNull()
     expect(findRepeat(prompts, { dismissed: [normalizePrompt('Check the weather report for Ljubljana')] })).not.toBeNull()
+  })
+})
+
+describe('repeat tip ignores factory tasks', () => {
+  const ask = 'Summarize the open issues in this repo'
+  const mk = (title: string) => ({ title, goal: { text: ask } })
+  test('the helper drops factory and scheduled titles, keeps a person\'s own', () => {
+    const kept = repeatTasks([mk('[factory: goal] item'), mk('Run (scheduled)'), mk('Summarize issues'), mk('[factory'), { goal: { text: ask } }])
+    expect(kept.map((t) => t.title)).toEqual(['Summarize issues', '[factory', undefined])
+    const factory = [mk('[factory: a]'), mk('[factory: b]'), mk('[factory: c]')]
+    expect(findRepeat(repeatTasks(factory).map((t) => t.goal.text))).toBeNull()
+    expect(findRepeat(repeatTasks([mk('x'), mk('y'), mk('z')]).map((t) => t.goal.text))?.count).toBe(3)
+  })
+  test('useRepeat in Scheduled.tsx calls the helper', () => {
+    const src = readFileSync(new URL('../astryx/Scheduled.tsx', import.meta.url), 'utf8')
+    const body = src.slice(src.indexOf('export function useRepeat'), src.indexOf('const EVERY'))
+    expect(body).toContain('repeatTasks(rawTasks)')
   })
 })
 

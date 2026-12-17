@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -767,4 +767,18 @@ test('a flisk-code link only brings readable text: no hidden characters, no lead
   expect(fromLink('a b')).toBe('a\nb')
   expect(fromLink('x'.repeat(MESSAGE_LIMIT + 50)).length).toBe(MESSAGE_LIMIT)
   expect(fromLink(undefined)).toBe('')
+})
+
+describe('WorkLine names the call waiting for approval', () => {
+  test('WorkLine names the call waiting for approval: visible and screen reader text', () => {
+    const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 9 }], 1)
+    const text = liveLine([{ role: 'user', content: 'go' }], 1).text
+    expect(text).toMatch(/Thinking/)
+    const w = workText({ busy: true, ask: true, card, text })
+    expect(w.label).toBe('write_file NOTES.md')
+    expect(w.say).toBe('write_file NOTES.md')
+    expect(workText({ busy: true, ask: true, card, text: 'Read a.js' }).label).not.toContain('Read a.js')
+    expect(workText({ busy: true, ask: false, card, text }).label).toBe(text)
+    expect(workText({ busy: true, ask: true, card: null, text }).say).toBe(text)
+  })
 })

@@ -677,7 +677,7 @@ function Thread({ agent, onOpen, onPaste }) {
               return (
                 <>{lead}<div className={`fl-turnwrap${undo && !open ? ' has-undo' : ''}`} key={key}>
                   <Collapsible className="fl-turn" isOpen={open} onOpenChange={() => flip(key)} onKeyDown={escapeRow} trigger={
-                    <WorkLine rows={agent.rows} parts={calls} ask={ask} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
+                    <WorkLine rows={agent.rows} parts={calls} ask={ask} card={ask && isLast ? waiting : null} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
                   }>
                     {inside.map((r) => r.kind === 'tools'
                       ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
@@ -709,7 +709,7 @@ function Thread({ agent, onOpen, onPaste }) {
                     )}
                   </Collapsible>
                   {!open && undo}
-                  {isLast && <WorkSay rows={agent.rows} busy={live} />}
+                  {isLast && <WorkSay rows={agent.rows} busy={live} ask={ask} card={ask ? waiting : null} />}
                 </div></>
               )
             })()}

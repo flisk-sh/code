@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
 import { readFileSync } from 'node:fs'
-import { addFiles, clampDraft, overLimit, withFiles, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, draftIn, editDraft, overLimit, withFiles, DRAFT_CEILING, MESSAGE_LIMIT, NEW_DRAFT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -126,8 +126,29 @@ test('every composer write and input goes through the size gate', () => {
   expect(inputs.length).toBeGreaterThan(0)
   for (const tag of inputs) expect(tag).toContain('onPaste={(_e, text) => tooBig(text.length)}')
   expect(app).toContain("document.addEventListener('beforeinput', onBefore, true)")
-  expect(app).toContain('const setValue = useCallback((next) => setBox((v) => clampDraft(')
-  expect(app.match(/setBox\(/g)).toHaveLength(1)
+  expect(app).toContain('const setValue = useCallback((next) => editAt(slotNow.current, (cur) => ({ text: clampDraft(')
+  expect(app).not.toContain('setBox(')
+})
+
+const pic = { name: 'a.png', image: { name: 'a.png', mediaType: 'image/png', data: 'x' } } as never
+test('each task keeps its own draft, with its files, and New Task has its own', () => {
+  let d = editDraft({}, NEW_DRAFT, () => ({ text: 'ime test' }))
+  d = editDraft(d, '7', () => ({ text: 'for seven', files: [pic] }))
+  expect(draftIn(d, NEW_DRAFT)).toEqual({ text: 'ime test', files: [] })
+  expect(draftIn(d, '7').files).toHaveLength(1)
+  expect(draftIn(d, '8')).toEqual({ text: '', files: [] })
+  // sending from task 7 clears task 7 only
+  d = editDraft(d, '7', () => ({ text: '', files: [] }))
+  expect(d['7']).toBeUndefined()
+  expect(draftIn(d, NEW_DRAFT).text).toBe('ime test')
+  // the page: the box and the files come from the open task's slot, and every write and put-back goes to a slot
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain('const slot = agent.activeId ?? NEW_DRAFT')
+  expect(app).toContain('const value = draftIn(drafts, slot).text')
+  expect(app).toContain('const files = draftIn(drafts, slot).files')
+  expect(app).toContain('const mine = slot')
+  expect(app).not.toContain("const [files, setFiles] = useState([])")
+  expect(app).not.toContain("const [value, setBox] = useState('')")
 })
 
 // 'a' was submitted before 'b', and so on: the key says so.

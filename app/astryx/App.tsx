@@ -116,7 +116,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, imagesOf, overLimit, withFiles, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, draftIn, editDraft, imagesOf, overLimit, withFiles, MESSAGE_LIMIT, NEW_DRAFT } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -816,7 +816,7 @@ function usePrettify({ value, setValue, disabled }) {
   return { status, busy, canUndo, run, undo, forget }
 }
 
-function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
+function Composer({ agent, babysit, factory, slot, value, setValue, files, setFiles, editAt, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
@@ -840,7 +840,6 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
     else { setValue(e.key); setFilled(null) }
   }
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
-  const [files, setFiles] = useState([])
   const [refused, setRefused] = useState([])
   const [openModel, setOpenModel] = useState(0)
   const picker = useRef(null)
@@ -959,18 +958,20 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
         const command = modelCommand(text)
         if (command) return switchModel(command.target)
         const hadTask = agent.activeId != null
+        // The task this message was typed for. The person may open another one before a slow send comes back.
+        const mine = slot
         const message = withFiles(text, files)
         if (message.length > MESSAGE_LIMIT) {
           // After the composer has emptied itself, or the emptying would take the text back out.
           await null
-          setValue((v) => mergeDraft(v, text))
+          editAt(mine, (cur) => ({ text: clampDraft(mergeDraft(cur.text, text)) }))
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
         if (factory.cannot(message)) {
           await null
-          return setValue((v) => mergeDraft(v, text))
+          return editAt(mine, (cur) => ({ text: clampDraft(mergeDraft(cur.text, text)) }))
         }
-        setFiles([])
+        editAt(mine, () => ({ files: [] }))
         setRefused([])
         prettify.forget()
         // In a Factory mode the message is the run's goal (or the answer to its question), not a chat turn.
@@ -980,8 +981,7 @@ function Composer({ agent, babysit, factory, value, setValue, onOpenSettings, sk
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
         if (!ok && (!hadTask || taken === false) && text.trim() !== '') {
-          setValue((v) => mergeDraft(v, text))
-          setFiles(files)
+          editAt(mine, (cur) => ({ text: clampDraft(mergeDraft(cur.text, text)), files }))
         }
       }}
       placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
@@ -1581,8 +1581,16 @@ export function App() {
   const agent = useAgent()
   const toast = useToast()
   // Every write to the box goes through clampDraft, so nothing the app puts back can grow it past DRAFT_CEILING.
-  const [value, setBox] = useState('')
-  const setValue = useCallback((next) => setBox((v) => clampDraft(typeof next === 'function' ? next(v) : next)), [])
+  // One draft (text and attached files) per task, and one for New Task. The box shows the open task's draft; a send clears only that one.
+  const [drafts, setDrafts] = useState({})
+  const editAt = useCallback((id, change) => setDrafts((d) => editDraft(d, id, change)), [])
+  const slot = agent.activeId ?? NEW_DRAFT
+  const slotNow = useRef(slot)
+  slotNow.current = slot
+  const value = draftIn(drafts, slot).text
+  const files = draftIn(drafts, slot).files
+  const setValue = useCallback((next) => editAt(slotNow.current, (cur) => ({ text: clampDraft(typeof next === 'function' ? next(cur.text) : next) })), [editAt])
+  const setFiles = useCallback((next) => editAt(slotNow.current, (cur) => ({ files: typeof next === 'function' ? next(cur.files) : next })), [editAt])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
@@ -1775,7 +1783,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} slot={slot} value={value} setValue={setValue} files={files} setFiles={setFiles} editAt={editAt} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

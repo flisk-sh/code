@@ -21,13 +21,17 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
+    lockfile: false, needsPackages: false, installFails: false, installs: [] as string[],
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
   const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
-    if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses : w.itemPasses) ? ok() : no()
+    // A goal check that needs packages passes only after the install ran in the checkout.
+    if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses && (!w.needsPackages || w.installs.length > 0) : w.itemPasses) ? ok() : no()
+    if (argv[0] === 'bun') { w.installs.push(argv.join(' ')); return w.installFails ? { code: 1, out: '', err: 'network down' } : ok() }
+    if (argv[0] === 'git' && argv.includes('worktree') && argv.includes('add') && w.lockfile) { const at = argv.at(-2)!; mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'bun.lock'), '') }
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
     const line = a.join(' ')
     if (argv[0] === 'git') {
@@ -136,6 +140,31 @@ describe('factory runs (ADR-158)', () => {
     expect(t.w.cards[0].args).toMatchObject({ 'done when': 'check goal', 'checks that must pass': 'test' })
     expect(t.w.log).toEqual([expect.stringContaining('push git@github.com:o/r.git h2:refs/heads/claude/b2'), 'pr create', 'pr merge 7 --repo o/r --squash --match-head-commit h2'])
     expect(r.journal.map((j: any) => j.what)).toContain('verdict: pass')
+  })
+
+  test('the goal check installs locked packages without scripts, only when there is a lockfile', async () => {
+    const t = world({ lockfile: true, needsPackages: true })
+    await t.started()
+    await finish(t)
+    expect(t.w.installs).toEqual(['bun install --frozen-lockfile --ignore-scripts'])
+    expect(await t.get()).toMatchObject({ state: 'done', results: { g: 'pass' } })
+    // No lockfile: nothing is installed and the check behaves as it did.
+    const bare = world({ lockfile: false })
+    await bare.started()
+    await finish(bare)
+    expect(bare.w.installs).toEqual([])
+    expect(await bare.get()).toMatchObject({ state: 'done', results: { g: 'pass' } })
+  })
+
+  test('a failed install makes the goal check inconclusive and says why, never fail and never done', async () => {
+    const t = world({ lockfile: true, needsPackages: true, installFails: true })
+    await t.started()
+    await finish(t)
+    const r = await t.get()
+    expect(r.state).toBe('asking')
+    expect(r.results.g).toBe('inconclusive')
+    expect(r.why).toContain('could not be checked')
+    expect(r.why).toContain('network down')
   })
 
   test('nothing starts until the person plans it and approves the card', async () => {

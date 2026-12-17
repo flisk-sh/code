@@ -911,15 +911,24 @@ export function createFactory(deps: FactoryDeps) {
   async function finish(r: Run): Promise<void> {
     const dir = await checkout(r, await baseTip(r, deps.projectRoot), 'base')
     const got = []
+    const unfit = await install(r, dir)
     for (const p of r.predicates) {
-      const c = await check(r, p, dir)
+      const c = unfit ? { result: 'inconclusive' as Result, out: unfit } : await check(r, p, dir)
       r.results[p.id] = c.result
       journal(r, `goal predicate ${p.id}: ${c.result}`, `${p.argv.join(' ')}\n${c.out}`)
       got.push(c.result)
     }
     r.doneAt = now()
     if (got.every((x) => x === 'pass')) return halt(r, 'done', `every predicate passes on ${r.base}`)
+    if (unfit) return halt(r, 'asking', `the items are merged but the goal could not be checked: ${unfit}. Answer to plan again.`)
     halt(r, 'asking', `the items are merged but the goal is not met: ${r.predicates.filter((p) => r.results[p.id] !== 'pass').map((p) => p.id).join(', ')}. Answer to plan again.`)
+  }
+
+  /** The locked packages, without package scripts (prepare changes the shared git settings). '' when there is none to install or it worked, else why not. */
+  async function install(r: Run, dir: string): Promise<string> {
+    if (!existsSync(join(dir, 'bun.lock')) && !existsSync(join(dir, 'bun.lockb'))) return ''
+    const x = await sh(r, ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'], dir, { write: true, timeoutMs: 10 * 60_000, signal: aborter(r).signal })
+    return x.code === 0 ? '' : `installing the locked packages failed (${x.code === null ? 'it did not finish' : `exit ${x.code}`}): ${tail(`${x.out}\n${x.err}`).slice(-200)}`
   }
 
   async function step(r: Run): Promise<void> {

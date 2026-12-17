@@ -512,6 +512,14 @@ export function groupLine(parts, limit = 2, live = false) {
   return (text ? cap(text) : plural(parts.length, 'notice')) + (rest ? ` +${rest}` : '')
 }
 
+// The title of a group while a call waits for approval: the tool and its target, "write_file NOTES.md". Without a
+// waiting card, or one with nothing to name, the group keeps its usual line.
+export function waitingLine(card, fallback = '') {
+  if (!card?.tool) return fallback
+  const target = truncate(String(card.summary ?? '').split('\n')[0].trim(), 60)
+  return target ? `${card.tool} ${target}` : card.tool
+}
+
 // What needs the person, counted from calls (toolCalls output) and subagent rows. Header, group lines and the
 // announcer all read this. `ask`: a request waits. `quiet`: ms of silence. `lost`: the server does not answer.
 const WARN = { 'not-run': 'not run', 'timed-out': 'timed out', interrupted: 'interrupted', 'no-result': 'no result' }

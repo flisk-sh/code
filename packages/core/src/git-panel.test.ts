@@ -303,6 +303,11 @@ describe('loadGitPanel', () => {
     expect(calls.map((c) => c.sub)).toEqual(['status', 'branch', 'diff'])
   })
 
+  test('a refusal names the refused setting in the panel reason', async () => {
+    const { read } = fakeRead({ status: fail('refused: repo config sets core.fsmonitor') })
+    expect(await loadGitPanel(read)).toMatchObject({ ok: false, reason: 'status: refused: repo config sets core.fsmonitor' })
+  })
+
   test('a failed branch call is reported, and the diff read runs alongside it', async () => {
     const { read, calls } = fakeRead({ status: ok('## main\n'), branch: fail('refused: repo config') })
     const panel = await loadGitPanel(read)

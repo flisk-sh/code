@@ -66,6 +66,11 @@ export const GIT_UNAVAILABLE_TEXT = 'Git status is unavailable'
 // Maps raw git stderr to short human text. Never returns the raw reason.
 export function friendlyGitError(reason) {
   const r = text(reason).toLowerCase()
+  // A refused setting such as core.fsmonitor: name it, show no other part of the raw git text.
+  const found = text(reason)
+    .replace(/^\s*(diff|branch): /i, '')
+    .match(/\b((?:core|safe|protocol|status|gc|fetch|http|credential|include|url|user)\.[a-z][a-z0-9.-]*)/i)
+  if (found && !r.includes('not a git repository')) return { error: `Git refused the setting ${found[1]}`, hint: '' }
   if (r.includes('not a git repository')) return { error: NOT_REPO_TEXT, hint: NOT_REPO_HINT }
   if (r.includes('dubious ownership') || r.includes('permission denied')) return { error: 'Git cannot read this folder', hint: '' }
   return { error: GIT_UNAVAILABLE_TEXT, hint: '' }

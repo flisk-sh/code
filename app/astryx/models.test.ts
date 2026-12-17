@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
 import { readFileSync } from 'node:fs'
-import { addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -468,4 +468,33 @@ test('each task keeps its own draft: text and files are slots keyed by task, New
   expect(app).not.toMatch(/const \[files, setFiles\] = useState/)
   expect(app).not.toMatch(/const \[value, setBox\] = useState/)
   expect(app).toContain('setFiles([], at)')
+})
+
+test('draft images are not kept: the page saves text and a count, loads into empty slots, and says so', () => {
+  const pic = { name: 'a.png', image: 'x' } as never
+  const txt = (n: number) => ({ name: `f${n}.txt` }) as never
+  const all = writeDraft(writeDraft({}, draftKey('7'), { text: 'seven', files: [pic] }), draftKey(null), { text: 'new one' })
+  expect(draftsToStore(all)).toEqual({ '7': { text: 'seven', files: 1 }, new: { text: 'new one', files: 0 } })
+  // Five text files: the count is saved as it is, so the text is never refused.
+  expect(draftsToStore(writeDraft({}, draftKey('7'), { text: 'gamma', files: [1, 2, 3, 4, 5].map(txt) }))['7']).toEqual({ text: 'gamma', files: 5 })
+  // A stored draft fills an empty slot but never replaces what was typed before it arrived.
+  const back = withStored({ 'task:8': { text: 'typed', files: [] } }, { '7': { text: 'seven', files: 1 }, '8': { text: 'old', files: 0 }, new: { text: 'n', files: 0 } })
+  expect(readDraft(back, 'task:7')).toEqual({ text: 'seven', files: [], lost: 1 })
+  expect(readDraft(back, 'task:8').text).toBe('typed')
+  expect(readDraft(back, 'new')).toEqual({ text: 'n', files: [] })
+  // Load, then the first save: the stored count is saved again, not overwritten with 0, also for a draft with no text.
+  const loaded = withStored({}, { '7': { text: '', files: 2 }, '9': { text: 'nine', files: 1 } })
+  expect(draftsToStore(loaded)).toEqual({ '7': { text: '', files: 2 }, '9': { text: 'nine', files: 1 } })
+  expect(draftsToStore(withStored(loaded, draftsToStore(loaded)))).toEqual(draftsToStore(loaded))
+  // The notice ends when the text is emptied or files are attached again, not before.
+  expect(readDraft(writeDraft(loaded, 'task:9', { text: 'nine more' }), 'task:9').lost).toBe(1)
+  expect(readDraft(writeDraft(loaded, 'task:9', { text: '' }), 'task:9')).toEqual({ text: '', files: [] })
+  expect(readDraft(writeDraft(loaded, 'task:7', { files: [txt(1)] }), 'task:7').lost).toBeUndefined()
+  // The line is true for text files too.
+  expect(filesNotice(0, 0)).toBe('')
+  expect(filesNotice(1, 0)).toContain('images and files are not kept')
+  expect(filesNotice(0, 1)).toContain('not kept')
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain("keyFetch('/api/drafts'")
+  expect(app).toContain('filesNotice(files.length, lostImages)')
 })

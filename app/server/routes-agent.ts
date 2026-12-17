@@ -5,7 +5,8 @@
 import type { Outcome } from './threads'
 import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Effort } from '../../packages/core/src/policy'
 import type { ChecklistItem, Goal, GoalInput } from '../../packages/core/src/goal'
@@ -247,6 +248,59 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   const newId = deps.newId ?? randomUUID
   for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: t.mode ?? 'ask', turns: 0 })
 
+  // Message drafts (/api/drafts): the text in a task's box, kept in drafts.json beside the journal. The page's own
+  // storage is per port, and the app takes a new port on each start. Key 'new' is the box with no task open.
+  const draftFile = join(deps.journalDir, 'drafts.json')
+  type StoredDraft = { text: string; files: number }
+  const loadDrafts = (): Record<string, StoredDraft> => {
+    try {
+      const raw = JSON.parse(readFileSync(draftFile, 'utf8')) as unknown
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      const out: Record<string, StoredDraft> = {}
+      for (const [k, v] of Object.entries(raw)) {
+        const d = v as Partial<StoredDraft> | null
+        if (d && typeof d.text === 'string' && typeof d.files === 'number' && (d.text !== '' || d.files > 0)) out[k] = { text: d.text, files: d.files }
+      }
+      return out
+    } catch {
+      return {}
+    }
+  }
+  const saveDrafts = (all: Record<string, StoredDraft>) => {
+    try {
+      mkdirSync(deps.journalDir, { recursive: true })
+      const tmp = `${draftFile}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 })
+      renameSync(tmp, draftFile)
+    } catch (err) {
+      deps.log?.(`draft not saved: ${describeError(err)}`)
+    }
+  }
+  // `files` is only how many files or pictures were attached: they are not kept, and the page says so.
+  const setDraft = (key: string, text: string, files = 0) => {
+    const all = loadDrafts()
+    const old = all[key]
+    if (text === '' && files === 0 ? !old : old?.text === text && old.files === files) return
+    if (text === '' && files === 0) delete all[key]
+    else all[key] = { text, files }
+    saveDrafts(all)
+  }
+  async function draftsRoute(req: Request): Promise<Response> {
+    if (req.method === 'GET') {
+      const all = loadDrafts()
+      return json({ drafts: Object.fromEntries(Object.entries(all).filter(([k]) => k === 'new' || tasks.has(k))) })
+    }
+    if (req.method !== 'PUT') return notAllowed()
+    const body = await readJson(req)
+    if (typeof body.key !== 'string' || (body.key !== 'new' && !tasks.has(body.key))) throw new InputError('key must be new or a task id')
+    if (typeof body.text !== 'string') throw new InputError('text must be a string')
+    if (body.text.length > MAX_MESSAGE_CHARS * 2) throw new InputError('text is too long')
+    const files = body.files === undefined ? 0 : Number(body.files)
+    if (!Number.isInteger(files) || files < 0) throw new InputError('files must be a count')
+    setDraft(body.key, body.text, Math.min(files, 99))
+    return json({ ok: true })
+  }
+
   const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()), t.session.workRoot?.() ?? deps.projectRoot)
 
   function lookup(id: string): TaskRecord | null {
@@ -288,6 +342,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (kept) return json({ error: kept.error, code: 'worktree-kept' }, 409)
     task.session.remove?.()
     tasks.delete(task.id)
+    setDraft(task.id, '')
     return json({ ok: true })
   }
 
@@ -365,6 +420,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content, ...(looped ? { model: looped.note } : {}), ...(images.length ? { images } : {}) })
     if (task.goal.state === 'idle') setGoal(task, deps.goal.start(task.goal))
+    setDraft(task.id, '')
     task.turns++
     task.stopped = false
     task.failure = undefined
@@ -561,7 +617,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const picMatch = /^\/api\/tasks\/([^/]+)\/images\/([a-f0-9]{32})$/.exec(pathname)
     const markMatch = /^\/api\/tasks\/([^/]+)\/(fork|pin|open-folder)$/.exec(pathname)
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname)
-    const owned = pathname === '/api/tasks' || picMatch !== null || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo' || pathname === '/api/enhance'
+    const owned = pathname === '/api/tasks' || picMatch !== null || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo' || pathname === '/api/enhance' || pathname === '/api/drafts'
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
@@ -632,6 +688,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
+      if (pathname === '/api/drafts') return await draftsRoute(req)
       if (pathname === '/api/enhance') return await enhanceRoute(req)
       return await undoRoute(req, searchParams)
     } catch (err) {

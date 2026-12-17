@@ -590,9 +590,11 @@ test('a diff keeps the line numbers of the file on each side, and plain words st
 
 test('a group line names the first two different things done, "+N" for the rest, and notices are not counted', () => {
   const calls = (lines: string[]) => toolCalls(lines.map((text, i) => ({ key: `m-${i}`, text })))
-  expect(groupLine(calls(['Updated src/calm-working-thread.js +3', 'TaskStop x', 'Updated other.js +1']))).toBe('Edited calm-working-thread.js, stopped task +1')
+  expect(groupLine(calls(['Updated src/calm-working-thread.js +3', 'TaskStop x', 'Updated other.js +1']))).toBe('Edited 2 files, stopped task')
   expect(groupLine(calls(['Ran a', 'Ran b', 'Ran c', 'Read src/a.js']))).toBe('Ran 3 commands, read a.js')
   expect(groupLine(calls(['Read src/a.js']))).toBe('Read a.js')
+  expect(groupLine(calls(['Explored .', 'Read index.html']))).toBe('Explored the project, read index.html')
+  expect(groupLine(calls(['Wrote app.js +9', 'Wrote a.css +2', 'Wrote index.html +1', 'Ran node --check app.js']))).toBe('Wrote 3 files, ran a command')
   expect(groupLine(calls(['Explored foo', 'mcp__docs__search q', 'web_fetch https://x.dev/p', 'Skill pdf loaded']))).toBe('Searched for foo, used docs +2')
   expect(groupLine(calls(['Read a.js', 'Updated b.js +1']), 2, true)).toBe('Reading a.js, editing b.js')
   expect(groupLine(calls(['Read a.js', 'Not saved to disk: full']))).toBe('Read a.js')

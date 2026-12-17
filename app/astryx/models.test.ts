@@ -283,8 +283,8 @@ test('find-in-thread: matches stay readable in the dark theme, the count is anno
     const m = css.match(new RegExp(`data-astryx-scheme="dark"\\]::highlight\\(${name}\\) \\{ background: rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\)`))
     expect(m).not.toBeNull()
     const [r, g, b, a] = m!.slice(1).map(Number)
-    const bg = [r, g, b].map((v) => v * a + 38 * (1 - a)) // over the dark page, #262624
-    const ratio = (lum([250, 249, 245]) + 0.05) / (lum(bg) + 0.05) // body text is #faf9f5
+    const bg = [r, g, b].map((v) => v * a + 22 * (1 - a)) // over the dark page, #161616
+    const ratio = (lum([237, 237, 237]) + 0.05) / (lum(bg) + 0.05) // body text is #ededed
     expect(ratio).toBeGreaterThanOrEqual(4.5)
   }
   const find = await Bun.file(new URL('./Find.tsx', import.meta.url)).text()
@@ -307,17 +307,17 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
 
 test('task header folds Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
   const { topbarHidden, topbarItems } = await import('./topbar')
-  expect([1200, 990, 900, 800, 700, 500].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
+  expect([680, 650, 600, 560, 520, 400].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
   const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
   expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
   const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
   expect(app).not.toMatch(/shareTask|Sharing is not available|label="Share"/)
 })
 
-test('the turn keeps one order: actions, plan, files changed, then what waits for the person', async () => {
+test('the turn keeps one order: actions, the reply, files changed, plan, then what waits for the person', async () => {
   const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
   const at = (s: string) => app.indexOf(s)
-  const order = [at('<Steps key={r.key}'), at('>Plan</span>'), at('{files && (\n'), at('{waiting ? (')]
+  const order = [at('<Steps key={r.key}'), at('{turn.answer.map((row)'), at('{files && (\n'), at('>Plan</b>'), at('{waiting ? (')]
   expect(order.every((n) => n > 0)).toBe(true)
   expect(order).toEqual([...order].sort((a, b) => a - b))
 })

@@ -256,7 +256,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     <SideNav
       handleRef={handleRef}
       collapsible
-      resizable={{ defaultWidth: 320, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-5' }}
+      resizable={{ defaultWidth: 220, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-6' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
           <HStack gap={2} vAlign="center" className="fl-lights">
@@ -617,7 +617,7 @@ function Thread({ agent, onOpen, onPaste }) {
     )
   }
   // `foot` is the row of actions under a reply; the person's own message always carries one, shown on hover.
-  const show = (row, { running = false, foot } = {}) => {
+  const show = (row, { running = false, foot, latest = false } = {}) => {
     if (row.role === 'notice') return <ChatSystemMessage key={row.key}>{row.text}</ChatSystemMessage>
     if (row.role === 'assistant' && /^Interrupted: /.test(row.text)) {
       // A closed-app notice is a system line, not the assistant's words; once the task runs again it no longer holds.
@@ -633,7 +633,7 @@ function Thread({ agent, onOpen, onPaste }) {
       )
     }
     return (
-      <ChatMessage key={row.key} sender="assistant" className={foot ? 's20-message-has-row' : undefined} data-call={row.key} metadata={foot ?? (row.pinned ? actions(row, row.text) : undefined)}>
+      <ChatMessage key={row.key} sender="assistant" className={foot ? (latest ? 's20-message-has-row is-latest' : 's20-message-has-row') : undefined} data-call={row.key} metadata={foot ?? (row.pinned ? actions(row, row.text) : undefined)}>
         <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
           <Markdown density="compact">{row.text}</Markdown>
           {onPaste && shellLines(row.text).map((line, i) => (
@@ -663,61 +663,59 @@ function Thread({ agent, onOpen, onPaste }) {
               const live = isLast && busy
               const inside = rows.filter((r) => r.kind === 'tools' || (r.role === 'assistant' && !/^Interrupted: /.test(r.text)))
               const calls = inside.flatMap((r) => (r.parts ?? []).flatMap((p) => p.agents ?? [p]))
-              const plan = isLast && live ? agent.goal?.checklist ?? [] : []
+              const plan = isLast ? agent.goal?.checklist ?? [] : []
               const files = isLast && agent.changes && !agent.changes.empty ? agent.changes : null
-              const lead = rows.filter((r) => !inside.includes(r)).map((r) => show(r))
-              if (!calls.length && !live && !files && !plan.length) return <>{lead}{inside.map((r) => show(r))}</>
-              const key = `work:${turn.key}`
               const ask = live && !!waiting
               const alive = isLast && agent.working
-              const lastGroup = inside.findLast((r) => r.kind === 'tools')
-              // Undo sits after the closed header; an open turn has it once, in its changed-files row.
-              const undo = files && !live ? <Button label="Undo" variant="ghost" size="sm" className="fl-undo" onClick={agent.onUndo} /> : null
-              const open = opened[key] === true
+              // Only a group that nothing was said after may carry the waiting label: above newer words it reads out of order.
+              const lastGroup = inside.at(-1)?.kind === 'tools' ? inside.at(-1) : undefined
               return (
-                <>{lead}<div className={`fl-turnwrap${undo && !open ? ' has-undo' : ''}`} key={key}>
-                  <Collapsible className="fl-turn" isOpen={open} onOpenChange={() => flip(key)} onKeyDown={escapeRow} trigger={
-                    <WorkLine rows={agent.rows} parts={calls} ask={ask} card={ask && isLast ? waiting : null} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
-                  }>
-                    {inside.map((r) => r.kind === 'tools'
-                      ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
-                      : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
-                    {plan.length > 0 && (
-                      <Collapsible className="fl-step" isOpen={opened.plan === true} onOpenChange={() => flip('plan')} trigger={
-                        <span className="fl-line"><Mark state={plan.every((i) => i.done) ? 'done' : 'todo'} /><span className="fl-label">Plan</span><span className="fl-time">{plan.filter((i) => i.done).length} of {plan.length} done</span></span>
-                      }>
-                        <div className="fl-detail"><Checklist items={plan} busy={busy} counts={links.counts} /></div>
-                      </Collapsible>
-                    )}
-                    {files && (
-                      <Collapsible className="fl-step" isOpen={opened[''] === true} onOpenChange={() => flip('')} trigger={
-                        <span className="fl-line"><Icon icon={DocumentTextIcon} size="sm" /><span className="fl-label">{files.title}</span><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span></span>
-                      }>
-                        <div className="fl-detail"><Button label="Undo" variant="ghost" size="sm" icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} /></div>
+                <>
+                  {rows.filter((r) => !inside.includes(r)).map((r) => show(r))}
+                  {inside.length > 0 && (
+                    <div className="fl-turn" onKeyDown={escapeRow}>
+                      {inside.map((r) => r.kind === 'tools'
+                        ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
+                        : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
+                    </div>
+                  )}
+                  {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined, latest: isLast })}</Fragment>)}
+                  {files && (
+                    <Card variant="muted" padding={0} width="100%" className="fl-changes">
+                      <div className="fl-turn" onKeyDown={escapeRow}>
+                        <div className="fl-changes-head">
+                          <b>{files.title}</b><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span>
+                          <Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} />
+                        </div>
                         {files.files.map((f) => (
-                          <Collapsible key={f.path} className="fl-step fl-in" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
+                          <Collapsible key={f.path} className="fl-step" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
                             <span className="fl-line">
-                              <Icon icon={DocumentTextIcon} size="sm" />
+                              <FileMark path={f.path} />
                               <span className="fl-label">{f.path.startsWith('/') ? `…/${f.path.split('/').slice(-3).join('/')}` : f.path}</span>
-                              <span className="fl-pos">+{f.added}</span><span className="fl-neg">-{f.removed}</span>
+                              <span className="fl-time"><span className="fl-pos">+{f.added}</span> <span className="fl-neg">-{f.removed}</span></span>
                             </span>
                           }>
                             {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /></div>}
                           </Collapsible>
                         ))}
-                      </Collapsible>
-                    )}
-                  </Collapsible>
-                  {!open && undo}
+                      </div>
+                    </Card>
+                  )}
+                  {plan.length > 0 && (
+                    <div className="fl-plan">
+                      <div className="fl-plan-head"><b>Plan</b><span>{plan.filter((i) => i.done).length} of {plan.length}</span></div>
+                      <Checklist items={plan} busy={busy} counts={links.counts} />
+                    </div>
+                  )}
+                  {live && !waiting && <div className="fl-turn fl-working"><WorkLine rows={agent.rows} parts={calls} alive={alive} lost={agent.lost} /></div>}
                   {isLast && <WorkSay rows={agent.rows} busy={live} ask={ask} card={ask ? waiting : null} />}
-                </div></>
+                </>
               )
             })()}
-            {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined })}</Fragment>)}
           </Fragment>
         )
       })}
-      {/* Thread tail: the undo notice, then what waits for the person. The plan and the changed files are rows of the last turn. */}
+      {/* Thread tail: the undo notice, then what waits for the person. */}
       {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">

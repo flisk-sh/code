@@ -277,14 +277,42 @@ test('git errors map to friendly text, never raw stderr', () => {
 
 test('names the refused setting only', () => {
   const raw = "diff: fatal: bad config variable 'core.fsmonitor' in file '/Users/x/repo/.git/config' line 7 refused\nhint: see docs"
+  // Raw text is never shown, and a key is only read from Flisk Code's own sentence.
   const e = friendlyGitError(raw)
-  expect(e.error).toContain('core.fsmonitor')
-  for (const part of ['fatal', '/Users', 'hint', 'line 7', 'diff:']) expect(e.error + e.hint).not.toContain(part)
+  expect(e.error).toBe('Git status is unavailable')
   const v = buildGitPanelView({ ok: false, reason: raw, sensitive: [] })
-  expect(v.error).toContain('core.fsmonitor')
   expect(JSON.stringify(v)).not.toContain('/Users')
   expect(JSON.stringify(v)).not.toContain('fatal')
   const own = "fatal: detected dubious ownership in repository at '/srv/core.git'\nTo add an exception, set safe.directory /srv/core.git"
   expect(friendlyGitError(own).error).toBe('Git cannot read this folder')
   expect(friendlyGitError('fatal: refused in /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
+})
+
+test('says in plain words that Flisk Code refuses because of a setting, naming every key', () => {
+  const lfs = 'Git LFS filters run a program, so Flisk Code does not read git here. Git in a terminal still works.'
+  const remove = 'Remove the setting, or use git in a terminal.'
+  const cases: [string, string, string][] = [
+    ['refused: repo config sets filter.lfs', 'filter.lfs', lfs],
+    ['refused: repo config sets [include]', '[include]', remove],
+    ['refused: repo config sets gpg.program', 'gpg.program', remove],
+    ['refused: repo config sets diff.x.command', 'diff.x.command', remove],
+    ['refused: repo config sets core.sshcommand, filter.lfs', 'core.sshcommand, filter.lfs', lfs],
+    ['status: refused: repo config sets core.fsmonitor', 'core.fsmonitor', remove],
+    ['diff: refused: repo config sets filter.lfs, core.sshcommand', 'filter.lfs, core.sshcommand', lfs],
+    ['branch: refused: repo config sets gpg.program', 'gpg.program', remove],
+  ]
+  for (const [reason, keys, hint] of cases) {
+    const e = friendlyGitError(reason)
+    expect(e.error).toBe(`Git status is off: this repository sets ${keys}`)
+    expect(e.hint).toBe(hint)
+    expect(e.error).not.toContain('Git refused')
+    const v = buildGitPanelView({ ok: false, reason, sensitive: [] })
+    expect(v.error).toBe(e.error)
+    expect(v.hint).toBe(e.hint)
+  }
+  const p = buildGitPanelView({ ok: false, reason: 'fatal: refused in /home/core.fsmonitor/x', sensitive: [] })
+  expect(p.error).toBe('Git status is unavailable')
+  expect(JSON.stringify(p)).not.toContain('core.fsmonitor')
+  expect(JSON.stringify(p)).not.toContain('/home')
+  expect(friendlyGitError('refused: repo config sets /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
 })

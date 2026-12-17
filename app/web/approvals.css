@@ -2935,6 +2935,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-native nav[aria-label="Side navigation"] { container-type: inline-size; }
 @container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }
 
+.fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
+
 /* The approval page: the app's own tokens and shell (shell.css comes first), but a page that scrolls and a card that
    fits the native Mac view. No height limit and no overflow rule on anything that shows what is being approved. */
 html, body { height: auto; min-height: 100%; overflow: visible; }

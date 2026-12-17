@@ -2929,6 +2929,11 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-question { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.3)); border-radius: 12px; }
 /* A long answer option wraps instead of ending in an ellipsis: on a narrow window it is the whole answer. */
 .fl-question [role="group"] button, .fl-question [role="group"] button * { white-space: normal; text-overflow: clip; overflow: visible; height: auto; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+/* fl-native: in the Mac app with the sidebar closed the native Code | Browser switch covers about x 164 to 247, so the header's own 170px padding for the closed sidebar becomes 190px (the strip's 55px, this, and the title's own gap put it near x 258) (it replaces it, not stacks) and the title starts after it. The sidebar-open rules stay as they are. */
+.fl-native.fl-native-closed body .fl-main > :first-child { padding-left: 190px; }
+/* fl-native: a narrow sidebar shows no search field cut off at its edge. */
+.fl-native nav[aria-label="Side navigation"] { container-type: inline-size; }
+@container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }
 
 /* The approval page: the app's own tokens and shell (shell.css comes first), but a page that scrolls and a card that
    fits the native Mac view. No height limit and no overflow rule on anything that shows what is being approved. */

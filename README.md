@@ -441,7 +441,7 @@ Sponsors pay for the work behind Flisk: releases, the demo that must always run,
 
 ## 📝 License
 
-There is no license file in this repository yet, so no license is granted. Third-party notices are in [NOTICE.md](NOTICE.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+[MIT](LICENSE). Third-party notices are in [NOTICE.md](NOTICE.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 <!-- LINK GROUP -->
 

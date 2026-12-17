@@ -114,7 +114,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, draftKey, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, clampDraft, draftKey, draftsToStore, imagesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -814,7 +814,7 @@ function usePrettify({ value, setValue, disabled }) {
   return { status, busy, canUndo, run, undo, forget }
 }
 
-function Composer({ agent, babysit, factory, value, setValue, files, setFiles, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
+function Composer({ agent, babysit, factory, value, setValue, files, setFiles, lostImages, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
@@ -933,7 +933,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, o
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
-      drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
+      drawer={files.length || lostImages || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}
           {agent.interrupted && (
@@ -946,6 +946,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, o
           <HStack gap={1} wrap="wrap">
             {files.filter((f) => !f.image).map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </HStack>
+          {imagesNotice(files.length, lostImages) && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{imagesNotice(files.length, lostImages)}</Text>}
           {notes.length > 0 && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{notes.join(' ')}</Text>}
         </ChatComposerDrawer>
       ) : undefined}
@@ -1589,6 +1590,38 @@ export function App() {
   const files = readDraft(drafts, draftAt).files
   const setValue = useCallback((next, at = atNow.current) => setDrafts((all) => writeDraft(all, at, { text: clampDraft(typeof next === 'function' ? next(readDraft(all, at).text) : next) })), [])
   const setFiles = useCallback((next, at = atNow.current) => setDrafts((all) => writeDraft(all, at, { files: typeof next === 'function' ? next(readDraft(all, at).files) : next })), [])
+  // Drafts are also kept on the server (/api/drafts), so they survive a reload and an app restart. Pictures are not kept.
+  const [lostImages, setLostImages] = useState({})
+  const synced = useRef(false)
+  useEffect(() => {
+    let live = true
+    keyFetch('/api/drafts').then((r) => (r.ok ? r.json() : null)).then((body) => {
+      if (!live) return
+      const stored = body?.drafts ?? {}
+      synced.current = true
+      known.current = stored
+      setDrafts((all) => withStored(all, stored))
+      setLostImages(Object.fromEntries(Object.entries(stored).filter(([, d]) => d.images > 0).map(([id, d]) => [id === 'new' ? 'new' : `task:${id}`, d.images])))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
+  const known = useRef({})
+  useEffect(() => {
+    if (!synced.current) return
+    const now = draftsToStore(drafts)
+    const timer = setTimeout(() => {
+      const old = known.current
+      for (const id of new Set([...Object.keys(now), ...Object.keys(old)])) {
+        const next = now[id] ?? { text: '', images: 0 }
+        const was = old[id] ?? { text: '', images: 0 }
+        if (next.text === was.text && next.images === was.images) continue
+        if (next.text === '' && next.images === 0) setLostImages((l) => { const { [id === 'new' ? 'new' : `task:${id}`]: _gone, ...rest } = l; return rest })
+        keyFetch('/api/drafts', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: id, ...next }) }).catch(() => {})
+      }
+      known.current = now
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [drafts])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
@@ -1793,7 +1826,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={lostImages[draftAt] ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(v) => setValue(v)} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

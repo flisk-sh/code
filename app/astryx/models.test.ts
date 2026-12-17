@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
 import { readFileSync } from 'node:fs'
-import { addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { draftsToStore, imagesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -468,4 +468,21 @@ test('each task keeps its own draft: text and files are slots keyed by task, New
   expect(app).not.toMatch(/const \[files, setFiles\] = useState/)
   expect(app).not.toMatch(/const \[value, setBox\] = useState/)
   expect(app).toContain('setFiles([], at)')
+})
+
+test('draft images are not kept: the page saves text and a count, loads into empty slots, and says so', () => {
+  const pic = { name: 'a.png', image: 'x' } as never
+  const all = writeDraft(writeDraft({}, draftKey('7'), { text: 'seven', files: [pic] }), draftKey(null), { text: 'new one' })
+  expect(draftsToStore(all)).toEqual({ '7': { text: 'seven', images: 1 }, new: { text: 'new one', images: 0 } })
+  // A stored draft fills an empty slot but never replaces what was typed before it arrived.
+  const back = withStored({ 'task:8': { text: 'typed', files: [] } }, { '7': { text: 'seven', images: 1 }, '8': { text: 'old', images: 0 }, new: { text: 'n', images: 0 } })
+  expect(readDraft(back, 'task:7')).toEqual({ text: 'seven', files: [] })
+  expect(readDraft(back, 'task:8').text).toBe('typed')
+  expect(readDraft(back, 'new').text).toBe('n')
+  expect(imagesNotice(0, 0)).toBe('')
+  expect(imagesNotice(2, 0)).toContain('not kept')
+  expect(imagesNotice(0, 1)).toContain('Attached images are not kept')
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain("keyFetch('/api/drafts'")
+  expect(app).toContain('imagesNotice(files.length, lostImages)')
 })

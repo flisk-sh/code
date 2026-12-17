@@ -110,3 +110,30 @@ export function writeDraft(drafts: Drafts, key: string, patch: Partial<Draft>): 
   const { [key]: _old, ...rest } = drafts
   return next.text === '' && next.files.length === 0 ? rest : { ...rest, [key]: next }
 }
+
+// Drafts kept on the server (/api/drafts), so they survive a reload and an app restart. The server keys are 'new' and the task id.
+export type StoredDrafts = Record<string, { text: string; images: number }>
+export const serverKey = (key: string): string => key.replace(/^task:/, '')
+
+/** What to save for each slot: its text and how many pictures are attached (the pictures themselves are not kept). */
+export function draftsToStore(drafts: Drafts): StoredDrafts {
+  return Object.fromEntries(Object.entries(drafts).map(([k, d]) => [serverKey(k), { text: d.text, images: d.files.length }]))
+}
+
+/** Puts stored drafts under the slots that are still empty. Whatever was typed before they arrived stays. */
+export function withStored(drafts: Drafts, stored: StoredDrafts): Drafts {
+  const next = { ...drafts }
+  for (const [id, d] of Object.entries(stored)) {
+    const key = id === 'new' ? 'new' : `task:${id}`
+    if (next[key] && next[key]!.text !== '') continue
+    next[key] = { text: clampDraft(d.text), files: next[key]?.files ?? [] }
+  }
+  return next
+}
+
+/** The one line the composer shows when pictures are attached, or were on the draft before a reload. Empty: nothing to say. */
+export function imagesNotice(attached: number, lost: number): string {
+  if (attached > 0) return 'Attached images are not kept: after a reload or restart you will need to attach them again.'
+  if (lost > 0) return `This draft had ${lost === 1 ? 'an image' : `${lost} images`}. Attached images are not kept, so attach ${lost === 1 ? 'it' : 'them'} again.`
+  return ''
+}

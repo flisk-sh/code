@@ -1561,3 +1561,29 @@ test('a task whose approval card expired is "waiting for you" and says what was 
   expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ waiting: true, asked: 'Bash: git push origin main' })
   expect(mcpLine({ id: 't', goal: { text: 'x' }, waiting: true, asked: 'Bash: git push origin main' })).toContain('waiting for you: an approval card expired, not run: Bash: git push origin main')
 })
+
+describe('task draft', () => {
+  test('task draft survives restart, and is gone after send or task delete', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drafts-'))
+    try {
+      const first = setup({ journalDir: dir })
+      await first.call('/api/tasks', 'POST', { goal: goalBody })
+      await first.call('/api/tasks', 'POST', { goal: goalBody })
+      expect((await first.call('/api/drafts', 'PUT', { key: 'task-1', text: 'half a thought', images: 2 })).status).toBe(200)
+      await first.call('/api/drafts', 'PUT', { key: 'task-2', text: 'other' })
+      await first.call('/api/drafts', 'PUT', { key: 'new', text: 'fresh' })
+      expect((await first.call('/api/drafts', 'PUT', { key: 'nope', text: 'x' })).status).toBe(400)
+      // A new server on the same data, with the same tasks restored.
+      const again = setup({ journalDir: dir, restore: () => ['task-1', 'task-2'].map((id) => ({ id, goal: createGoal(goalBody), session: fakeSession(id) })) })
+      const got = await (await again.call('/api/drafts')).json()
+      expect(got.drafts).toEqual({ 'task-1': { text: 'half a thought', images: 2 }, 'task-2': { text: 'other', images: 0 }, new: { text: 'fresh', images: 0 } })
+      await again.call('/api/tasks/task-1/messages', 'POST', { content: 'sent' })
+      expect(Object.keys((await (await again.call('/api/drafts')).json()).drafts).sort()).toEqual(['new', 'task-2'])
+      expect((await again.call('/api/tasks/task-2', 'DELETE')).status).toBe(200)
+      expect(Object.keys((await (await again.call('/api/drafts')).json()).drafts)).toEqual(['new'])
+      expect(JSON.parse(readFileSync(join(dir, 'drafts.json'), 'utf8')).new.text).toBe('fresh')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

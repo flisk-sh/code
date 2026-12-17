@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -62,6 +62,12 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
     if (line.includes('rules/branches')) return ok('0')
+    if (/commits\/m1$/.test(line)) return ok(JSON.stringify({ parents: [{ sha: 'p1' }] }))
+    if (line.includes('commits/p1/')) {
+      if (w.parentRaw !== undefined) return typeof w.parentRaw === 'string' ? ok(w.parentRaw) : ok(JSON.stringify(w.parentRaw))
+      if (line.includes('/status')) return ok(JSON.stringify({ state: 'success', statuses: [] }))
+      return ok(JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: w.parent }] }))
+    }
     if (line.includes('check-runs')) {
       if (w.raw !== undefined) return typeof w.raw === 'string' ? ok(w.raw) : ok(JSON.stringify(w.raw))
       const page = Number(/&page=(\d+)/.exec(line)?.[1] ?? 1)
@@ -708,6 +714,34 @@ describe('factory runs (ADR-158)', () => {
     expect(r.items.find((i: any) => i.fix)).toMatchObject({ state: 'person', why: expect.stringContaining('still fails') })
     expect(merges(t.w.log)).toBe(2)
     expect(t.w.cards).toHaveLength(1)
+  })
+
+  test('a check that was already red on the parent of the merge commit adds no fix item', async () => {
+    const t = world({ main: 'failure', parent: 'failure' })
+    await t.started()
+    await t.tick(4)
+    await finish(t)
+    const r = await t.get()
+    expect(r.items.filter((i: any) => i.fix)).toHaveLength(0)
+    expect(r.items.some((i: any) => String(i.why).includes('already red'))).toBe(true)
+  })
+
+  test('a check that turned red with this merge adds one fix item', async () => {
+    const t = world({ main: 'failure', parent: 'success' })
+    await t.started()
+    await t.tick(4)
+    await finish(t)
+    expect((await t.get()).items.filter((i: any) => i.fix)).toHaveLength(1)
+  })
+
+  test('a parent that is cancelled or unreadable still adds the fix item', async () => {
+    for (const over of [{ parent: 'cancelled' }, { parentRaw: { message: 'Not Found' } }, { parentRaw: [] }]) {
+      const t = world({ main: 'failure', ...over })
+      await t.started()
+      await t.tick(4)
+      await finish(t)
+      expect((await t.get()).items.filter((i: any) => i.fix)).toHaveLength(1)
+    }
   })
 
   test('a limit on the verifier turn is waited out', async () => {

@@ -498,6 +498,21 @@ describe('astryx details panel', () => {
     expect(text).toContain('Answer Factory')
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Answer Factory/)
   })
+  test('QuestionCard offers Stop for a Factory run, and not for a chat question', async () => {
+    const { cardOf, askCardOf } = await import('../astryx/factory-steps')
+    const run = { id: 'r7', state: 'asking', questions: ['Which branch?'], choices: [] }
+    const calls: unknown[][] = []
+    const factory = { card: cardOf(run), run, picks: {}, error: '', pick: () => {}, answer: async () => true, answerWith: async () => true, act: async (...a: unknown[]) => { calls.push(a); return true } }
+    const html = await renderOf('Factory', 'QuestionCard', { factory, value: '', onType: () => {}, onSent: () => {} })
+    const buttons = html.match(/<button[^>]*>[\s\S]*?<\/button>/g)!.map((b) => words(b).trim())
+    expect(buttons).toContain('Stop')
+    expect(calls).toEqual([])
+    const chat = { card: askCardOf([{ kind: 'message', role: 'assistant', text: 'x' }]) }
+    expect(await renderOf('Factory', 'QuestionCard', { factory: chat, value: '', onType: () => {}, onSent: () => {} })).toBe('')
+    const noRun = { ...factory, run: undefined, recard: () => cardOf(run) }
+    const plain = await renderOf('Factory', 'QuestionCard', { factory: noRun, value: '', onType: () => {}, onSent: () => {} })
+    expect(plain.match(/<button[^>]*>[\s\S]*?<\/button>/g)!.map((b) => words(b).trim())).not.toContain('Stop')
+  })
   // The chat task's card (ADR-168): the same component, drawn from an ask block of the latest message.
   test('the chat question card draws the ask block as buttons and plain text, and is not the Factory card', async () => {
     const { askCardOf } = await import('../astryx/factory-steps')

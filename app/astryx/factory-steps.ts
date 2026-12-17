@@ -158,7 +158,8 @@ export const answerMessage = (card, typed = '') => {
 }
 
 /** The composer's words for an asking run: shorter when the card is on screen. */
-export const waitsOnCard = (run, card) => (card && run?.state === 'asking' ? 'Pick an answer or type your own.' : waitsOn(run))
+export const waitsOnCard = (run, card) =>
+  card && run?.state === 'asking' ? (card.items.some((x) => x.options.length > 0) ? 'Pick an answer or type your own.' : 'Type your answer.') : waitsOn(run)
 
 /** Remove fenced blocks labelled `factory` whose body is a JSON object with a `key` (the plan data), and with `goalLine`
  * the trailing `GOAL:` protocol line. Everything else, including an unclosed fence, stays as it was. */

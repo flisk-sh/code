@@ -165,10 +165,16 @@ describe('the composed answer', () => {
     expect([card(2).ready, card(2, { 0: 'yes' }).ready, card(2, { 0: 'yes', 1: 'no' }).ready, card(2, {}, 'x').ready, card(2, {}, '  ').ready]).toEqual([false, false, true, true, false])
   })
   test('the box says less while the card is on screen', () => {
-    const c = cardOf(asking(['A?']))
-    expect(waitsOnCard(asking(['A?']), c)).toBe('Pick an answer or type your own.')
+    const c = cardOf(asking(['A?'], [['a']]))
+    expect(waitsOnCard(asking(['A?'], [['a']]), c)).toBe('Pick an answer or type your own.')
     expect(waitsOnCard(asking(['A?']), null)).toBe('Factory has a question. Your next message answers it.')
     expect(waitsOnCard({ ...run, state: 'running' } as never, c)).toBe('')
+  })
+  test('no options: Type your answer.', () => {
+    const none = asking(['A?', 'B?'])
+    expect(waitsOnCard(none, cardOf(none))).toBe('Type your answer.')
+    const some = asking(['A?', 'B?'], [[], ['b']])
+    expect(waitsOnCard(some, cardOf(some))).toBe('Pick an answer or type your own.')
   })
 })
 

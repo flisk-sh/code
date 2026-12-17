@@ -184,6 +184,7 @@ export function QuestionCard({ factory, value, onType, onSent }) {
         ))}
         <HStack gap={1} vAlign="center" wrap="wrap">
           <Button label="or type your own answer below" size="sm" variant="ghost" onClick={onType} />
+          {factory.run && factory.act && !factory.run.stopped && <Button label="Stop" size="sm" variant="destructive" onClick={() => factory.act(factory.run.id, 'stop')} />}
           {!card.clickSends && <Button label={card.sendLabel} size="sm" variant="primary" isDisabled={!card.ready || !!sending} onClick={() => go(() => factory.answer(value).then((ok) => ok && onSent()))} />}
         </HStack>
         {factory.error && <Text type="supporting" color="error" role="alert">{factory.error}</Text>}

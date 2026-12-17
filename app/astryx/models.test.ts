@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
+import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
@@ -517,10 +518,7 @@ test('sidebar closed keeps the title clear of the switcher', async () => {
   expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
 })
 
-test('sidebarClosed tells the open sidebar from the closed strip', async () => {
-  ;(globalThis as any).window ??= {}
-  ;(globalThis as any).location ??= { search: '', hash: '', pathname: '/' }
-  const { sidebarClosed } = await import('./agent')
+test('sidebarClosed tells the open sidebar from the closed strip', () => {
   expect(sidebarClosed(327)).toBe(false)
   expect(sidebarClosed(55)).toBe(true)
   expect(sidebarClosed(0)).toBe(true)

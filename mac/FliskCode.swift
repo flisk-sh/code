@@ -169,9 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       guard let self, let view = self.approvalWeb, let content = self.window.contentView, let h = height as? Double, h > 0 else { return }
       let size = content.bounds.size
       let width = min(680, size.width - 32)
-      view.frame = NSRect(x: (size.width - width) / 2, y: 128, width: width, height: min(CGFloat(h), size.height - 200))
+      view.frame = NSRect(x: (size.width - width) / 2, y: 150, width: width, height: min(CGFloat(h), size.height - 222))
       // Only a number goes to the chat page: the room it keeps under the thread, so the card covers no row.
-      self.web?.evaluateJavaScript("document.documentElement.style.setProperty('--fl-approval-room', '\(Int(view.frame.height))px')")
+      self.web?.evaluateJavaScript("document.documentElement.style.setProperty('--fl-approval-room', '\(Int(view.frame.height) + 22)px')")
       view.isHidden = false
     }
   }
@@ -210,7 +210,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if defaults.string(forKey: "projectDir") != nil { startServer() }
   }
 
-  @objc func openApprovals() { placeApprovals() }
+  /** The card is usually on screen already, so its edge flashes: the click must never look dead. */
+  @objc func openApprovals() {
+    placeApprovals()
+    guard let layer = approvalWeb?.layer else { return }
+    let flash = CABasicAnimation(keyPath: "borderColor"), width = CABasicAnimation(keyPath: "borderWidth")
+    flash.fromValue = NSColor.controlAccentColor.cgColor; width.fromValue = 4
+    for a in [flash, width] { a.duration = 1.2; layer.add(a, forKey: a.keyPath) }
+  }
 
   // The page may ask for the approval card to be shown (the page never learns the link), and says whether messages wait.
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {

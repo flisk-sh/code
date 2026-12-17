@@ -104,6 +104,21 @@ export const Approval = memo(function Approval({ a, decide }) {
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState('')
   const box = useRef(null)
+  // The buttons stay in view, but a long card is approved only after its end was on screen: until then the first button goes there.
+  const end = useRef(null)
+  const foot = useRef(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const seen = new IntersectionObserver((all) => {
+      const e = all.at(-1)
+      const unread = !e.isIntersecting && e.boundingClientRect.top > 0
+      setMore(unread)
+      if (!unread) seen.disconnect()
+      // Text behind the buttons is not on screen yet.
+    }, { rootMargin: `0px 0px -${Math.max(0, foot.current.offsetHeight - 12)}px 0px` })
+    seen.observe(end.current)
+    return () => seen.disconnect()
+  }, [])
   const s = Math.ceil((Number(a.expiresAt) - now) / 1000)
   const lapsed = Number(a.expiresAt) > 0 && s <= 0
   const go = async (path, extra) => {
@@ -112,7 +127,8 @@ export const Approval = memo(function Approval({ a, decide }) {
     // The card stays on screen across refreshes, so a failed decision must leave it usable.
     if (await decide(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256, ...extra })) setBusy(false)
   }
-  const approve = () => go('/approve')
+  const toEnd = () => end.current?.scrollIntoView({ block: 'center' })
+  const approve = () => (more ? toEnd() : go('/approve'))
   const deny = () => (v.note && !asking ? setAsking(true) : go('/deny', { note: v.note ? note : undefined }))
   const press = (e) => {
     const k = keyAction(e, asking)
@@ -132,14 +148,17 @@ export const Approval = memo(function Approval({ a, decide }) {
           {v.lead ? <Banner status="warning" title={v.title} description={v.lead} collapsible={false} /> : <Text display="block" weight="semibold">{v.title}</Text>}
           {v.task && <Text type="supporting" color="secondary" display="block">Asked by the task: {v.task}</Text>}
           {body}
+          <div ref={end} />
+          <VStack ref={foot} gap={2} hAlign="stretch" className="ap-foot">
           <HStack gap={2} wrap="wrap">
-            <Button label={v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
-            {a.exact && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
+            <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
+            {a.exact && !more && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
             <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />
           </HStack>
           {asking && <TextArea label="Optional: tell it what to do instead" isLabelHidden placeholder="Optional: tell it what to do instead" rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
-          <Text type="supporting" color="secondary">{v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
+          <Text type="supporting" color="secondary">{more ? `${v.labels[0]} comes after the end of the text.` : v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
           <Text type="supporting" color={s <= 60 ? 'inherit' : 'secondary'} className={s <= 60 ? 'ap-late' : undefined}>{clock(s)}</Text>
+          </VStack>
         </VStack>
       </Card>
     </div>

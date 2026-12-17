@@ -251,7 +251,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   // Message drafts (/api/drafts): the text in a task's box, kept in drafts.json beside the journal. The page's own
   // storage is per port, and the app takes a new port on each start. Key 'new' is the box with no task open.
   const draftFile = join(deps.journalDir, 'drafts.json')
-  type StoredDraft = { text: string; images: number }
+  type StoredDraft = { text: string; files: number }
   const loadDrafts = (): Record<string, StoredDraft> => {
     try {
       const raw = JSON.parse(readFileSync(draftFile, 'utf8')) as unknown
@@ -259,7 +259,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const out: Record<string, StoredDraft> = {}
       for (const [k, v] of Object.entries(raw)) {
         const d = v as Partial<StoredDraft> | null
-        if (d && typeof d.text === 'string' && typeof d.images === 'number' && (d.text !== '' || d.images > 0)) out[k] = { text: d.text, images: d.images }
+        if (d && typeof d.text === 'string' && typeof d.files === 'number' && (d.text !== '' || d.files > 0)) out[k] = { text: d.text, files: d.files }
       }
       return out
     } catch {
@@ -276,13 +276,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       deps.log?.(`draft not saved: ${describeError(err)}`)
     }
   }
-  // `images` is only how many pictures were attached: their bytes are not kept, and the page says so.
-  const setDraft = (key: string, text: string, images = 0) => {
+  // `files` is only how many files or pictures were attached: they are not kept, and the page says so.
+  const setDraft = (key: string, text: string, files = 0) => {
     const all = loadDrafts()
     const old = all[key]
-    if (text === '' && images === 0 ? !old : old?.text === text && old.images === images) return
-    if (text === '' && images === 0) delete all[key]
-    else all[key] = { text, images }
+    if (text === '' && files === 0 ? !old : old?.text === text && old.files === files) return
+    if (text === '' && files === 0) delete all[key]
+    else all[key] = { text, files }
     saveDrafts(all)
   }
   async function draftsRoute(req: Request): Promise<Response> {
@@ -295,9 +295,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (typeof body.key !== 'string' || (body.key !== 'new' && !tasks.has(body.key))) throw new InputError('key must be new or a task id')
     if (typeof body.text !== 'string') throw new InputError('text must be a string')
     if (body.text.length > MAX_MESSAGE_CHARS * 2) throw new InputError('text is too long')
-    const images = body.images === undefined ? 0 : Number(body.images)
-    if (!Number.isInteger(images) || images < 0 || images > MAX_IMAGES) throw new InputError('images must be a small count')
-    setDraft(body.key, body.text, images)
+    const files = body.files === undefined ? 0 : Number(body.files)
+    if (!Number.isInteger(files) || files < 0) throw new InputError('files must be a count')
+    setDraft(body.key, body.text, Math.min(files, 99))
     return json({ ok: true })
   }
 

@@ -506,7 +506,10 @@ test('sidebar closed keeps the title clear of the switcher', async () => {
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
   expect(page).toContain("classList.toggle('fl-native-closed', right === 0)")
   // closed: the title starts after x 247
-  expect(css).toMatch(/\.fl-native\.fl-native-closed \.fl-topleft > \.fl-title \{ margin-left: 247px; \}/)
+  // it replaces the closed sidebar's 170px header padding (shell.css) instead of stacking a margin on it, and outranks that rule
+  expect(css).toContain('body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }')
+  expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 250px; \}/)
+  expect(css).not.toMatch(/fl-native-closed[^{]*\.fl-title[^{]*\{[^}]*margin-left/)
   // narrow sidebar: no search field
   expect(css).toMatch(/@container \(max-width: 250px\) \{[^}]*Search tasks[^}]*display: none/)
   // sidebar-open rules unchanged

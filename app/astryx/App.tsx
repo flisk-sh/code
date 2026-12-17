@@ -128,7 +128,7 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
-import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, stoppedNote, waitsOnAutopilot } from './factory-steps'
+import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -1734,7 +1734,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onChooseFolder={chooseFolder} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onChooseFolder={chooseFolder} onSkills={() => { const next = skillsClick(page); setPage(next.page); setSkillsOpen(next.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>

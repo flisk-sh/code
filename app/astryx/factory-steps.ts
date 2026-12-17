@@ -85,6 +85,10 @@ export const rovingNext = (key, at, count) =>
 export const PANEL_MIN_WINDOW = 900
 export const panelStartsOpen = (windowWidth) => windowWidth >= PANEL_MIN_WINDOW
 
+/** What the sidebar's Skills row does. The skill menu lives in the composer, which the Usage and Scheduled pages do not
+ * have: so it leaves the page (the composer shows) and opens the menu, and never leaves the menu set for a later composer. */
+export const skillsClick = (_page) => ({ page: null, skillsOpen: true })
+
 /** The sidebar row for a run that has no task yet: its goal, and what Factory is doing until the planning task appears. */
 export const planningRow = (run) => run ? { label: `Factory: ${run.goal.replace(/\s+/g, ' ').slice(0, 60)}`, detail: 'Reading the repository to write a plan' } : null
 

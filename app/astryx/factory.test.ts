@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, askCardOf, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -404,5 +404,16 @@ describe('the ask card of a chat task', () => {
       expect(answerMessage(askCardOf([said(ask(s))], {}, {}, ' my own ')!, ' my own ')).toBe('my own')
       expect(answerMessage(full, 'typed').length).toBeLessThanOrEqual(TEXT_LIMIT)
     }
+  })
+})
+
+describe('the sidebar Skills row', () => {
+  test('Skills on a page leaves it and opens the menu', () => {
+    for (const page of ['usage', 'scheduled', null]) expect(skillsClick(page)).toEqual({ page: null, skillsOpen: true })
+  })
+  test('the Skills row clears the page with it, so no menu is left set for a later composer', () => {
+    const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+    expect(app).toContain('const next = skillsClick(page); setPage(next.page); setSkillsOpen(next.skillsOpen)')
+    expect(app).not.toContain('onSkills={() => setSkillsOpen(true)}')
   })
 })

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var generation = 0  // a restart bumps it so the old child's late output is ignored
   var lifeline: Pipe?
   var unsent = false  // the page holds queued messages that a reload or restart would drop (ADR-142)
+  var linkPrompt: String?  // from a flisk-code:// link, waiting until the page can take it
 
   var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
 
@@ -25,6 +26,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     NSApp.appearance = NSAppearance(named: .darkAqua)
     buildMenu(); buildWindow()
     if defaults.string(forKey: "projectDir") == nil { chooseProject() } else { startServer() }
+  }
+
+  // MARK: links
+  /// flisk-code://new?q=<prompt>. Any page or app can open such a link, so the text only fills the message box of a
+  /// New Task: it is never sent, and nothing else is read from the link.
+  func application(_ a: NSApplication, open urls: [URL]) {
+    for u in urls where u.scheme == "flisk-code" {
+      guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.host == "new",
+            let q = c.queryItems?.first(where: { $0.name == "q" })?.value, !q.isEmpty else { continue }
+      linkPrompt = String(q.prefix(40000))
+    }
+    window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    deliverLink()
+  }
+
+  // When the app is only starting, the page is not there yet: it says "prefillReady" once it is.
+  func deliverLink() {
+    guard let q = linkPrompt, let w = web, w.url?.host == "127.0.0.1" else { return }
+    linkPrompt = nil
+    w.callAsyncJavaScript("if (!window.fliskPrefill) return false; window.fliskPrefill(q); return true", arguments: ["q": q], in: nil, in: .page) { [weak self] r in
+      if (try? r.get()) as? Bool != true, self?.linkPrompt == nil { self?.linkPrompt = q }
+    }
   }
 
   // MARK: server
@@ -223,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
     if message.name == "sidebar" { fitSwitcher(sidebarRight: CGFloat(message.body as? Double ?? 0)); return }
     if message.name == "chooseProject" { chooseProject(); return }
+    if message.name == "prefillReady" { deliverLink(); return }
     if message.name == "unsent" { unsent = message.body as? Bool ?? false } else { openApprovals() }
   }
 
@@ -287,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     cfg.userContentController.add(self, name: "chooseProject")
     cfg.userContentController.add(self, name: "unsent")
     cfg.userContentController.add(self, name: "sidebar")
+    cfg.userContentController.add(self, name: "prefillReady")
     cfg.userContentController.addUserScript(WKUserScript(source: "new ResizeObserver(() => { const s = document.querySelector('.fl-sidehead'); const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1; const r = s ? s.closest('nav,aside,[class*=SideNav]')?.getBoundingClientRect() : null; webkit.messageHandlers.sidebar.postMessage(r ? r.right * z : 0) }).observe(document.documentElement)", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]

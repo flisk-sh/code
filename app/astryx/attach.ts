@@ -30,6 +30,14 @@ export const withFiles = (message: string, files: readonly Attached[]): string =
 // Without a cap 30 pastes of 1000 words made every keystroke re-read and re-render a megabyte (WebKit: 265 ms a key).
 export const DRAFT_CEILING = MESSAGE_LIMIT * 2
 
+/**
+ * Text from a flisk-code://new?q= link. Any web page or app can make such a link, so it only ever fills the box: the
+ * person reads it and sends it. Control and invisible format characters go, so what is read is what is sent, and a
+ * leading / or ! is dropped, so a link cannot pre-type a command.
+ */
+export const fromLink = (text: unknown): string =>
+  typeof text !== 'string' ? '' : text.slice(0, MESSAGE_LIMIT * 2).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, '').replace(/^[\s/!]+/, '').slice(0, MESSAGE_LIMIT).trimEnd()
+
 /** Cuts text the app puts in the box itself at DRAFT_CEILING. */
 export const clampDraft = (text: string): string => (text.length > DRAFT_CEILING ? text.slice(0, DRAFT_CEILING) : text)
 

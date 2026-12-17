@@ -114,7 +114,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, draftKey, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, draftKey, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -1718,6 +1718,20 @@ export function App() {
     requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
   }
   useEffect(() => wireZoom(document), [])
+  // A flisk-code:// link (mac/FliskCode.swift) opens New Task with its text in the box. Nothing is sent.
+  const openLink = useRef(null)
+  openLink.current = (raw) => {
+    const text = fromLink(raw)
+    if (!text) return
+    newTask()
+    // What is already in the box stays; the link's text goes under it.
+    setValue((v) => (v.trim() ? `${v.trimEnd()}\n\n${text}` : text), draftKey(null))
+  }
+  useEffect(() => {
+    window.fliskPrefill = (text) => openLink.current(text)
+    window.webkit?.messageHandlers?.prefillReady?.postMessage(true)
+    return () => { delete window.fliskPrefill }
+  }, [])
   useEffect(() => {
     const onKey = (e) => {
       // Esc stops the running turn, but not while typing; a run that changed files asks first.

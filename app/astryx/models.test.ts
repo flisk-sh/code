@@ -498,3 +498,18 @@ test('draft images are not kept: the page saves text and a count, loads into emp
   expect(app).toContain("keyFetch('/api/drafts'")
   expect(app).toContain('filesNotice(files.length, lostImages)')
 })
+
+test('sidebar closed keeps the title clear of the switcher', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
+  // the page is marked only when the native sidebar handler exists
+  expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
+  expect(page).toContain("classList.toggle('fl-native-closed', right === 0)")
+  // closed: the title starts after x 247
+  expect(css).toMatch(/\.fl-native\.fl-native-closed \.fl-topleft > \.fl-title \{ margin-left: 247px; \}/)
+  // narrow sidebar: no search field
+  expect(css).toMatch(/@container \(max-width: 250px\) \{[^}]*Search tasks[^}]*display: none/)
+  // sidebar-open rules unchanged
+  expect(css).toContain('.fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }')
+  expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
+})

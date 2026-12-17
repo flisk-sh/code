@@ -28,6 +28,8 @@ const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 // The Mac app fits its Code | Browser switch before the sidebar's right edge, so it is told where that is (0: no sidebar).
 const nativeSidebar = (window as any).webkit?.messageHandlers?.sidebar
 if (nativeSidebar) {
+  // fl-native marks the Mac app; fl-native-closed adds the title's offset past the native switcher while the sidebar is closed.
+  document.documentElement.classList.add('fl-native')
   let sent = -1
   let queued = false
   const report = () => {
@@ -35,6 +37,7 @@ if (nativeSidebar) {
     const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
+    document.documentElement.classList.toggle('fl-native-closed', right === 0)
     if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
   }
   const soon = () => { if (!queued) { queued = true; requestAnimationFrame(report) } }

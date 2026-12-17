@@ -520,6 +520,16 @@ export function waitingLine(card, fallback = '') {
   return target ? `${card.tool} ${target}` : card.tool
 }
 
+// The two phrases of a turn's header line: `label` is drawn, `say` is read by a screen reader. While a call waits for
+// approval (`ask` and its `card`) both name that call, never Thinking or a finished step; else the live line `text`.
+export function workText({ busy = false, ask = false, card = null, text = '' } = {}) {
+  if (busy && ask && card?.tool) {
+    const line = waitingLine(card)
+    return { label: line, say: line }
+  }
+  return { label: text, say: text }
+}
+
 // What needs the person, counted from calls (toolCalls output) and subagent rows. Header, group lines and the
 // announcer all read this. `ask`: a request waits. `quiet`: ms of silence. `lost`: the server does not answer.
 const WARN = { 'not-run': 'not run', 'timed-out': 'timed out', interrupted: 'interrupted', 'no-result': 'no result' }

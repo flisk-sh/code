@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -756,5 +756,19 @@ describe('group title names the call waiting for approval', () => {
     const app = readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')
     expect(steps).toContain('ask && card ? waitingLine(card)')
     expect(app).toMatch(/<Steps [^\n]*card=\{ask && r === lastGroup \? waiting : null\}/)
+  })
+})
+
+describe('WorkLine names the call waiting for approval', () => {
+  test('WorkLine names the call waiting for approval: visible and screen reader text', () => {
+    const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 9 }], 1)
+    const text = liveLine([{ role: 'user', content: 'go' }], 1).text
+    expect(text).toMatch(/Thinking/)
+    const w = workText({ busy: true, ask: true, card, text })
+    expect(w.label).toBe('write_file NOTES.md')
+    expect(w.say).toBe('write_file NOTES.md')
+    expect(workText({ busy: true, ask: true, card, text: 'Read a.js' }).label).not.toContain('Read a.js')
+    expect(workText({ busy: true, ask: false, card, text }).label).toBe(text)
+    expect(workText({ busy: true, ask: true, card: null, text }).say).toBe(text)
   })
 })

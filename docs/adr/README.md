@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0165
+# ADR index: ADR-0101 to ADR-0169
 
 Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-12. The ADR files themselves are not edited by this index.
 
@@ -72,3 +72,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0166 | Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once | Proposed | [0166-per-turn-usage-and-token-ceilings.md](0166-per-turn-usage-and-token-ceilings.md) |
 | 0167 | A task whose approval card expired is waiting for you, and the next message asks that step again | Proposed | [0167-an-expired-approval-card-waits-for-the-person.md](0167-an-expired-approval-card-waits-for-the-person.md) |
 | 0168 | A chat task can ask with options: an `ask` block at the end of a message becomes a card | Proposed | [0168-chat-ask-block-becomes-a-question-card.md](0168-chat-ask-block-becomes-a-question-card.md) |
+| 0169 | The production line cap goes from 19500 to 21000 | Accepted by the owner | [0169-prod-loc-cap-21000.md](0169-prod-loc-cap-21000.md) |

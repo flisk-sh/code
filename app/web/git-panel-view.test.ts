@@ -284,4 +284,7 @@ test('names the refused setting only', () => {
   expect(v.error).toContain('core.fsmonitor')
   expect(JSON.stringify(v)).not.toContain('/Users')
   expect(JSON.stringify(v)).not.toContain('fatal')
+  const own = "fatal: detected dubious ownership in repository at '/srv/core.git'\nTo add an exception, set safe.directory /srv/core.git"
+  expect(friendlyGitError(own).error).toBe('Git cannot read this folder')
+  expect(friendlyGitError('fatal: refused in /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
 })

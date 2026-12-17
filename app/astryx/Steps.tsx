@@ -205,7 +205,7 @@ function Action({ call, busy, step, plan, ...on }) {
 // count and a chevron. It opens to one row per action (and per batch of subagents), each opening to its own detail.
 // Failed, refused, timed-out and waiting actions put a mark on the line, so they show without opening. One action
 // is its own row, with no line above it. `parts` are calls (toolCalls) and `{ agents }` batches, in the order they began.
-export function Steps({ parts, busy, alive, stepOf, plan, ask, run, ...on }) {
+export function Steps({ parts, busy, alive, stepOf, plan, ask, waiting, run, ...on }) {
   const item = (p) => (p.agents ? <li key={p.key} className="fl-act-item"><Agents agents={p.agents} alive={alive} run={run} {...on} /></li> : <Action key={p.key} call={p} busy={busy} step={stepOf?.(p.key) ?? -1} plan={plan} {...on} />)
   const flat = parts.flatMap((p) => p.agents ?? [p])
   const rows = <ol className="fl-chain" aria-label="Actions, in the order they ran">{parts.map(item)}</ol>
@@ -215,7 +215,7 @@ export function Steps({ parts, busy, alive, stepOf, plan, ask, run, ...on }) {
     <Collapsible className="fl-step fl-group" defaultIsOpen={false} trigger={
       <span className="fl-line">
         <Mark state={running ? 'running' : 'done'} />
-        <span className="fl-label">{groupLine(flat, 2, running)}</span>
+        <span className="fl-label">{groupLine(flat, 2, running, ask ? waiting : null)}</span>
         <Marks list={marks(attention(flat, { ask, alive }))} />
       </span>
     }>

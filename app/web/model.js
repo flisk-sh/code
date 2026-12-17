@@ -497,7 +497,9 @@ const cap = (t) => t.slice(0, 1).toUpperCase() + t.slice(1)
 
 // The one line a group of actions folds into: the first `limit` different things it did, in the order they began, and
 // "+N" for the rest. A group with an action still running speaks in the present. Notices are not counted.
-export function groupLine(parts, limit = 2, live = false) {
+export function groupLine(parts, limit = 2, live = false, waiting = null) {
+  // A group that waits for the person is named for the call it waits on, not for the first thing it did.
+  if (waiting?.tool) return truncate(`Waiting for your OK: ${waiting.tool}${waiting.summary ? ` ${waiting.summary}` : ''}`, 90)
   const said = new Map()
   let total = 0
   for (const p of parts) {

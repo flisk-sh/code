@@ -586,6 +586,17 @@ test('a diff keeps the line numbers of the file on each side, and plain words st
   expect([langOf('a/b.mjs'), langOf('README.MD'), langOf('Makefile')]).toEqual(['js', 'md', 'plaintext'])
 })
 
+test('group title names the call waiting for approval, and the page hands the card to the group', async () => {
+  const calls = toolCalls(['Read README.md', 'Read docs.md'].map((text, i) => ({ key: `m-${i}`, text })))
+  const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 5000 }], 1000)
+  expect(groupLine(calls, 2, true, card)).toBe('Waiting for your OK: write_file NOTES.md')
+  expect(groupLine(calls, 2, true)).toBe('Reading README.md, reading docs.md')
+  // The wiring: App gives Steps the waiting card, and Steps names the group from it only while it waits.
+  const { readFileSync } = await import('node:fs')
+  expect(readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')).toContain('ask={ask && r === lastGroup} waiting={waiting}')
+  expect(readFileSync(new URL('../astryx/Steps.tsx', import.meta.url), 'utf8')).toContain('groupLine(flat, 2, running, ask ? waiting : null)')
+})
+
 test('a group line names the first two different things done, "+N" for the rest, and notices are not counted', () => {
   const calls = (lines: string[]) => toolCalls(lines.map((text, i) => ({ key: `m-${i}`, text })))
   expect(groupLine(calls(['Updated src/calm-working-thread.js +3', 'TaskStop x', 'Updated other.js +1']))).toBe('Edited calm-working-thread.js, stopped task +1')

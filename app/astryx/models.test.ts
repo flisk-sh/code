@@ -504,15 +504,24 @@ test('sidebar closed keeps the title clear of the switcher', async () => {
   const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
   // the page is marked only when the native sidebar handler exists
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
-  expect(page).toContain("classList.toggle('fl-native-closed', right === 0)")
+  expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
   // closed: the title starts after x 247
   // it replaces the closed sidebar's 170px header padding (shell.css) instead of stacking a margin on it, and outranks that rule
   expect(css).toContain('body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }')
-  expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 250px; \}/)
+  expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 190px; \}/)
   expect(css).not.toMatch(/fl-native-closed[^{]*\.fl-title[^{]*\{[^}]*margin-left/)
   // narrow sidebar: no search field
   expect(css).toMatch(/@container \(max-width: 250px\) \{[^}]*Search tasks[^}]*display: none/)
   // sidebar-open rules unchanged
   expect(css).toContain('.fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }')
   expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
+})
+
+test('sidebarClosed tells the open sidebar from the closed strip', async () => {
+  ;(globalThis as any).window ??= {}
+  ;(globalThis as any).location ??= { search: '', hash: '', pathname: '/' }
+  const { sidebarClosed } = await import('./agent')
+  expect(sidebarClosed(327)).toBe(false)
+  expect(sidebarClosed(55)).toBe(true)
+  expect(sidebarClosed(0)).toBe(true)
 })

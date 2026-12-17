@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { readFileSync } from 'node:fs'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -740,5 +741,20 @@ describe('wasInterrupted', () => {
     expect(wasInterrupted([note, { role: 'user', content: 'Continue where you stopped.' }])).toBe(false)
     expect(wasInterrupted([{ role: 'assistant', content: 'Stopped by you.' }])).toBe(false)
     expect(wasInterrupted([])).toBe(false)
+  })
+})
+
+describe('group title names the call waiting for approval', () => {
+  test('group title names the call waiting for approval: tool and target', () => {
+    const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 9 }], 1)
+    expect(waitingLine(card, 'Read a.js')).toBe('write_file NOTES.md')
+    expect(waitingLine(null, 'Read a.js')).toBe('Read a.js')
+    expect(waitingLine({ tool: 'x', summary: 'a\nb' })).toBe('x a')
+  })
+  test('Steps and App pass the waiting card through', () => {
+    const steps = readFileSync(new URL('../astryx/Steps.tsx', import.meta.url), 'utf8')
+    const app = readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')
+    expect(steps).toContain('ask && card ? waitingLine(card)')
+    expect(app).toMatch(/<Steps [^\n]*card=\{ask && r === lastGroup \? waiting : null\}/)
   })
 })

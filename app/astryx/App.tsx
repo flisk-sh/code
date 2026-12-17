@@ -682,7 +682,7 @@ function Thread({ agent, onOpen, onPaste }) {
                     <WorkLine rows={agent.rows} parts={calls} ask={ask} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
                   }>
                     {inside.map((r) => r.kind === 'tools'
-                      ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} run={turn.key} {...on} />
+                      ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
                       : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
                     {plan.length > 0 && (
                       <Collapsible className="fl-step" isOpen={opened.plan === true} onOpenChange={() => flip('plan')} trigger={

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '@astryxdesign/core/Spinner'
 import { attention, duration, KEEP_COMMAND_MS, liveLine, liveWork, marks, workText } from '../web/model.js'
-import { Mark, Marks } from './Steps'
+import { Marks } from './Steps'
 
 function useNow() {
   const [now, setNow] = useState(Date.now())
@@ -26,29 +26,22 @@ function useHold(value, ms) {
   return shown
 }
 
-// The header of a turn, closed or open. While it works: the model's own words for what it does now (what the command
-// is for, "Reading a.js", the first clause of what it just said, else "Thinking"), the marks of what needs the person,
-// and the time since the question. Its accessible name stays "Working, expand" / "Worked for 3m 50s, expand": the
-// phrase is drawn, not read, here, because a live region inside a button is not announced. WorkSay reads it, outside.
-// Once it ends: "Worked for 3m 50s" with the same marks. `parts` are the turn's calls and subagents.
-export function WorkLine({ rows, parts, ask, card, alive, lost, busy, ms }) {
+// The line under a working turn, in the model's own words (command description, "Reading a.js", the first clause of
+// what it just said, else "Thinking"), with the marks of what needs the person and the time since the question. The
+// phrase is drawn, not read, here: WorkSay reads it. `parts` are the turn's calls and subagents.
+export function WorkLine({ rows, parts, alive, lost }) {
   const now = useNow()
   const { text } = liveLine(rows, now)
-  const work = workText({ busy, ask, card, text })
   const shown = useHold(text, 1500)
-  const label = work.label === text ? shown : work.label
   const { running, activeAt } = liveWork(rows)
   const since = rows.findLast((r) => r.role === 'user')?.at
-  const quiet = busy && !ask && !running.length && activeAt && now - activeAt > 60_000 ? now - activeAt : 0
-  const list = marks(attention(parts, { ask, alive, lost, quiet }), true)
-  const worked = ms ? `Worked for ${duration(ms)}` : 'Worked'
+  const quiet = !running.length && activeAt && now - activeAt > 60_000 ? now - activeAt : 0
   return (
     <span className="fl-line">
-      <span aria-hidden="true">{busy ? <Spinner size="sm" label="In progress" isLabelHidden /> : <Mark state="done" />}</span>
-      <span className="fl-sr">{busy ? (work.say === text ? 'Working, expand' : `${work.say}, expand`) : `${worked}, expand`}</span>
-      <span className="fl-label" title={busy ? work.label : undefined} aria-hidden="true">{busy ? label.slice(0, 120) : worked}</span>
-      <Marks list={list} />
-      {busy && since && <span className="fl-time" aria-hidden="true">{duration(now - since)}</span>}
+      <Spinner size="sm" label="In progress" isLabelHidden />
+      <span className="fl-label" title={shown} aria-hidden="true">{shown.slice(0, 120)}</span>
+      <Marks list={marks(attention(parts, { alive, lost, quiet }), true)} />
+      {since && <span className="fl-time" aria-hidden="true">{duration(now - since)}</span>}
     </span>
   )
 }

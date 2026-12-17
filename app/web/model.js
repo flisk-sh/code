@@ -467,7 +467,7 @@ export function stepGroups(calls) {
 const TOOL_NAME = /^(?:[a-z][a-z0-9]*(?:_+[A-Za-z0-9-]+)+|TaskStop|Workflow)$/
 const notice = (c) => c.status === 'complete' && !c.running && (c.name === 'Allowed' || (c.name === 'Skill' && / not loaded: /.test(c.target)) || (c.name === 'Other' && !TOOL_NAME.test(c.target.split(' ')[0])))
 const base = (path) => path.split('/').pop() || path
-const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', stopped: 'stopping', used: 'using' }
+const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', explored: 'exploring', stopped: 'stopping', used: 'using' }
 
 // One call, or one batch of subagents, in words: "edited a.js", and while it runs "editing a.js". Lower case.
 export function say(c, live = false) {
@@ -483,7 +483,7 @@ export function say(c, live = false) {
     : tool === 'Wrote' ? file('wrote')
     : tool === 'Updated' || tool === 'Edited' ? file('edited')
     : tool === 'Ran' ? 'ran a command'
-    : tool === 'Explored' ? `searched for ${truncate(arg, 40)}`
+    : tool === 'Explored' ? (arg === '.' ? 'explored the project' : `searched for ${truncate(arg, 40)}`)
     : tool === 'Skill' ? `loaded the ${arg.split(' ')[0]} skill`
     : tool === 'web_fetch' ? `fetched ${arg.replace(/^\w+:\/\//, '').split('/')[0] || 'a page'}`
     : tool === 'TaskStop' ? `stopped ${a}task`
@@ -496,7 +496,8 @@ export function say(c, live = false) {
 const cap = (t) => t.slice(0, 1).toUpperCase() + t.slice(1)
 
 // The one line a group of actions folds into: the first `limit` different things it did, in the order they began, and
-// "+N" for the rest. A group with an action still running speaks in the present. Notices are not counted.
+// "+N" for the rest. Several files written read as one count ("Wrote 3 files"). A group with an action still running
+// speaks in the present. Notices are not counted.
 export function groupLine(parts, limit = 2, live = false) {
   const said = new Map()
   let total = 0
@@ -504,11 +505,15 @@ export function groupLine(parts, limit = 2, live = false) {
     if (notice(p)) continue
     total++
     const t = say(p, live)
-    said.set(t, (said.get(t) ?? 0) + 1)
+    const verb = t.match(/^(wrote|edited|writing|editing) /)?.[1]
+    const e = said.get(verb ?? t) ?? { t, verb, n: 0, files: new Set() }
+    said.set(verb ?? t, e)
+    e.n++
+    if (verb) for (const f of String(p.target).split(', ')) e.files.add(f)
   }
-  const shown = [...said].slice(0, limit)
-  const rest = total - shown.reduce((n, [, k]) => n + k, 0)
-  const text = shown.map(([t, k]) => (k > 1 && /^(ran|running) a command$/.test(t) ? t.replace('a command', `${k} commands`) : t)).join(', ')
+  const shown = [...said.values()].slice(0, limit)
+  const rest = total - shown.reduce((n, e) => n + e.n, 0)
+  const text = shown.map((e) => (e.files.size > 1 ? `${e.verb} ${e.files.size} files` : e.n > 1 && /^(ran|running) a command$/.test(e.t) ? e.t.replace('a command', `${e.n} commands`) : e.t)).join(', ')
   return (text ? cap(text) : plural(parts.length, 'notice')) + (rest ? ` +${rest}` : '')
 }
 

@@ -7,28 +7,28 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--color-background-body); }
 
 [data-astryx-theme] {
-  --font-family-body: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-family-body: -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, system-ui, sans-serif;
   --font-family-heading: var(--font-family-body);
-  --color-background-body: #1f1e1d;
-  --color-background-card: #262624;
-  --color-background-surface: #30302e;
-  --color-background-muted: #30302e;
-  --color-background-popover: #30302e;
-  --color-border: rgba(222, 220, 209, 0.15);
-  --color-border-emphasized: #4a4944;
-  --color-overlay-hover: rgba(250, 249, 245, 0.05);
-  --color-overlay-pressed: rgba(250, 249, 245, 0.1);
-  --color-text-primary: #faf9f5;
-  --color-text-secondary: #b0aea5;
+  --color-background-body: #161616;
+  --color-background-card: #1e1e1e;
+  --color-background-surface: #232323;
+  --color-background-muted: #232323;
+  --color-background-popover: #2b2b2b;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-emphasized: #333333;
+  --color-overlay-hover: rgba(255, 255, 255, 0.05);
+  --color-overlay-pressed: rgba(255, 255, 255, 0.1);
+  --color-text-primary: #ededed;
+  --color-text-secondary: #9a9a9a;
   --color-text-warning: #e5a93d;
-  --color-text-accent: #faf9f5;
-  --color-accent: #d97757;
+  --color-text-accent: #ededed;
+  --color-accent: #3b9cff;
   --radius-container: 0.75rem;
   --radius-element: 0.5rem;
   --radius-chat: 1rem;
-  /* One type scale for the whole app, the Claude app look: 14px body, 13px small, headings only above that. */
-  --font-size-4xs: 9px; --font-size-3xs: 10px; --font-size-2xs: 11px; --font-size-xs: 12px; --font-size-sm: 13px;
-  --font-size-base: 14px; --font-size-lg: 16px; --font-size-xl: 19px; --font-size-2xl: 23px; --font-size-3xl: 26px;
+  /* One type scale for the whole app: 13px body, 12px small, headings only above that. */
+  --font-size-4xs: 9px; --font-size-3xs: 10px; --font-size-2xs: 11px; --font-size-xs: 12px; --font-size-sm: 12px;
+  --font-size-base: 13px; --font-size-lg: 15px; --font-size-xl: 18px; --font-size-2xl: 22px; --font-size-3xl: 26px;
   --font-size-4xl: 30px; --font-size-5xl: 36px;
 }
 
@@ -63,8 +63,8 @@ body { background: var(--color-background-body); }
 .fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
 button[aria-label="Collapse sidebar"], button[aria-label*="bottom" i] { display: none; }
 nav[aria-label="Side navigation"] * { min-width: 0; }
-nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 13px; font-weight: 500; }
-nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 13px; }
+nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
+nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 12px; }
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
 .fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-left: 17px; }
 .fl-task > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -72,7 +72,7 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-task.is-picked { background: color-mix(in srgb, var(--color-text-secondary) 22%, transparent); }
 
 /* Thread */
-.fl-main [role="log"] article { max-width: 100%; width: 100%; font-size: 1em; }
+.fl-main [role="log"] article { max-width: 100%; width: 100%; font-size: 0.95em; }
 .fl-main [role="log"] article > * { max-width: 100%; }
 .fl-main [role="log"] a { font-weight: 600; text-decoration: underline; color: inherit; }
 .fl-main .astryx-chat-message-list { padding-bottom: 0; margin-bottom: -40px; }
@@ -271,7 +271,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
   .wt-workin > span > span:nth-child(n+2) { display: none; }
   .wt-workin { width: 28px; padding: 0; justify-content: center; }
   .fl-mp-long { display: none; }
-  .fl-mp-short { display: inline-block; max-width: 72px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .fl-mp-short { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 }
 @container fl-foot (max-width: 519px) { .fl-mp-short { display: none; } }
 @container fl-foot (max-width: 459px) {
@@ -324,8 +324,8 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-when { margin-inline-start: 6px; font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
 .fl-asked .fl-actions:not(.is-held) { opacity: 0; }
 .fl-asked:hover .fl-actions, .fl-asked:focus-within .fl-actions { opacity: 1 !important; }
-/* Under a reply: shown on hover or keyboard focus, always where there is no hover (touch). */
-.s20-message-has-row .fl-actions:not(.is-held) { opacity: 0; transition: opacity 0.12s; }
+/* Under a reply: always under the latest one; older ones on hover or keyboard focus, always where there is no hover (touch). */
+.s20-message-has-row:not(.is-latest) .fl-actions:not(.is-held) { opacity: 0; transition: opacity 0.12s; }
 .s20-message-has-row:hover .fl-actions, .s20-message-has-row:focus-within .fl-actions { opacity: 1 !important; }
 @media (hover: none) { .s20-message-has-row .fl-actions { opacity: 1 !important; } }
 .fl-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--color-text-secondary); }
@@ -517,16 +517,13 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 /* Astryx lets the message list hang 40px under the composer; the composer here is opaque, so the last row (Now, Working, the plan) was cut off. */
 .astryx-chat-layout .astryx-chat-message-list { margin-bottom: 0 !important; }
 
-/* One calm container for the work of a turn (live or finished): header, then rows. One surface, border, radius and
-   padding; two sizes (13/12) and two weights (400, 600 on the header only). Nothing inside draws a box of its own. */
-.fl-turn { width:100%; min-width:0; box-sizing:border-box; border:1px solid var(--color-border); border-radius:12px; background:var(--color-background-card); color:var(--color-text-primary); font-size:13px; line-height:20px; font-weight:400; overflow:hidden; }
+/* The work of a turn: flat lines in the thread, no box. Two sizes (13/12). */
+.fl-turn { width:100%; min-width:0; box-sizing:border-box; container-type:inline-size; color:var(--color-text-primary); font-size:13px; line-height:20px; font-weight:400; }
 .fl-turn :is(button,input,summary) { font:inherit; color:inherit; }
-.fl-turn > button { display:flex; align-items:center; gap:8px; width:100%; min-height:36px; padding:8px 12px; border:0; background:none; text-align:start; font-weight:600; cursor:pointer; }
-.fl-turn > button:hover, .fl-turn .fl-row:hover { background:var(--color-overlay-hover); }
 .fl-turn :focus-visible { outline:2px solid var(--color-accent); outline-offset:-2px; }
-.fl-turn .fl-row { display:flex; align-items:center; gap:8px; min-height:32px; padding:6px 12px; border-top:1px solid var(--color-border); font-weight:400; }
-.fl-turn .fl-sub { padding-left:36px; border-top:0; }
-.fl-turn .fl-say { padding:8px 12px; border-top:1px solid var(--color-border); overflow-wrap:anywhere; }
+.fl-turn .fl-row { display:flex; align-items:center; gap:8px; min-height:28px; padding:2px 0; }
+.fl-turn .fl-sub { padding-left:20px; }
+.fl-turn .fl-say { padding:6px 0; overflow-wrap:anywhere; }
 .fl-turn .fl-label { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fl-turn .fl-more, .fl-turn .fl-time, .fl-turn .fl-flag, .fl-turn .fl-pos, .fl-turn .fl-neg, .fl-turn .fl-detail, .fl-turn .fl-detail button { font-size:12px; line-height:16px; font-weight:400; color:var(--color-text-secondary); }
 .fl-turn .fl-time { margin-inline-start:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -534,55 +531,50 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-turn .fl-ask { color:var(--color-text-warning, var(--color-text-secondary)); }
 .fl-turn .fl-pos { color:var(--color-success); }
 .fl-turn svg:not([width="0"]) { width:16px; height:16px; flex:none; color:var(--color-text-secondary); } /* not the 0x0 defs svg inside an Astryx Spinner, which resized draws a second ring */
-.fl-turn .fl-detail { padding:4px 12px 12px 36px; }
+.fl-turn .fl-detail { padding:4px 0 8px 20px; }
 .fl-turn .fl-detail :is(code,pre) { font:12px/16px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--color-text-primary); background:var(--color-background-surface); }
 .fl-turn .fl-detail button { background:none; border:0; padding:2px 6px; border-radius:6px; }
 .fl-turn .fl-detail button:hover { color:var(--color-text-primary); background:var(--color-overlay-hover); }
 @container (max-width:360px) { .fl-turn .fl-row { flex-wrap:wrap } .fl-turn .fl-time { margin-inline-start:24px } }
-/* The rest of the turn's look: a row is the trigger of its Collapsible, the detail is the content, so one rhythm. */
-.fl-turnwrap { position: relative; width: 100%; min-width: 0; container-type: inline-size; }
-.fl-turnwrap > .fl-undo { margin-top: 4px; }
-.fl-undo-row { padding: 4px 8px 0; }
-@container (min-width: 481px) { .fl-turnwrap.has-undo .fl-turn > button { padding-right: 84px; } .fl-turnwrap > .fl-undo { position: absolute; top: 4px; right: 36px; margin: 0; } }
-.fl-turn > button .fl-line { flex-wrap: wrap; row-gap: 0; }
-.fl-turn > button .fl-line > .fl-label { flex: 1 1 12ch; min-width: 12ch; }
-.fl-turn .fl-step > button, .fl-turn button.fl-agents { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin: 0; padding: 6px 12px; border: 0; border-top: 1px solid var(--color-border); border-radius: 0; background: none; font-size: 13px; line-height: 20px; font-weight: 400 !important; color: var(--color-text-primary); text-align: start; cursor: pointer; }
-.fl-turn .fl-step > button:hover, .fl-turn button.fl-agents:hover { background: var(--color-overlay-hover); }
-.fl-turn .fl-step > button > :first-child { flex: 1; min-width: 0; }
-.fl-turn .fl-step .fl-step > button { padding-left: 28px; }
-.fl-turn .fl-step .fl-step .fl-step > button { padding-left: 44px; }
-.fl-turn .fl-line { gap: 8px; font-size: 13px; line-height: 20px; color: var(--color-text-primary); width: 100%; }
-.fl-turn .fl-line .fl-label { flex: 0 1 auto; }
-.fl-turn > button .fl-line { font-weight: 600; }
-.fl-turn .fl-chain > li, .fl-turn .fl-todo li { min-width: 0; }
-.fl-turn .fl-todo { margin: 0; }
-.fl-turn .fl-todo li { padding: 4px 0; gap: 8px; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }
-.fl-turn .fl-todo li.is-now { color: var(--color-text-primary); }
-.fl-turn .fl-hint { margin: 0 0 4px; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
-.fl-turn .fl-detail .astryx-button { font-size: 12px !important; font-weight: 400 !important; }
-.fl-turn .fl-termblock { margin: 0; }
-.fl-turn .fl-detail .fl-term, .fl-turn .fl-detail .fl-term * { font-size: 12px !important; line-height: 16px !important; }
-.fl-turn .fl-detail .fl-term { color-scheme: inherit; background: var(--color-background-surface) !important; color: var(--color-text-primary); }
-.fl-turn .fl-agents .fl-more { flex: 0 1 auto; min-width: 0; }
-.fl-turn .fl-say :is(p, li, h1, h2, h3, h4, h5, h6) { font-size: 13px; line-height: 20px; font-weight: 400; }
-.fl-turn .fl-say strong, .fl-turn .fl-say b { font-weight: 400; }
+.fl-turn .fl-step > button, .fl-turn button.fl-agents { display:flex; align-items:center; gap:8px; width:100%; min-height:28px; margin:0; padding:3px 0; border:0; border-radius:6px; background:none; font-size:13px; line-height:20px; color:var(--color-text-secondary); text-align:start; cursor:pointer; }
+.fl-turn .fl-step > button:hover, .fl-turn button.fl-agents:hover, .fl-turn button.fl-row:hover { background:var(--color-overlay-hover); }
+.fl-turn .fl-step > button > :first-child { flex:0 1 auto; min-width:0; }
+.fl-turn .fl-group > button * { font-weight:600 !important; }
+.fl-turn .fl-step .fl-step > button { padding-left:20px; }
+.fl-turn .fl-step .fl-step .fl-step > button { padding-left:40px; }
+.fl-turn .fl-line { gap:8px; font-size:13px; line-height:20px; color:var(--color-text-secondary); width:100%; }
+.fl-turn .fl-chain > li, .fl-turn .fl-todo li { min-width:0; }
+.fl-turn .fl-hint { margin:0 0 4px; font-size:12px; line-height:16px; color:var(--color-text-secondary); }
+.fl-turn .fl-detail .astryx-button { font-size:12px !important; font-weight:400 !important; }
+.fl-turn .fl-termblock { margin:0; }
+.fl-turn .fl-detail .fl-term, .fl-turn .fl-detail .fl-term * { font-size:12px !important; line-height:16px !important; }
+.fl-turn .fl-detail .fl-term { color-scheme:inherit; background:var(--color-background-surface) !important; color:var(--color-text-primary); }
+.fl-turn .fl-agents .fl-more { flex:0 1 auto; min-width:0; white-space:nowrap; }
+.fl-turn .fl-agents .fl-label { flex:1 1 auto; }
+.fl-turn .fl-say :is(p, li, h1, h2, h3, h4, h5, h6) { font-size:13px; line-height:20px; }
+.fl-turn .fl-flag { flex:none; white-space:nowrap; }
+.fl-turn .s20-failed-block { padding:0; border:0; }
+.fl-turn .fl-diff { border:0; border-radius:0; margin:0; }
+.fl-turn .fl-detail .astryx-code-block { border:0; border-radius:0; }
+.fl-turn .fl-diff .fl-gap { font-size:12px; line-height:16px; }
+/* The changed files of the last turn: a card with its Undo, one row for each file. */
+.fl-changes { flex:none; overflow:hidden; border:1px solid var(--color-border); border-radius:12px; }
+.fl-turn .fl-group > button > .astryx-icon { transform:rotate(-90deg) !important; }
+.fl-turn .fl-group > button[aria-expanded="true"] > .astryx-icon { transform:none !important; }
+.fl-changes-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:40px; padding:4px 12px; border-bottom:1px solid var(--color-border); background:var(--color-background-card); }
+.fl-changes-head .fl-undo { margin-inline-start:auto; }
+.fl-changes .fl-turn .fl-step > button { padding:8px 12px; border-radius:0; color:var(--color-text-primary); }
+.fl-changes .fl-turn .fl-step > button > :first-child { flex:1; }
+.fl-changes .fl-turn .fl-step > button > .astryx-icon { display:none; }
+.fl-changes .fl-turn .fl-line { color:var(--color-text-primary); }
+.fl-changes .fl-turn .fl-detail { padding:0 12px 8px; }
+/* The plan under the last turn. */
+.fl-plan { padding:0 12px; font-size:13px; }
+.fl-plan-head { display:flex; justify-content:space-between; gap:12px; padding:4px 0; }
+.fl-plan-head span { color:var(--color-text-secondary); }
+
 /* Notices and the session line: one quiet 12px line, no card. */
 .fl-main .astryx-chat-system-message, .fl-main [class*="system-message"] { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
-.fl-turn > button > :first-child { flex: 1; min-width: 0; }
-.fl-turn .fl-flag { flex: none; white-space: nowrap; }
-.fl-turn .s20-failed-block { padding: 0; border: 0; }
-.fl-turn :is(b, strong) { font-weight: 400; }
-.fl-turn .fl-detail .astryx-code-block { border: 0; border-radius: 0; }
-.fl-turn .fl-more { white-space: nowrap; }
-.fl-turn .fl-agents .fl-label { flex: 1 1 auto; }
-.fl-turn .fl-diff { border: 0; border-radius: 0; margin: 0; }
-.fl-turn .fl-diff .fl-gap { font-size: 12px; line-height: 16px; }
-
-/* Rows of an open turn are children of its header: indented to the header's label, on one line rule each, no guide line. */
-.fl-turn .fl-step > button, .fl-turn button.fl-agents, .fl-turn .fl-row:not(.fl-sub), .fl-turn .fl-say { padding-left: 36px; }
-.fl-turn .fl-step .fl-step > button { padding-left: 52px; }
-.fl-turn .fl-step .fl-step .fl-step > button { padding-left: 68px; }
-.fl-turn .fl-step > button:hover, .fl-turn .fl-row:hover { background-color: var(--color-overlay-hover); }
 
 /* Goal card: later requests under the goal, in line with its label (ADR-149) */
 .fl-asks { list-style: none; margin: 0; padding: 0 0 0 32px; font-size: 13px; line-height: 20px; color: var(--color-text-secondary); }

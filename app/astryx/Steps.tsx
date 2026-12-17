@@ -214,7 +214,7 @@ export function Steps({ parts, busy, alive, stepOf, plan, ask, card = null, run,
   return (
     <Collapsible className="fl-step fl-group" defaultIsOpen={false} trigger={
       <span className="fl-line">
-        <Mark state={running ? 'running' : 'done'} />
+        {running && <Mark state="running" />}
         <span className="fl-label">{ask && card ? waitingLine(card) : groupLine(flat, 2, running)}</span>
         <Marks list={marks(attention(flat, { ask, alive }))} />
       </span>

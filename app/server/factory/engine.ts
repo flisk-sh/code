@@ -939,8 +939,18 @@ export function createFactory(deps: FactoryDeps) {
       return
     }
     i.failures = i.failures.filter((f) => !f.startsWith(MARK))
-    const bad = got.red[0]
     const age = now() - i.mergedAt!
+    // A check that was already red on the first parent of the merge commit did not turn red with this merge. A parent that is missing or unreadable counts as not red.
+    let before = new Set<string>()
+    if (got.red.length && !i.fix) {
+      try {
+        const c = await gh<any>(r, ['api', `repos/${r.repo}/commits/${i.mergeSha}`], 'reading the merge commit')
+        const parent = c && typeof c === 'object' && !Array.isArray(c) && Array.isArray(c.parents) ? c.parents[0]?.sha : undefined
+        if (typeof parent === 'string' && parent) before = new Set((await readBase(r, parent)).red)
+      } catch { before = new Set() }
+    }
+    const already = got.red.filter((n) => before.has(n))
+    const bad = i.fix ? got.red[0] : got.red.find((n) => !before.has(n))
     if (bad && i.fix) {
       r.followUps++
       return toPerson(r, i, `${bad} still fails on ${r.base} after the fix was merged`)
@@ -953,6 +963,7 @@ export function createFactory(deps: FactoryDeps) {
     } else if (age < 3 * 60_000 || (age < 60 * 60_000 && got.running.length)) return
     i.state = 'done'
     const notes = [
+      already.length ? `already red before this merge: ${already.join(', ')}` : '',
       got.notRun.length ? `not run (cancelled): ${got.notRun.join(', ')}` : '',
       got.running.length ? `still running after 60 minutes: ${got.running.join(', ')}` : '',
       got.cut ? 'not all checks were read (too many pages)' : '',

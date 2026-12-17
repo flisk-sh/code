@@ -304,11 +304,13 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
   expect(css.slice(css.indexOf('.fl-turn {'))).not.toMatch(/text-transform|box-shadow/)
 })
 
-test('task header folds Share, Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
+test('task header folds Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
   const { topbarHidden, topbarItems } = await import('./topbar')
   expect([1200, 990, 900, 800, 700, 500].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
-  const labels = topbarItems(3, { share() {}, report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
-  expect(labels).toEqual(['Share', 'Report a bug', 'Open in Finder / Terminal'])
+  const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
+  expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app).not.toMatch(/shareTask|Sharing is not available|label="Share"/)
 })
 
 test('the turn keeps one order: actions, plan, files changed, then what waits for the person', async () => {

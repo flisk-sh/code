@@ -61,6 +61,11 @@ export function similar(a, b) {
 // The prompt the person keeps asking, or null. `prompts` are the first messages of their tasks, oldest first.
 // It stays quiet when the group was dismissed (any dismissed key that is similar) or a routine already has it.
 // Returns { prompt: the latest wording, key: what to remember when dismissed, count }.
+// The first message of each task a person made. A task a routine made ends in "(scheduled)" and one Factory made starts
+// with "[factory:": neither is the person repeating themselves.
+export const repeatPrompts = (tasks) =>
+  tasks.filter((t) => !String(t.title).endsWith('(scheduled)') && !String(t.title).startsWith('[factory:')).map((t) => stripAttachments(t.goal?.text))
+
 export function findRepeat(prompts, { dismissed = [], routines = [], min = MIN_REPEATS } = {}) {
   const groups = []
   prompts.forEach((raw, index) => {

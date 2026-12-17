@@ -4,7 +4,7 @@ import { isoOrEmpty, renderTasks } from './panels.js'
 import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
-import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, repeatPrompts, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
 import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
@@ -236,6 +236,16 @@ describe('repeat detection', () => {
     expect(normalizePrompt('  Summarize   the OPEN issues, please!  ')).toBe('summarize the open issues please')
     expect(similar(normalizePrompt('Fix the build.'), normalizePrompt('fix the build'))).toBe(true)
     expect(similar('fix the build', 'write a poem about cats')).toBe(false)
+  })
+  test('repeat tip ignores factory tasks, and the page counts through that filter', async () => {
+    const task = (title: string) => ({ title, goal: { text: ask } })
+    const mine = [task('Summarize'), task('Summarize again'), task('Summarize once more')]
+    const factory = [task('[factory:r1:plan]'), task('[factory:r1:1:a]'), task('[factory:r1:1:b]')]
+    expect(findRepeat(repeatPrompts([...factory, task('Summarize'), task('Summarize 2')]))).toBeNull()
+    expect(findRepeat(repeatPrompts([...factory, ...mine]))?.count).toBe(3)
+    expect(repeatPrompts([task('Daily report (scheduled)'), ...mine])).toHaveLength(3)
+    const page = await Bun.file(new URL('../astryx/Scheduled.tsx', import.meta.url)).text()
+    expect(page).toContain('findRepeat(repeatPrompts(rawTasks), { dismissed, routines })')
   })
   test('three near-duplicates across tasks are a repeat; two are not', () => {
     expect(findRepeat([ask, ask])).toBeNull()

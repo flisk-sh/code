@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
 import { readFileSync } from 'node:fs'
-import { addFiles, clampDraft, overLimit, withFiles, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -126,8 +126,8 @@ test('every composer write and input goes through the size gate', () => {
   expect(inputs.length).toBeGreaterThan(0)
   for (const tag of inputs) expect(tag).toContain('onPaste={(_e, text) => tooBig(text.length)}')
   expect(app).toContain("document.addEventListener('beforeinput', onBefore, true)")
-  expect(app).toContain('const setValue = useCallback((next) => setBox((v) => clampDraft(')
-  expect(app.match(/setBox\(/g)).toHaveLength(1)
+  expect(app).toContain('writeDraft(all, at, { text: clampDraft(')
+  expect(app.match(/writeDraft\(all, at, \{ text:/g)).toHaveLength(1)
 })
 
 // 'a' was submitted before 'b', and so on: the key says so.
@@ -443,4 +443,27 @@ test('an image is what its first bytes say, not what its name says', async () =>
   expect(got.refused).toHaveLength(1)
   expect(got.refused[0]).toContain('fake.png is not really')
   expect(got.files.map((f: any) => [f.name, f.image.mediaType])).toEqual([['real.png', 'image/png'], ['photo.png', 'image/jpeg']])
+})
+
+test('each task keeps its own draft: text and files are slots keyed by task, New Task has its own', () => {
+  const pic = { name: 'a.png', image: { name: 'a.png', mediaType: 'image/png', base64: 'AA' } }
+  let all = writeDraft({}, draftKey(null), { text: 'new one' })
+  all = writeDraft(all, draftKey('7'), { text: 'seven', files: [pic] })
+  all = writeDraft(all, draftKey('8'), { text: 'eight' })
+  expect(readDraft(all, draftKey(null))).toEqual({ text: 'new one', files: [] })
+  expect(readDraft(all, draftKey('7'))).toEqual({ text: 'seven', files: [pic] })
+  expect(readDraft(all, draftKey('8')).files).toEqual([])
+  // Sending clears only the sending slot.
+  const sent = writeDraft(writeDraft(all, draftKey('7'), { text: '' }), draftKey('7'), { files: [] })
+  expect(readDraft(sent, draftKey('7'))).toEqual({ text: '', files: [] })
+  expect(readDraft(sent, draftKey('8')).text).toBe('eight')
+  expect(readDraft(sent, draftKey(null)).text).toBe('new one')
+  // The wiring: App.tsx keeps text and files in the keyed store, not in one shared useState each.
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain('readDraft(drafts, draftAt).text')
+  expect(app).toContain('readDraft(drafts, draftAt).files')
+  expect(app).toContain('writeDraft(all, at, { files:')
+  expect(app).not.toMatch(/const \[files, setFiles\] = useState/)
+  expect(app).not.toMatch(/const \[value, setBox\] = useState/)
+  expect(app).toContain('setFiles([], at)')
 })

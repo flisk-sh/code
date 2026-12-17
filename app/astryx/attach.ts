@@ -85,3 +85,20 @@ export async function addFiles(have: readonly Attached[], picked: readonly File[
   }
   return { files, refused }
 }
+
+// Each task keeps its own message draft with its attached files; New Task (no task open) has its own slot (issue 271).
+export type Draft = { text: string; files: Attached[] }
+export type Drafts = Record<string, Draft>
+const NO_DRAFT: Draft = { text: '', files: [] }
+
+/** The slot of a task, or of New Task when no task is open. */
+export const draftKey = (taskId: string | number | null | undefined): string => (taskId == null ? 'new' : `task:${taskId}`)
+
+export const readDraft = (drafts: Drafts, key: string): Draft => drafts[key] ?? NO_DRAFT
+
+/** A new store with `patch` applied to one slot only. An emptied slot is dropped. */
+export function writeDraft(drafts: Drafts, key: string, patch: Partial<Draft>): Drafts {
+  const next = { ...readDraft(drafts, key), ...patch }
+  const { [key]: _old, ...rest } = drafts
+  return next.text === '' && next.files.length === 0 ? rest : { ...rest, [key]: next }
+}

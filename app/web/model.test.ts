@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -757,6 +758,15 @@ describe('group title names the call waiting for approval', () => {
     expect(steps).toContain('ask && card ? waitingLine(card)')
     expect(app).toMatch(/<Steps [^\n]*card=\{ask && r === lastGroup \? waiting : null\}/)
   })
+})
+
+test('a flisk-code link only brings readable text: no hidden characters, no leading command', () => {
+  expect(fromLink('Fix this\r\n> text ‮ and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
+  expect(fromLink(' /compact')).toBe('compact')
+  expect(fromLink('! rm -rf .')).toBe('rm -rf .')
+  expect(fromLink('a b')).toBe('a\nb')
+  expect(fromLink('x'.repeat(MESSAGE_LIMIT + 50)).length).toBe(MESSAGE_LIMIT)
+  expect(fromLink(undefined)).toBe('')
 })
 
 describe('WorkLine names the call waiting for approval', () => {

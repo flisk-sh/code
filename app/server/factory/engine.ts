@@ -1103,6 +1103,13 @@ export function createFactory(deps: FactoryDeps) {
   /** Whether a message from outside the app may not reach this task. */
   function holds(taskId: string, agentKey: boolean): boolean { return !!holder(taskId, agentKey) }
 
+  /** The text for a message or mode change to a task of a run that is done or stopped, else null: the task is no ordinary task any more. */
+  function ended(taskId: string): string | null {
+    const gone = [...runs.values()].some((r) => (r.state === 'done' || r.state === 'stopped')
+      && (r.planTask === taskId || r.items.some((i) => i.task === taskId || i.reviewTask === taskId)))
+    return gone ? 'This Factory run has ended, so its task takes no more messages. Start a new goal to do more.' : null
+  }
+
   /** What to tell a sender that `holds` refuses when the run is planning or asking (the sender's tool adds "Not sent: "); else null. */
   function refusal(taskId: string, agentKey: boolean): string | null {
     const state = holder(taskId, agentKey)?.state
@@ -1218,7 +1225,7 @@ export function createFactory(deps: FactoryDeps) {
     }
   }
 
-  return { handle, tick, allows, holds, refusal, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
+  return { handle, tick, allows, holds, refusal, ended, settle: () => Promise.all([...turns.values()].map((t) => t.done)) }
 }
 
 const RED_MAIN = new Set(['failure', 'timed_out', 'startup_failure'])

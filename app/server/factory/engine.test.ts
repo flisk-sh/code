@@ -783,6 +783,48 @@ describe('factory runs (ADR-158)', () => {
     expect([t.factory().holds('t2', false), t.factory().holds('t2', true)]).toEqual([false, true])
   })
 
+  describe('a task of an ended run (#537)', () => {
+    const SAID = 'This Factory run has ended, so its task takes no more messages. Start a new goal to do more.'
+    test('the planning task of a finished run is refused', async () => {
+      const t = world()
+      await t.started()
+      const f = t.factory()
+      expect(f.ended((await t.get()).planTask)).toBeNull()
+      await finish(t)
+      const r = await t.get()
+      expect(r.state).toBe('done')
+      expect(f.ended(r.planTask)).toBe(SAID)
+      expect(f.ended('some-other-task')).toBeNull()
+    })
+    test('an item task of a stopped run is refused', async () => {
+      const t = world()
+      const id = await t.started()
+      await t.tick()
+      const task = (await t.get()).items[0].task
+      expect(task).toBeTruthy()
+      expect(t.factory().ended(task)).toBeNull()
+      await t.call(`/api/factory/${id}`, { do: 'stop' })
+      expect((await t.get()).state).toBe('stopped')
+      expect(t.factory().ended(task)).toBe(SAID)
+    })
+    test('a run read from disk after a restart is refused too', async () => {
+      const t = world()
+      await t.started()
+      await finish(t)
+      const plan = (await t.get()).planTask
+      t.restart()
+      expect(t.factory().ended(plan)).toBe(SAID)
+    })
+    test('a live run keeps its old answers', async () => {
+      const t = world()
+      await t.started()
+      await t.tick()
+      const f = t.factory()
+      expect(f.ended('t2')).toBeNull()
+      expect(f.holds('t2', false)).toBe(true)
+    })
+  })
+
   test('asking run refuses a message to its task and names the question card', async () => {
     const t = world()
     t.w.plan = { questions: ['Which database?'] }

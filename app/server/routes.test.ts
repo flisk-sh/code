@@ -586,6 +586,22 @@ test('the file log redacts secrets, is private, and rotates at the limit', async
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('a message or a mode change to a task of an ended Factory run is refused with 409 (#537)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-ended-'))
+  mkdirSync(join(dir, 'factory'))
+  writeFileSync(join(dir, 'factory', 'r1.json'), JSON.stringify({ id: 'r1', state: 'done', goal: 'g', planTask: 'plan-1', items: [{ id: 'i1', task: 'item-1', state: 'done', deps: [], files: [], predicates: [] }], journal: [] }))
+  const e = start(0, { keyPath, fetch: fakeFetch, dataDir: dir })
+  try {
+    const say = 'This Factory run has ended, so its task takes no more messages. Start a new goal to do more.'
+    for (const task of ['plan-1', 'item-1']) {
+      const m = await fetch(`${e.url}/api/tasks/${task}/messages`, { method: 'POST', headers: { authorization: `Bearer ${e.token}`, 'content-type': 'application/json', origin: e.url }, body: JSON.stringify({ content: 'hi' }) })
+      expect([m.status, ((await m.json()) as any).error]).toEqual([409, say])
+      const c = await fetch(`${e.url}/api/tasks/${task}/mode`, { method: 'POST', headers: { authorization: `Bearer ${e.token}`, 'content-type': 'application/json', origin: e.url }, body: JSON.stringify({ mode: 'autopilot' }) })
+      expect([c.status, ((await c.json()) as any).error]).toEqual([409, say])
+    }
+  } finally { e.server.stop(true) }
+})
+
 describe('the agent key (ADR-153)', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'fcr-api-'))
   const a = start(0, { keyPath, fetch: fakeFetch, dataDir, agentApi: true })

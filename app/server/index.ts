@@ -316,6 +316,8 @@ export function start(port = 0, deps: Deps = {}) {
       if (driven && req.method === 'POST') req = await api!.copilot(req)
       // While a Factory run works with a task, only the app writes to it (ADR-158).
       const to = req.method === 'POST' ? /^\/api\/tasks\/([\w-]+)\/messages$/.exec(pathname)?.[1] : undefined
+      const gone = req.method === 'POST' ? factory.ended(/^\/api\/tasks\/([\w-]+)\/(?:messages|mode)$/.exec(pathname)?.[1] ?? '') : null
+      if (gone) return json({ error: gone }, 409)
       if (to && factory.holds(to, !!driven)) return json({ error: factory.refusal(to, !!driven) ?? 'This task belongs to a running Factory run. Pause or stop the run first.' }, 409)
       // A turn waits for approval cards and a long run: Bun would close the quiet request after seconds.
       if (req.method === 'POST' && pathname.endsWith('/messages')) {

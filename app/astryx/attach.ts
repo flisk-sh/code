@@ -85,3 +85,21 @@ export async function addFiles(have: readonly Attached[], picked: readonly File[
   }
   return { files, refused }
 }
+
+/** The draft slot of the "New Task" box, before any task exists. */
+export const NEW_DRAFT = 'new'
+export type Draft = { text: string; files: Attached[] }
+const NO_DRAFT: Draft = { text: '', files: [] }
+
+/** The draft of one task (or of New Task), empty when nothing was typed or attached there. */
+export const draftIn = (drafts: Record<string, Draft>, id: string): Draft => drafts[id] ?? NO_DRAFT
+
+/** Changes one draft only. `change` gets the current draft and returns the parts to replace. An emptied draft is dropped. */
+export function editDraft(drafts: Record<string, Draft>, id: string, change: (cur: Draft) => Partial<Draft>): Record<string, Draft> {
+  const next = { ...draftIn(drafts, id), ...change(draftIn(drafts, id)) }
+  if (next.text === '' && next.files.length === 0) {
+    const { [id]: _gone, ...rest } = drafts
+    return rest
+  }
+  return { ...drafts, [id]: next }
+}

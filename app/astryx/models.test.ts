@@ -207,6 +207,18 @@ test('the Mac app is told while messages wait, and asks before it drops them', a
   for (const action of ['Quit', 'Restart', 'Choose Folder', 'Reload']) expect(app).toContain(`mayDropQueue("${action}")`)
 })
 
+// Open Workspace is the Mac app's Choose Project Folder: the page only asks, and the app runs the same guarded chooser.
+test('the Mac app opens the folder chooser from the sidebar row', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app, ui] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift'), read('./App.tsx')])
+  expect(page).toContain('messageHandlers?.chooseProject')
+  expect(app).toContain('userContentController.add(self, name: "chooseProject")')
+  expect(app).toMatch(/message\.name == "chooseProject" \{ chooseProject\(\); return \}/)
+  expect(app).toMatch(/@objc func chooseProject\(\) \{\n\s+guard mayDropQueue\("Choose Folder"\)/)
+  expect(ui).not.toContain('Open Workspace is not available yet')
+  expect(ui).toContain('onChooseFolder={chooseFolder}')
+})
+
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))

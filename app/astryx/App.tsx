@@ -111,7 +111,7 @@ import {
   WrenchScrewdriverIcon,
   BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
-import { useAgent, openApprovals, DEMO } from './agent'
+import { useAgent, openApprovals, chooseFolder, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
@@ -207,7 +207,8 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-function Rail({ agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+// onChooseFolder is the Mac app's folder chooser; a plain browser has none, so the Open Workspace row is not shown there.
+export function Rail({ agent, planning, onNewTask, onOpenKey, onChooseFolder = null, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
@@ -278,7 +279,7 @@ function Rail({ agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, on
       }>
       <SideNavSection title="Menu" isHeaderHidden>
         <SideNavItem label="New Task" icon={PlusCircleIcon} href="#" endContent={<Text type="supporting" color="secondary">⌘N</Text>} onClick={(e) => { e.preventDefault(); onNewTask() }} />
-        <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
+        {onChooseFolder && <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); onChooseFolder() }} />}
         <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); onSkills() }} />
         <SideNavItem label="Scheduled" icon={CalendarIcon} href="#" isSelected={scheduled} endContent={routineCount > 0 ? <Text type="supporting" color="secondary">{routineCount}</Text> : undefined} onClick={(e) => { e.preventDefault(); onScheduled() }} />
         <SideNavItem label="Usage" icon={ChartBarIcon} href="#" isSelected={usagePage} onClick={(e) => { e.preventDefault(); onUsage() }} />
@@ -1733,7 +1734,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onChooseFolder={chooseFolder} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>

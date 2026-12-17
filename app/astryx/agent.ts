@@ -20,6 +20,9 @@ const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-o
 // The Mac app shows the approvals page in a window of its own. This page never sees that link (ADR-105).
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
+// The same app's own folder chooser (Choose Project Folder), which asks first when messages wait. A browser has none.
+const nativeChooser = (window as any).webkit?.messageHandlers?.chooseProject
+export const chooseFolder = nativeChooser ? () => nativeChooser.postMessage('') : null
 // Its web view shows no leave-page prompt, so the app is told while messages wait, and asks itself (ADR-142).
 const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 

@@ -453,6 +453,20 @@ describe('astryx details panel', () => {
   const git = { branchLabel: 'main', rows: [{ key: 'README.md', path: 'README.md', statusLabel: 'M', conflicted: false }] }
   const base = { active: null, activeId: null, lost: false, goal: null, approvals: [], rawTasks: [], changes: null, git }
 
+  const railOf = (extra: Record<string, unknown>) =>
+    renderOf('App', 'Rail', { agent: { demo: true, tasks: [], rawTasks: [], status: {}, activeId: null }, planning: null, ...extra })
+  test('Rail Open Workspace opens the Mac folder chooser, and is not shown without one', async () => {
+    let asked = 0
+    const onChooseFolder = () => { asked++ }
+    const mac = await railOf({ onChooseFolder })
+    expect(mac).toContain('Open Workspace')
+    expect(mac).not.toContain('not available yet')
+    expect(asked).toBe(0)
+    const browser = await railOf({})
+    expect(browser).not.toContain('Open Workspace')
+    expect(browser).toContain('Skills')
+  })
+
   test('no task selected: working-tree changes only, no Goal, Progress or "this task"', async () => {
     const text = words(await render(base))
     expect(text).toContain('Working tree changes')

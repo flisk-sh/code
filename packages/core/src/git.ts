@@ -211,6 +211,10 @@ export function scanRepo(repo: string): Scan {
   return { refuse, sensitive }
 }
 
+// What stops a read. core.hooksPath alone does not: GUARD sets it to /dev/null on every call, so no hook runs, and a
+// package install sets it in a checkout (the engine passes it over for the same reason). Every other setting still does.
+const blocking = (scan: Scan): string[] => scan.refuse.filter((x) => x !== 'core.hookspath')
+
 export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
     const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -238,7 +242,7 @@ export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Reco
 // The name of every tracked file that differs from where the branch left `base`, unlisted ones too, so the page can
 // say how many it left out. Names only, never text, and not reachable from git_read. Null when it cannot be told.
 export async function changedNames(repo: string, base: string): Promise<string[] | null> {
-  if (scanRepo(repo).refuse.length || !REV.test(base) || base.startsWith('-')) return null
+  if (blocking(scanRepo(repo)).length || !REV.test(base) || base.startsWith('-')) return null
   const argv = [...GUARD, 'diff', '--no-ext-diff', '--no-textconv', '--merge-base', '--no-renames', '--name-only', '-z', '--end-of-options', base, '--']
   const r = await runGit(repo, argv, 10_000)
   return r.ok ? r.stdout.split('\0').filter(Boolean) : null
@@ -247,7 +251,8 @@ export async function changedNames(repo: string, base: string): Promise<string[]
 // Runs one read-only git call in repo. Scans the repo config first, every time.
 export async function gitRead(repo: string, call: ReadCall, timeoutMs = 10_000): Promise<GitReadResult> {
   const scan = scanRepo(repo)
-  if (scan.refuse.length) return { ok: false, reason: `refused: repo config sets ${scan.refuse.join(', ')}`, sensitive: scan.sensitive }
+  const refuse = blocking(scan)
+  if (refuse.length) return { ok: false, reason: `refused: repo config sets ${refuse.join(', ')}`, sensitive: scan.sensitive }
   const built = buildArgv(call)
   if (!built.ok) return { ok: false, reason: built.reason, sensitive: scan.sensitive }
   const r = await runGit(repo, built.argv, timeoutMs)

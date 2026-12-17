@@ -362,3 +362,33 @@ test('gitRead refuses a filter driver in a linked worktree config.worktree, mark
   if (!r.ok) expect(r.reason).toContain('filter.x')
   expect(existsSync(marker)).toBe(false)
 })
+
+test('git status works when core.hooksPath is the only refused setting, and no hook runs', async () => {
+  const dir = makeRepo()
+  const marker = join(dir, 'hook-ran')
+  mkdirSync(join(dir, '.githooks'))
+  const hook = join(dir, '.githooks', 'post-index-change')
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`)
+  chmodSync(hook, 0o755)
+  git(dir, 'config', 'core.hooksPath', '.githooks')
+  const stale = () => writeFileSync(join(dir, 'a.txt'), 'one\n') // new mtime, so a status that may lock rewrites the index
+  // The control: plain git with this config does run the hook, so the absence below proves something.
+  stale()
+  git(dir, 'status', '--porcelain')
+  expect(existsSync(marker)).toBe(true)
+  rmSync(marker)
+  stale()
+  expect(scanRepo(dir).refuse).toEqual(['core.hookspath'])
+  const r = await gitRead(dir, { sub: 'status', flags: ['--porcelain'] })
+  expect(r.ok).toBe(true)
+  expect(existsSync(marker)).toBe(false)
+  // Any other refused setting still stops the call, and the reason names it but not core.hooksPath.
+  git(dir, 'config', 'core.fsmonitor', `touch ${marker}`)
+  const mixed = await gitRead(dir, { sub: 'status', flags: ['--porcelain'] })
+  expect(mixed.ok).toBe(false)
+  if (!mixed.ok) {
+    expect(mixed.reason).toBe('refused: repo config sets core.fsmonitor')
+    expect(mixed.reason).not.toContain('hookspath')
+  }
+  expect(existsSync(marker)).toBe(false)
+})

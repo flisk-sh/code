@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BINARY_TEXT, buildGitPanelView, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
+import { BINARY_TEXT, buildGitPanelView, friendlyGitError, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
 import { ApiError } from './api.js'
 import { fetchGitPanel, GIT_ROUTE, mountGitPanel, refreshGitPanel } from './git-panel-mount.js'
 
@@ -273,4 +273,18 @@ test('git errors map to friendly text, never raw stderr', () => {
   const o = buildGitPanelView({ ok: false, reason: 'boom: fatal: weird', sensitive: [] })
   expect(o.error).toBe('Git status is unavailable')
   expect(JSON.stringify(o)).not.toContain('weird')
+})
+
+test('names the refused setting only', () => {
+  const raw = "diff: fatal: bad config variable 'core.fsmonitor' in file '/Users/x/repo/.git/config' line 7 refused\nhint: see docs"
+  const e = friendlyGitError(raw)
+  expect(e.error).toContain('core.fsmonitor')
+  for (const part of ['fatal', '/Users', 'hint', 'line 7', 'diff:']) expect(e.error + e.hint).not.toContain(part)
+  const v = buildGitPanelView({ ok: false, reason: raw, sensitive: [] })
+  expect(v.error).toContain('core.fsmonitor')
+  expect(JSON.stringify(v)).not.toContain('/Users')
+  expect(JSON.stringify(v)).not.toContain('fatal')
+  const own = "fatal: detected dubious ownership in repository at '/srv/core.git'\nTo add an exception, set safe.directory /srv/core.git"
+  expect(friendlyGitError(own).error).toBe('Git cannot read this folder')
+  expect(friendlyGitError('fatal: refused in /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
 })

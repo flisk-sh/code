@@ -778,3 +778,6 @@ export const resetsLong = (sec) => {
   const text = new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US' ? `${t.toLocaleDateString([], day)}, ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : t.toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' })
   return `Resets ${text.replace(/[\u202f\u00a0]/g, ' ')}`
 }
+
+// A closed sidebar is still a 48px strip, so its right edge is about 55, not 0; the open one is at least 220 wide.
+export const sidebarClosed = (right) => right < 120

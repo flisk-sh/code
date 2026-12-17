@@ -3,7 +3,7 @@
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -26,8 +26,6 @@ const nativeChooser = (window as any).webkit?.messageHandlers?.chooseProject
 export const chooseFolder = nativeChooser ? () => nativeChooser.postMessage('') : null
 const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 // The Mac app fits its Code | Browser switch before the sidebar's right edge, so it is told where that is (0: no sidebar).
-// A closed sidebar is still a 48px strip, so its right edge is about 55, not 0; the open one is at least 220 wide.
-export const sidebarClosed = (right: number) => right < 120
 const nativeSidebar = (window as any).webkit?.messageHandlers?.sidebar
 if (nativeSidebar) {
   // fl-native marks the Mac app; fl-native-closed adds the title's offset past the native switcher while the sidebar is closed.

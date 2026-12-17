@@ -119,7 +119,18 @@ describe('approval card', () => {
     expect(loc.hash).toBe('')
   })
 
-  test('no argument box is height-limited, so the buttons come after everything', () => {
+  test('the decision stays in view, and a long card is approved only after its end was on screen', () => {
+    const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
+    expect(own).toMatch(/\.ap-foot \{ position: sticky; bottom: 0;/)
+    const src = readFileSync(new URL('../astryx/approvals.tsx', import.meta.url), 'utf8')
+    // The button and Cmd+Enter share `approve`; the wider "for this task" choice is not offered before the end either.
+    expect(src).toContain("const approve = () => (more ? toEnd() : go('/approve'))")
+    expect(src).toContain('{a.exact && !more && <Button')
+    const out = html(bash({ command: 'ls' }))
+    expect(out.indexOf('ap-foot')).toBeGreaterThan(out.lastIndexOf('ap-code'))
+  })
+
+  test('no argument box is height-limited, so nothing to approve is cut', () => {
     const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
     expect(own).not.toMatch(/max-height|overflow:\s*(auto|hidden|scroll)/)
     expect(html(bash({ command: 'ls\n'.repeat(200) }))).not.toMatch(/max-?height/i)

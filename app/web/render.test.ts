@@ -436,7 +436,7 @@ describe('astryx details panel', () => {
     g.requestAnimationFrame ??= (fn: () => void) => setTimeout(fn, 0)
     try {
       const [mod, { createElement }, { renderToStaticMarkup }] = await Promise.all([
-        module === 'Factory' ? import('../astryx/Factory') : import('../astryx/App'),
+        module === 'Factory' ? import('../astryx/Factory') : module === 'Changes' ? import('../astryx/Changes') : import('../astryx/App'),
         import('react'),
         import('react-dom/server'),
       ])
@@ -476,6 +476,27 @@ describe('astryx details panel', () => {
     expect(text).not.toContain('Working tree changes')
     expect(text).toContain('No goal for this task.')
     expect(text).toContain('Nothing to show yet.')
+  })
+
+  test('Details and the Changes failure pane say Flisk Code refuses because of a setting, in the same words', async () => {
+    const { friendlyGitError } = await import('./git-panel-view.js')
+    for (const reason of ['refused: repo config sets filter.lfs', 'refused: repo config sets [include]', 'status: refused: repo config sets core.sshcommand, filter.lfs']) {
+      const { error, hint } = friendlyGitError(reason)
+      const details = words(await render({ ...base, git: { error, hint, rows: [] } }))
+      const pane = words(await renderOf('Changes', 'ChangesFailure', { reason, actions: null }))
+      for (const t of [details, pane]) {
+        expect(t).toContain(error)
+        expect(t).toContain(hint)
+        expect(t).not.toContain('Git refused')
+        expect(t).not.toContain('status:')
+      }
+    }
+    const lfs = words(await renderOf('Changes', 'ChangesFailure', { reason: 'refused: repo config sets filter.lfs', actions: null }))
+    expect(lfs).toContain('Git LFS filters run a program, so Flisk Code does not read git here. Git in a terminal still works.')
+    const raw = words(await renderOf('Changes', 'ChangesFailure', { reason: 'fatal: refused in /home/core.fsmonitor/x', actions: null }))
+    expect(raw).toContain('Git status is unavailable')
+    expect(raw).not.toContain('/home')
+    expect(raw).not.toContain('core.fsmonitor')
   })
 
   // The Factory question card (ADR-158): drawn from the run the way the app draws it.

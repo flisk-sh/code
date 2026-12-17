@@ -611,3 +611,5 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 /* fl-native: a narrow sidebar shows no search field cut off at its edge. */
 .fl-native nav[aria-label="Side navigation"] { container-type: inline-size; }
 @container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }
+
+.fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }

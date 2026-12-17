@@ -1281,7 +1281,9 @@ export function Details({ agent, factory, onOpen }) {
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
         <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
-        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
+        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? 'Git' : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
+        {git?.error && <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.error}</Text>}
+        {git?.error && git.hint ? <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.hint}</Text> : null}
         {prs.map((pr) => (
           <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}

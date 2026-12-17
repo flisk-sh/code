@@ -316,3 +316,23 @@ test('says in plain words that Flisk Code refuses because of a setting, naming e
   expect(JSON.stringify(p)).not.toContain('/home')
   expect(friendlyGitError('refused: repo config sets /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
 })
+
+test("Changes keeps Flisk Code's own sentences, says too large and refused keys in plain words, and hides raw git text", () => {
+  for (const s of ['This repository has no commits yet.', 'Open the repository root to see changes. This folder has no .git.', 'Open the repository root to see changes. git works on another folder here (core.worktree).']) {
+    expect(friendlyGitError(s)).toEqual({ error: s, hint: '' })
+    expect(friendlyGitError(`${s} in /home/x`).error).toBe('Git status is unavailable')
+  }
+  expect(friendlyGitError('Open the repository root to see changes.').error).toBe('Git status is unavailable')
+  for (const r of ['output too large', 'status: output too large', 'diff: output too large', 'branch: output too large']) {
+    expect(friendlyGitError(r).error).toContain('too many changes to show')
+  }
+  expect(friendlyGitError('fatal: output too large in /home/x').error).toBe('Git status is unavailable')
+  for (const k of ['filter.git-crypt-a/b', 'diff.my tool.command']) {
+    const e = friendlyGitError(`refused: repo config sets ${k}`)
+    expect(e.error).toContain('repository')
+    expect(e.error).not.toContain(k)
+    expect(e.hint).toBe('Remove the setting, or use git in a terminal.')
+  }
+  expect(friendlyGitError('x', 'request').error).toContain('Could not reach')
+  expect(friendlyGitError("fatal: bad object in '/Users/x/repo/.git/config'")).toEqual({ error: 'Git status is unavailable', hint: '' })
+})

@@ -451,3 +451,26 @@ describe('the Skills row', () => {
     for (const page of ['usage', 'scheduled', null]) expect(skillsClick(page)).toEqual({ page: null, skillsOpen: true })
   })
 })
+
+describe('Changes failure pane', () => {
+  test("says a failed request in plain words, apart from git reasons, and shows Flisk Code's sentences", async () => {
+    const g = globalThis as any
+    const saved = { document: g.document, Node: g.Node }
+    g.document = undefined
+    g.Node = undefined
+    try {
+      const [{ ChangesFailure }, { createElement }, { renderToStaticMarkup }] = await Promise.all([import('./Changes'), import('react'), import('react-dom/server')])
+      const show = (props: Record<string, unknown>) => renderToStaticMarkup(createElement(ChangesFailure as any, { actions: null, ...props })).replace(/<[^>]*>/g, '\n')
+      const req = show({ reason: 'fetch failed /home/x', request: true })
+      expect(req).toContain('Could not reach')
+      expect(req).not.toContain('/home')
+      expect(req).not.toContain('Git status is unavailable')
+      expect(show({ reason: 'This repository has no commits yet.' })).toContain('This repository has no commits yet.')
+      expect(show({ reason: 'status: output too large' })).toContain('too many changes to show')
+      expect(show({ reason: "fatal: x '/home/x/.git'" })).not.toContain('/home')
+    } finally {
+      g.document = saved.document
+      g.Node = saved.Node
+    }
+  })
+})

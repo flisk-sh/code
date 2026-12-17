@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -62,7 +62,13 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
     if (line.includes('rules/branches')) return ok('0')
-    if (line.includes('check-runs')) return ok(JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: w.main }] }))
+    if (line.includes('check-runs')) {
+      if (w.raw !== undefined) return typeof w.raw === 'string' ? ok(w.raw) : ok(JSON.stringify(w.raw))
+      const page = Number(/&page=(\d+)/.exec(line)?.[1] ?? 1)
+      if (w.page2) return ok(JSON.stringify({ total_count: 101, check_runs: page === 1 ? Array.from({ length: 100 }, (_, n) => ({ name: `c${n}`, status: 'completed', conclusion: 'success' })) : [{ name: 'late', status: 'completed', conclusion: w.page2 }] }))
+      return ok(JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: w.running ? 'in_progress' : 'completed', conclusion: w.running ? null : w.main }] }))
+    }
+    if (line.includes('/status')) return ok(JSON.stringify({ state: 'failure', statuses: w.statuses }))
     if (line.startsWith('issue list')) return ok(a.includes('--search') ? '[]' : JSON.stringify(w.issues))
     if (line.startsWith('issue create')) { w.log.push('issue create'); return ok() }
     return ok()
@@ -1349,4 +1355,49 @@ describe('goal check installs locked packages', () => {
     expect(t.w.installs).toEqual([])
     expect(await t.get()).toMatchObject({ state: 'done', results: { g: 'pass' } })
   })
+  describe('default branch read', () => {
+    const reasonOf = async (t: ReturnType<typeof world>) => (await t.get()).items.map((i: any) => i.why ?? '').join('\n')
+    test('a red commit status adds a fix item', async () => {
+      const t = world({ statuses: [{ context: 'ci/legacy', state: 'failure' }] })
+      await t.started()
+      await t.tick(5)
+      expect((await t.get()).items[0]).toMatchObject({ title: expect.stringContaining('Fix "ci/legacy" on main') })
+    })
+    test('a red check past the first page adds a fix item', async () => {
+      const t = world({ page2: 'failure' })
+      await t.started()
+      await t.tick(5)
+      expect((await t.get()).items[0]).toMatchObject({ title: expect.stringContaining('Fix "late" on main') })
+    })
+    for (const [name, raw] of [['[]', '[]'], ['null', 'null'], ['an error body', '{"message":"Bad credentials"}']] as const) {
+      test(`${name} is said in plain words, then handed to the person after three tries`, async () => {
+        const t = world({ raw })
+        await t.started()
+        await t.tick(8)
+        const r = await t.get()
+        const item = r.items.find((i: any) => i.state === 'person')!
+        expect(item.why).toContain('GitHub did not return the checks')
+        expect(item.why).toContain('gh auth status')
+        expect(item.why).not.toMatch(/TypeError|undefined|is not/)
+        if (name === 'an error body') expect(item.why).toContain('Bad credentials')
+      })
+    }
+    test('a cancelled check is named as not run and adds no fix item', async () => {
+      const t = world({ main: 'cancelled' })
+      await t.started()
+      await finish(t)
+      const r = await t.get()
+      expect(r.items.some((i: any) => i.fix)).toBe(false)
+      expect(await reasonOf(t)).toContain('not run (cancelled): test')
+    })
+    test('a check still running at the limit is named, not a plain merged', async () => {
+      const t = world({ running: true })
+      await t.started()
+      await t.tick(5)
+      t.w.clock += 61 * 60_000
+      await t.tick(2)
+      expect(await reasonOf(t)).toContain('still running after 60 minutes: test')
+    })
+  })
+
 })

@@ -890,22 +890,75 @@ export function createFactory(deps: FactoryDeps) {
     progress(r)
   }
 
+  // Every page of the merge commit's check runs and commit statuses. Throws a plain sentence when GitHub's answer is not what was asked for.
+  async function readBase(r: Run, sha: string): Promise<{ red: string[]; notRun: string[]; running: string[]; any: boolean; cut: boolean }> {
+    const out = { red: [] as string[], notRun: [] as string[], running: [] as string[], any: false, cut: false }
+    const ask = async (path: string, key: string): Promise<{ total_count?: number; list: any[] }> => {
+      const got = await gh<any>(r, ['api', `repos/${r.repo}/commits/${sha}${path}`], 'reading the merge commit')
+      if (!got || typeof got !== 'object' || Array.isArray(got) || !Array.isArray(got[key])) {
+        const said = got && typeof got === 'object' && !Array.isArray(got) && typeof got.message === 'string' ? `GitHub said: "${got.message.slice(0, 200)}"` : `GitHub answered ${tail(JSON.stringify(got) ?? 'nothing').slice(0, 80)}`
+        throw new UnreadableAnswer(`${said}`)
+      }
+      return { total_count: got.total_count, list: got[key] }
+    }
+    const PAGES = 10
+    for (let page = 1; ; page++) {
+      if (page > PAGES) { out.cut = true; break }
+      const got = await ask(`/check-runs?per_page=100&page=${page}`, 'check_runs')
+      for (const c of got.list as { name: string; status: string; conclusion: string | null }[]) {
+        out.any = true
+        if (RED_MAIN.has(c.conclusion ?? '')) out.red.push(c.name)
+        else if (c.conclusion === 'cancelled') out.notRun.push(c.name)
+        else if (c.status !== 'completed') out.running.push(c.name)
+      }
+      if (got.list.length < 100 || page * 100 >= (got.total_count ?? 0)) break
+    }
+    for (let page = 1; ; page++) {
+      if (page > PAGES) { out.cut = true; break }
+      const got = await ask(`/status?per_page=100&page=${page}`, 'statuses')
+      for (const c of got.list as { context: string; state: string }[]) {
+        out.any = true
+        if (c.state === 'failure' || c.state === 'error') out.red.push(c.context)
+        else if (c.state === 'pending') out.running.push(c.context)
+      }
+      if (got.list.length < 100) break
+    }
+    return out
+  }
+
   async function watchBase(r: Run, i: Item): Promise<void> {
-    const got = await gh<{ total_count: number; check_runs: { name: string; status: string; conclusion: string | null }[] }>(r, ['api', `repos/${r.repo}/commits/${i.mergeSha}/check-runs?per_page=100`], 'reading the merge commit')
-    const bad = got.check_runs.find((c) => RED_MAIN.has(c.conclusion ?? ''))
+    const MARK = 'GitHub did not return the checks'
+    let got: Awaited<ReturnType<typeof readBase>>
+    try { got = await readBase(r, i.mergeSha!) } catch (e) {
+      const m = (e as Error).message
+      const said = e instanceof UnreadableAnswer ? m : `GitHub said: "${tail(m.replace(/^reading the merge commit failed: /, '')).slice(0, 200)}"`
+      const why = `${MARK} of the merge commit of ${i.title}. ${said}. Run gh auth status to see whether gh is signed in.`
+      i.failures.push(why)
+      const row = i.failures.slice(-3)
+      if (row.length === 3 && row.every((f) => f.startsWith(MARK))) return toPerson(r, i, why)
+      return
+    }
+    i.failures = i.failures.filter((f) => !f.startsWith(MARK))
+    const bad = got.red[0]
     const age = now() - i.mergedAt!
     if (bad && i.fix) {
       r.followUps++
-      return toPerson(r, i, `${bad.name} still fails on ${r.base} after the fix was merged`)
+      return toPerson(r, i, `${bad} still fails on ${r.base} after the fix was merged`)
     }
     if (bad) {
       r.followUps++
-      r.items.unshift({ id: nextId(r, 'fix'), title: `Fix "${bad.name}" on ${r.base} after ${i.title}`, what: `The check "${bad.name}" fails on ${r.base} at ${i.mergeSha}, after pull request ${i.url}. Find why and fix it forward.`, deps: [], files: i.files, predicates: i.predicates, state: 'ready', attempts: 0, turns: 0, failures: [], fix: true })
-      journal(r, 'red after merge', bad.name, i)
+      r.items.unshift({ id: nextId(r, 'fix'), title: `Fix "${bad}" on ${r.base} after ${i.title}`, what: `The check "${bad}" fails on ${r.base} at ${i.mergeSha}, after pull request ${i.url}. Find why and fix it forward.`, deps: [], files: i.files, predicates: i.predicates, state: 'ready', attempts: 0, turns: 0, failures: [], fix: true })
+      journal(r, 'red after merge', bad, i)
       tell(r, `${r.base} is red after ${i.title}`)
-    } else if (age < 3 * 60_000 || (age < 60 * 60_000 && got.check_runs.some((c) => c.status !== 'completed'))) return
+    } else if (age < 3 * 60_000 || (age < 60 * 60_000 && got.running.length)) return
     i.state = 'done'
-    i.why = bad ? `merged, then ${bad.name} failed on ${r.base}` : got.total_count ? 'merged' : 'merged; no check ran on the default branch'
+    const notes = [
+      got.notRun.length ? `not run (cancelled): ${got.notRun.join(', ')}` : '',
+      got.running.length ? `still running after 60 minutes: ${got.running.join(', ')}` : '',
+      got.cut ? 'not all checks were read (too many pages)' : '',
+    ].filter(Boolean)
+    const base = bad ? `merged, then ${bad} failed on ${r.base}` : got.any ? 'merged' : 'merged; no check ran on the default branch'
+    i.why = notes.length ? `${base}; ${notes.join('; ')}` : base
   }
 
   async function finish(r: Run): Promise<void> {

@@ -97,9 +97,7 @@ import {
   PlusCircleIcon,
   PlusIcon,
   MicrophoneIcon,
-  ShareIcon,
   BugAntIcon,
-  LinkIcon,
   SparklesIcon,
   UserCircleIcon,
   ArrowUturnLeftIcon,
@@ -1247,7 +1245,6 @@ function DocumentView({ doc }) {
         </VStack>
         <HStack gap={1}>
           <IconButton label="Copy" variant="ghost" size="sm" icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
-          <IconButton label="Share" variant="ghost" size="sm" isDisabled tooltip="Sharing is not available yet" icon={<Icon icon={ShareIcon} size="sm" />} />
         </HStack>
       </HStack>
       <Markdown>{doc.markdown}</Markdown>
@@ -1620,7 +1617,6 @@ export function App() {
   const ask = useAsk(agent, !!factory.run)
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')
-  const shareTask = () => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })
   const [converting, setConverting] = useState(null)
   const routines = useRoutines()
   const repeat = useRepeat(agent.rawTasks, routines.routines, routines.dismissed)
@@ -1761,23 +1757,22 @@ export function App() {
                   { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: !agent.active || agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
                 ]}
               />
-              {fit < 4 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
+              {fit < 3 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
               {!agent.lost && agent.active?.canStop && <Tooltip content="Stop this task (Esc)"><Button label="Stop" variant="ghost" size="sm" isIconOnly className="s20-topbar-stop" icon={<Icon icon={StopCircleIcon} size="sm" />} onClick={agent.stop} /></Tooltip>}
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
-              {fit < 5 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { share: shareTask, report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              {fit < 4 && <BranchChip agent={agent} />}
+              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
           endContent={
             <HStack gap={1} vAlign="center">
               <Pinned rows={agent.rows} onShow={showInThread} />
-              {fit < 3 && <DropdownMenu
+              {fit < 2 && <DropdownMenu
                 button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <Icon icon={FolderOpenIcon} size="sm" />, isIconOnly: true }}
                 items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
               />}
-              {fit < 2 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
-              {fit < 1 && <Button label="Share" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={LinkIcon} size="sm" />} onClick={shareTask} />}
+              {fit < 1 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
               <EnvironmentPopover agent={agent} />
               <Button label={previewOpen ? 'Hide panel' : 'Show panel'} className={previewOpen ? 'fl-panel-toggle is-open' : 'fl-panel-toggle'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
             </HStack>

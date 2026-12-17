@@ -233,6 +233,29 @@ test('page tells the Mac app where the sidebar ends', async () => {
   expect(page).toMatch(/\n  soon\(\)\n\}/)
 })
 
+test('the page tells the Mac app where the sidebar ends, on load and when it or the window changes, and nothing in a browser', async () => {
+  const { watchSidebar } = await import('./sidebar')
+  const sent: number[] = []
+  const on: Record<string, () => void> = {}
+  let width = 300
+  const doc = { documentElement: {}, querySelector: () => ({ closest: () => ({ getBoundingClientRect: () => ({ right: width }) }) }) }
+  const win = (handler: object | undefined) => ({ webkit: handler ? { messageHandlers: { sidebar: handler } } : undefined, addEventListener: (n: string, f: () => void) => { on[n] = f }, removeEventListener: () => {}, getComputedStyle: () => ({ zoom: '2' }) })
+  const watched: (() => void)[] = []
+  ;(globalThis as any).ResizeObserver = class { constructor(f: () => void) { watched.push(f) } observe() {} disconnect() {} }
+  expect(watchSidebar(win(undefined) as any, doc as any)).toBeNull()
+  const stop = watchSidebar(win({ postMessage: (x: number) => sent.push(x) }) as any, doc as any)
+  expect(sent).toEqual([600])
+  width = 400
+  watched[0]!()
+  on.resize!()
+  on.transitionend!()
+  expect(sent).toEqual([600, 800, 800, 800])
+  stop!()
+  // The rail runs it, so the Mac app hears it from the page.
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain('useEffect(() => watchSidebar() ?? undefined, [])')
+})
+
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))

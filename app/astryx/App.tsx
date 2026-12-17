@@ -110,6 +110,7 @@ import {
   BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, chooseFolder, DEMO } from './agent'
+import { watchSidebar } from './sidebar'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
@@ -207,6 +208,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
 
 export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
+  useEffect(() => watchSidebar() ?? undefined, [])
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
   const [query, setQuery] = useState('')

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
+import { startMode } from './default-mode'
 import { planFrom } from '../server/factory/gates'
 import { answerMessage, askCardOf, asksCard, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, heldNote, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
@@ -472,5 +473,35 @@ describe('Changes failure pane', () => {
       g.document = saved.document
       g.Node = saved.Node
     }
+  })
+})
+
+describe('Factory as the default mode', () => {
+  test('a restart starts on the saved Factory pick, and Auto-Factory still asks once for its plan', () => {
+    const co = startMode('factory-co', false)
+    const auto = startMode('factory-auto', false)
+    expect(co.factory).toBe('co')
+    expect(auto.factory).toBe('auto')
+    // The message is still a goal sent to Factory, whose plan card is the one ask; nothing is granted by the default.
+    for (const start of [co, auto]) {
+      expect(routeOf(start.factory, undefined, undefined)).toBe('goal')
+      expect(modeOf(start.factory, undefined, undefined)).toBe(start.factory)
+      expect(start.mode).toBe('ask')
+      expect(start.confirm).toBe(false)
+    }
+  })
+  test('a task that exists keeps its own mode, whatever the default is', () => {
+    const asking = { state: 'running', mode: 'co', items: [] }
+    // An open task shows its run's mode; a Factory default is only for a new task page (useFactory resets to null per task).
+    expect(modeOf(null, asking, undefined)).toBe(null)
+    expect(routeOf(null, asking, undefined)).toBe('chat')
+    expect(readFileSync(new URL('./Factory.tsx', import.meta.url), 'utf8')).toContain('taskId == null ? fromDefault : null')
+    expect(readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')).toContain("active?.mode ?? 'ask'")
+  })
+  test('a menu pick leaves the saved value alone', () => {
+    const saved = 'factory-auto'
+    const pick = startMode('ask', true)
+    expect(pick.value).toBe('ask')
+    expect(startMode(saved, true).factory).toBe('auto')
   })
 })

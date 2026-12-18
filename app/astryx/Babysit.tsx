@@ -6,6 +6,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { call } from '../web/api.js'
 import { DEMO } from './agent'
+import { startMode } from './default-mode'
 import { openUrls, planText, stateLabel, unwatched } from './watches'
 
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
@@ -58,8 +59,12 @@ export function useBabysit(agent: any, scheduled = false) {
   // The task made from the composer takes over the choice made before it existed.
   useEffect(() => {
     if (!agent.made || !chosen['']) return
-    setChosen((c) => ({ ...c, '': false, [agent.made]: true }))
+    setChosen((c) => ({ ...c, '': startMode(agent.defaultMode, true).babysit, [agent.made]: true }))
   }, [agent.made])
+  // A new task starts on the saved default: Babysit PRs is picked there when that is the default.
+  useEffect(() => {
+    if (startMode(agent.defaultMode, true).babysit) setChosen((c) => ({ ...c, '': true }))
+  }, [agent.defaultMode])
   // Autopilot was refused on the approvals page: the choice goes with it.
   useEffect(() => { if (agent.notice === AUTOPILOT_REFUSED) forget(id) }, [agent.notice])
   const open = openUrls(agent.rawTasks.find((t: any) => String(t.id) === id)?.pullRequests)

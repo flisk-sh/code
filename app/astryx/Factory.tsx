@@ -8,6 +8,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
+import { startMode } from './default-mode'
 import { answerMessage, askCardOf, asksCard, cannotTake, cardOf, heldNote, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
@@ -20,9 +21,11 @@ async function call(path, body) {
   return got
 }
 
-export function useFactory(taskId, select) {
+export function useFactory(taskId, select, defaultMode) {
   const [runs, setRuns] = useState([])
-  const [chosen, choose] = useState(null)
+  // A new task starts on the saved default (Co-Factory or Auto-Factory); a task that exists shows its own run.
+  const fromDefault = startMode(defaultMode, true).factory
+  const [chosen, choose] = useState(fromDefault)
   const [started, setStarted] = useState(null)
   const [error, setError] = useState('')
   // Why a run could not start. Not cleared by the next successful poll, only by the next send.
@@ -71,7 +74,7 @@ export function useFactory(taskId, select) {
   // The mode stays picked, and the goal stays in view, while the run is only being planned in the task it was sent from.
   const here = started && pending?.id === started && from.current === taskId ? pending : undefined
   // A picked mode is about the task it was picked in.
-  useEffect(() => choose(null), [taskId])
+  useEffect(() => choose(taskId == null ? fromDefault : null), [taskId, fromDefault])
   // A goal another program proposed (factory_propose) waits here until the person has it planned.
   const proposed = runs.find((r) => r.state === 'proposed' && r.id !== started)
   const planProposed = async () => {

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
 import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
@@ -522,4 +522,37 @@ test('sidebarClosed tells the open sidebar from the closed strip', () => {
   expect(sidebarClosed(327)).toBe(false)
   expect(sidebarClosed(55)).toBe(true)
   expect(sidebarClosed(0)).toBe(true)
+})
+
+// The saved default mode for new tasks.
+import { DEFAULT_MODES, startMode } from './default-mode'
+
+describe('the default mode for new tasks', () => {
+  test('a restart starts on each saved value', () => {
+    expect(DEFAULT_MODES).toEqual(['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'])
+    expect(startMode('ask', true)).toMatchObject({ mode: 'ask', babysit: false, factory: null, confirm: false })
+    expect(startMode('autopilot', true)).toMatchObject({ mode: 'autopilot', babysit: false, factory: null, confirm: false })
+    expect(startMode('babysit', true)).toMatchObject({ mode: 'autopilot', babysit: true, factory: null, confirm: false })
+    expect(startMode('factory-co', false)).toMatchObject({ mode: 'ask', babysit: false, factory: 'co', confirm: false })
+    expect(startMode('factory-auto', false)).toMatchObject({ mode: 'ask', babysit: false, factory: 'auto', confirm: false })
+  })
+  test('nothing saved, or an unknown value, is Co-pilot', () => {
+    for (const v of [undefined, null, '', 'turbo']) expect(startMode(v, true)).toMatchObject({ value: 'ask', mode: 'ask', factory: null, confirm: false })
+  })
+  test('Autopilot or Babysit as default still needs the confirmation until it is given', () => {
+    expect(startMode('autopilot', false).confirm).toBe(true)
+    expect(startMode('babysit', false).confirm).toBe(true)
+    expect(startMode('autopilot', true).confirm).toBe(false)
+    expect(startMode('ask', false).confirm).toBe(false)
+  })
+  test('the page reads it from /api/status and no menu pick writes it', () => {
+    const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
+    const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+    expect(agent).toContain('startMode(r.body?.defaultMode')
+    expect(agent).toContain("setMode('autopilot')")
+    expect(app.match(/defaultMode: value/g)).toHaveLength(2)
+    expect(app).toContain('Default mode for new tasks')
+    const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
+    expect(pick).not.toContain('/api/settings')
+  })
 })

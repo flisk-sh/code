@@ -1487,6 +1487,13 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
     if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
   }
+  const [defaultNote, setDefaultNote] = useState('')
+  const saveDefault = async (value) => {
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
+    if (!r?.ok) return setDefaultNote('Not saved')
+    setStatus((s) => ({ ...s, defaultMode: value }))
+    setDefaultNote('Saved. New tasks start on it after the app is opened again.')
+  }
   const savePre = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ prePrompt: value }) }).catch(() => null)
     if (!r?.ok) return setPreNote('Not saved')
@@ -1518,6 +1525,12 @@ function ProfilePanel({ status, setStatus }) {
           </VStack>
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
         </HStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={2}>
+          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
+          <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+        </VStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
@@ -1643,7 +1656,7 @@ export function App() {
   const [page, setPage] = useState(null)
   const babysit = useBabysit(agent, page === 'scheduled')
   const limits = useLimits()
-  const factory = useFactory(agent.activeId, agent.select)
+  const factory = useFactory(agent.activeId, agent.select, agent.defaultMode)
   const ask = useAsk(agent, !!factory.run)
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')

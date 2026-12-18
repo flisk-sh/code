@@ -9,6 +9,7 @@ import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
 import { describeError } from '../web/dom.js'
 import { startNewTask } from '../web/task-start.js'
+import { startMode } from './default-mode'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue } from './queue'
 
 const REFRESH_MS = 3000
@@ -125,6 +126,19 @@ export function useAgent() {
   const pickWorkIn = useCallback((v) => { setWorkIn(v); try { localStorage.setItem('fl-work-in', v) } catch { /* not remembered */ } }, [])
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
   const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
+  // The saved default mode (Settings). A new task starts on it; a pick in the menu changes only that task.
+  const [defaultMode, setDefaultMode] = useState('ask')
+  const defaultRef = useRef('ask')
+  // Set while the saved default is Autopilot or Babysit and its confirmation is still owed: asked before the first task is made.
+  const owedRef = useRef(false)
+  const pickedRef = useRef(false)
+  const startOn = useCallback((saved, on) => {
+    const start = startMode(saved, on)
+    defaultRef.current = start.value
+    owedRef.current = start.confirm
+    pickedRef.current = false
+    setNewMode(start.mode)
+  }, [])
   // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
   const [confirming, setConfirming] = useState(null)
   const confirmRef = useRef(null)
@@ -217,7 +231,7 @@ export function useAgent() {
     } catch (err) {
       if (!lostServer(err)) return setNotice(describeError(err))
       setLost(lostServerMessage(err, !!openApprovals))
-      setNewMode('ask')
+      startOn(defaultRef.current, false)
       confirmRef.current = null
       setConfirming(null)
     } finally {
@@ -238,7 +252,14 @@ export function useAgent() {
     ;(async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
-        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
+        if (r?.ok) {
+          setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
+          const saved = startMode(r.body?.defaultMode, false).value
+          const on = await autopilotState(fetchImpl).then((v) => v === 'on', () => false)
+          setDefaultMode(saved)
+          if (!pickedRef.current) startOn(saved, on)
+          else defaultRef.current = saved
+        }
       } catch {
         /* keep defaults */
       }
@@ -279,6 +300,7 @@ export function useAgent() {
     async (value) => {
       const id = activeRef.current
       if (DEMO) return setNewMode(value)
+      if (!id) { pickedRef.current = true; owedRef.current = false }
       try {
         setNotice('')
         confirmRef.current = null
@@ -335,12 +357,20 @@ export function useAgent() {
     (text, images) => {
       if (DEMO) return Promise.resolve(false)
       let made = null
+      return (async () => {
+      let use = newMode
+      // A saved Autopilot or Babysit default still needs its one confirmation per launch: ask it before the task is made.
+      if (owedRef.current && !pickedRef.current && text.trim() !== '') {
+        await setMode('autopilot')
+        if (confirmRef.current) return false
+        use = 'autopilot'
+      }
       return startNewTask(text, {
         // Autopilot is picked per task, never carried to the next one.
-        create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
+        create: (goal) => createTask(fetchImpl, { text: goal, mode: use, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
           made = String(t.id)
           setMade(made)
-          setNewMode('ask')
+          autopilotState(fetchImpl).then((v) => v === 'on', () => false).then((on) => startOn(defaultRef.current, on))
           setNotice('', null)
           return t
         }),
@@ -354,8 +384,9 @@ export function useAgent() {
         onDone: refresh,
         onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
       })
+      })()
     },
-    [effort, newMode, refresh, select, postToTask, workIn, status.gitRepo],
+    [effort, newMode, setMode, startOn, refresh, select, postToTask, workIn, status.gitRepo],
   )
 
   // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.
@@ -623,6 +654,7 @@ export function useAgent() {
       setMode,
       dropConfirm,
       confirming: confirming !== null,
+      defaultMode,
       refreshStatus,
       effort,
       setEffort,
@@ -646,6 +678,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

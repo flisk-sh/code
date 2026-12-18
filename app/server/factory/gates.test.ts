@@ -207,4 +207,16 @@ describe('the pull request body', () => {
     expect(b).toContain('(those tests pass)')
     expect(b).toContain('Plan given to the coder')
   })
+  test('a fence open at the cut is closed, so the Closes line stays outside it', () => {
+    const b = prBody({ ...base, issue: 5, closes: true, what: '```\n' + 'x\n'.repeat(1000) + '```' })
+    expect((b.match(/^```/gm) ?? []).length % 2).toBe(0)
+    expect(b.indexOf('Closes #5')).toBeGreaterThan(b.lastIndexOf('```'))
+  })
+  test('inverted greps and file-existence tests claim no more than they show', () => {
+    const d = (argv: string[]) => prBody({ ...base, predicates: [{ id: 'g', argv }] })
+    expect(d(['grep', '-q', '-v', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['grep', '-qL', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['test', '-f', 'a'])).toContain('(the path exists)')
+    expect(d(['test', '-f', 'a'])).not.toContain('text is present')
+  })
 })

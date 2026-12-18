@@ -292,7 +292,11 @@ export function defuse(text: string): string {
 /** What a check shows, and nothing more. */
 function describeCheck(argv: readonly string[]): string {
   const [a = '', b = ''] = argv
-  if (['grep', 'rg', 'egrep', 'fgrep'].includes(a) || (a === 'test' && b.startsWith('-'))) return 'text is present'
+  if (['grep', 'rg', 'egrep', 'fgrep'].includes(a)) {
+    const inverted = argv.some((x) => x === '--invert-match' || x === '--files-without-match' || (/^-[^-]/.test(x) && /[vL]/.test(x)))
+    return inverted ? 'it exited 0' : 'text is present'
+  }
+  if (a === 'test' && /^-[efdsrwx]$/.test(b)) return 'the path exists'
   if (['bun', 'npm', 'pnpm', 'yarn'].includes(a) && argv.includes('test')) return 'those tests pass'
   if (a === 'pytest' || (a === 'go' && b === 'test') || (a === 'cargo' && b === 'test')) return 'those tests pass'
   return 'it exited 0'
@@ -302,7 +306,8 @@ const PLAN_CUT = 1500
 
 export function prBody(o: { title: string; what: string; issue?: number; closes?: boolean; changed: readonly string[]; predicates: readonly Predicate[] }): string {
   const cut = o.what.length > PLAN_CUT
-  const plan = defuse(o.what.slice(0, PLAN_CUT))
+  let plan = defuse(o.what.slice(0, PLAN_CUT))
+  if ((plan.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).length % 2) plan += '\n```' // a cut inside a fence must not swallow what follows
   const files = o.changed.length ? o.changed.map((f) => `- \`${f}\``).join('\n') : '- no changed file read'
   const issue = o.issue ? `${o.closes ? 'Closes' : 'Part of'} #${o.issue}\n\n` : ''
   const checks = o.predicates.length ? o.predicates.map((p) => `\`${p.argv.join(' ')}\` (${describeCheck(p.argv)})`).join(', ') : 'no item check'

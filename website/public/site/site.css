@@ -76,6 +76,12 @@ main > section:not(.hero) { padding-block: clamp(80px, 10vw, 144px) 0; }
 .modes td { color: var(--muted); }
 .modes td.asks { color: var(--accent-ink); font-weight: 600; }
 @media (min-width: 900px) { .modes { grid-template-columns: 1fr 1.2fr; gap: 80px; } }
+.goals { grid-column: 1 / -1; }
+.goals dl { margin: 24px 0 0; border-top: 1px solid var(--line); }
+.goals dl div { display: grid; gap: 4px; padding-block: 20px; border-bottom: 1px solid var(--line); }
+.goals dt { font-weight: 600; }
+.goals dd { margin: 0; color: var(--muted); max-width: 40rem; }
+@media (min-width: 760px) { .goals dl div { grid-template-columns: 1fr 2fr; gap: 24px; } }
 
 .whole p { max-width: 36rem; margin-top: 16px; color: var(--muted); }
 .whole img { display: block; width: 100%; height: auto; margin-top: 40px; border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 30px 60px -28px rgb(0 0 0 / 0.8); }

@@ -185,7 +185,7 @@ export function reply(text: string, key: string): Record<string, unknown> | null
   return null
 }
 
-export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number }
+export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number; /** The planner says the item fixes its issue. Only this makes the pull request close it. */ closes?: boolean }
 export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; choices: string[][]; optional: string[] }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -232,7 +232,7 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
     const id = str(o.id, 40).replace(/[^\w-]/g, '-')
     const files = list(o.files, 30, (f) => str(f, 200) || null)
     if (!id || !str(o.title, 120) || !files.length) return null
-    return { id, title: str(o.title, 120), what: str(o.what, 3000), deps: list(o.deps, 10, (d) => str(d, 40) || null), files, predicates: list(o.predicates, 8, predicate), ...(Number.isInteger(o.issue) ? { issue: o.issue as number } : {}) }
+    return { id, title: str(o.title, 120), what: str(o.what, 3000), deps: list(o.deps, 10, (d) => str(d, 40) || null), files, predicates: list(o.predicates, 8, predicate), ...(Number.isInteger(o.issue) ? { issue: o.issue as number } : {}), ...(o.closes === true ? { closes: true } : {}) }
   })
   const asked = list(v.questions, 8, question)
   const plan = { predicates: list(v.predicates, 12, predicate), items, questions: asked.map((a) => a.q), choices: asked.map((a) => a.options), optional: list(v.optional, 10, (n) => str(n, 120) || null) }
@@ -282,4 +282,29 @@ export function refusedCall(tool: string, args: unknown): string | null {
   const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
   return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)|\bGIT_CONFIG/.test(cmd) || gitWrites(cmd)
     ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
+}
+
+/** Rewrites every closing keyword GitHub acts on (close, fix, resolve in every form and case, before an issue number or link) to "Part of", so only Factory decides what closes. */
+export function defuse(text: string): string {
+  return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
+}
+
+/** What a check shows, and nothing more. */
+function describeCheck(argv: readonly string[]): string {
+  const [a = '', b = ''] = argv
+  if (['grep', 'rg', 'egrep', 'fgrep'].includes(a) || (a === 'test' && b.startsWith('-'))) return 'text is present'
+  if (['bun', 'npm', 'pnpm', 'yarn'].includes(a) && argv.includes('test')) return 'those tests pass'
+  if (a === 'pytest' || (a === 'go' && b === 'test') || (a === 'cargo' && b === 'test')) return 'those tests pass'
+  return 'it exited 0'
+}
+
+const PLAN_CUT = 1500
+
+export function prBody(o: { title: string; what: string; issue?: number; closes?: boolean; changed: readonly string[]; predicates: readonly Predicate[] }): string {
+  const cut = o.what.length > PLAN_CUT
+  const plan = defuse(o.what.slice(0, PLAN_CUT))
+  const files = o.changed.length ? o.changed.map((f) => `- \`${f}\``).join('\n') : '- no changed file read'
+  const issue = o.issue ? `${o.closes ? 'Closes' : 'Part of'} #${o.issue}\n\n` : ''
+  const checks = o.predicates.length ? o.predicates.map((p) => `\`${p.argv.join(' ')}\` (${describeCheck(p.argv)})`).join(', ') : 'no item check'
+  return `${defuse(o.title).replace(/\s+/g, ' ').trim()}\n\n## Changed files\n\n${files}\n\n## Plan given to the coder\n\n${plan}${cut ? `\n\n(Cut at ${PLAN_CUT} of ${o.what.length} characters.)` : ''}\n\n${issue}Checked by Factory before opening: ${checks}.`
 }

@@ -81,7 +81,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -164,6 +164,37 @@ describe('attribution setting', () => {
     expect([bad.attribution, bad.active]).toEqual([true, 'opencode-go'])
     writeFileSync(file, JSON.stringify({ active: 'opencode-go', attribution: false }))
     expect(loadSettings(file, base).attribution).toBe(false)
+  })
+})
+
+describe('default mode setting', () => {
+  test('saves and reads each of the five values; Co-pilot when nothing is saved', () => {
+    expect(base.defaultMode).toBe('ask')
+    const dir = mkdtempSync(join(tmpdir(), 'dm-'))
+    for (const mode of ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto']) {
+      const v = validateSettings({ defaultMode: mode }, base)
+      expect(v.ok && v.value.defaultMode).toBe(mode)
+      const file = join(dir, `${mode}.json`)
+      if (v.ok) saveSettings(file, v.value)
+      expect(loadSettings(file, base).defaultMode).toBe(mode)
+    }
+  })
+  test('an update of another setting keeps the saved default mode', () => {
+    const saved = validateSettings({ defaultMode: 'babysit' }, base)
+    const next = saved.ok ? validateSettings({ attribution: false, active: 'opencode-go' }, saved.value) : saved
+    expect(next.ok && next.value.defaultMode).toBe('babysit')
+  })
+  test('refuses an unknown value and a non-string', () => {
+    for (const bad of ['yolo', '', 3, null, {}, true]) expect(validateSettings({ defaultMode: bad }, base).ok).toBe(false)
+  })
+  test('a file without it reads as ask; a bad saved value falls back without resetting the rest', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-'))
+    const file = join(dir, 'provider.json')
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go' }))
+    expect(loadSettings(file, base).defaultMode).toBe('ask')
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go', attribution: false, defaultMode: 'yolo' }))
+    const bad = loadSettings(file, base)
+    expect([bad.defaultMode, bad.active, bad.attribution]).toEqual(['ask', 'opencode-go', false])
   })
 })
 

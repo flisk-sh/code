@@ -52,7 +52,12 @@ export interface Settings {
   /** Tokens at which a task is warned, and stopped (ADR-166). Absent: the default; 0: off. */
   tokenWarn?: number
   tokenStop?: number
+  /** The mode a new task starts in. Absent or unknown: Co-pilot ('ask'). */
+  defaultMode: DefaultMode
 }
+
+export const DEFAULT_MODES = ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'] as const
+export type DefaultMode = (typeof DEFAULT_MODES)[number]
 
 const MODEL_PATTERN = /^[\w./:-]{0,120}$/
 
@@ -66,7 +71,7 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
   // The launcher's flags set the first provider only (the flisk inference default), as before.
   if (launch.baseUrl) providers.flisk = { ...providers.flisk, baseUrl: launch.baseUrl }
   if (launch.model) providers.flisk = { ...providers.flisk, model: launch.model }
-  return { active: PRESETS[0].id, providers, attribution: true, prePrompt: null }
+  return { active: PRESETS[0].id, providers, attribution: true, prePrompt: null, defaultMode: 'ask' }
 }
 
 export const tokenCeilings = (s: Pick<Settings, 'tokenWarn' | 'tokenStop'>) => ({ warn: s.tokenWarn ?? 25_000_000, stop: s.tokenStop ?? 75_000_000 })
@@ -86,13 +91,15 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
   const attribution = input.attribution ?? current.attribution !== false
   if (input.prePrompt !== undefined && input.prePrompt !== null && (typeof input.prePrompt !== 'string' || input.prePrompt.length > PRE_PROMPT_MAX)) return { ok: false, error: `prePrompt must be text of at most ${PRE_PROMPT_MAX} characters, or null for the default` }
   const prePrompt = input.prePrompt === undefined ? current.prePrompt ?? null : (input.prePrompt as string | null)
+  if (input.defaultMode !== undefined && !DEFAULT_MODES.includes(input.defaultMode as DefaultMode)) return { ok: false, error: `defaultMode must be one of: ${DEFAULT_MODES.join(', ')}` }
+  const defaultMode = (input.defaultMode as DefaultMode | undefined) ?? current.defaultMode ?? 'ask'
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
@@ -107,13 +114,13 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
     ceilings[key] = v as number
   }
-  return { ok: true, value: { active, providers, attribution, prePrompt, ...ceilings } }
+  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, ...ceilings } }
 }
 
 export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
     if (checked.ok) return checked.value
     // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
@@ -126,7 +133,7 @@ export function loadSettings(path: string, fallback: Settings): Settings {
     if (active.ok) kept = active.value
     const flag = validateSettings({ attribution: v.attribution }, kept)
     if (flag.ok) kept = flag.value
-    for (const one of [{ prePrompt: v.prePrompt }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
+    for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
       const next = validateSettings(one, kept)
       if (next.ok) kept = next.value
     }

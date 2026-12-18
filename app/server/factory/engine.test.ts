@@ -183,6 +183,7 @@ describe('factory runs (ADR-158)', () => {
       expect(t.w.log.filter((l) => l === 'pr create')).toHaveLength(1)
       expect(t.w.edits).toHaveLength(1)
       expect(t.w.edits[0]).toStartWith('pr edit 7 --repo o/r --body One\n')
+      expect(t.w.edits[0]).toContain('## Changed files\n\n- `src/a.ts`')
     })
   })
 

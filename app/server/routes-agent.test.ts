@@ -1453,6 +1453,43 @@ describe('/loop and the suggested session title', () => {
     await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
     expect(title).toBe('My own name')
   })
+
+  test('a Factory task named by its marker takes the suggested title; a name the person gave it stays', async () => {
+    let title: string | undefined
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Plan ready.\n\nSuggested session title: 🏗️ Factory: write truthful pull request bodies' }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    const goal = '[factory:1645d433:plan] Make the pull requests say what they do'
+    await call('/api/tasks', 'POST', { goal: { ...goalBody, text: goal } })
+    await call('/api/tasks/task-1', 'POST', { title: goal })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'plan' })
+    expect(title).toBe('🏗️ Factory: write truthful pull request bodies')
+    // Factory finds its task by the goal text, which a rename leaves alone.
+    expect((await (await call('/api/tasks/task-1')).json()).goal.text.startsWith('[factory:1645d433:plan]')).toBe(true)
+    await call('/api/tasks/task-1', 'POST', { title: 'Truthful PR bodies' })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect(title).toBe('Truthful PR bodies')
+  })
+
+  test('a task the person named with a Factory-looking title is not renamed when it is not a Factory task', async () => {
+    let title: string | undefined = '[factory:x] my notes'
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Suggested session title: Other' }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+    expect(title).toBe('[factory:x] my notes')
+  })
 })
 
 describe('the GOAL line a turn ends with is the task outcome (ADR-164)', () => {

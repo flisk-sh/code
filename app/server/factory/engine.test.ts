@@ -19,7 +19,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   mkdirSync(join(dir, '.git'))
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, lock: false, installs: [] as string[][], installOk: true, installed: false,
-    pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
+    pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
@@ -37,6 +37,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
       if (a[0] === 'ls-remote') return ok('tip0\trefs/heads/main')
       if (a[0] === 'rev-list') return ok(String(w.ahead))
+      if (a[0] === 'diff' && a.includes('--name-only')) return ok(w.changed.join('\n'))
       if (a[0] === 'diff' && a.includes('--')) {
         const path = a.at(-1)!.replace(':(literal)', '')
         if (w.cutOwn.includes(path)) return { code: 0, out: 'diff --git x', err: '', cut: true }
@@ -57,7 +58,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr list') && a.includes('merged')) return ok('[{"number":1}]')
     if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
     if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
-    if (line.startsWith('pr create')) { w.log.push('pr create'); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
+    if (line.startsWith('pr edit')) { w.edits.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
+    if (line.startsWith('pr create')) { w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
     if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
@@ -150,6 +152,38 @@ describe('factory runs (ADR-158)', () => {
     expect(t.w.cards[0].args).toMatchObject({ 'done when': 'check goal', 'checks that must pass': 'test' })
     expect(t.w.log).toEqual([expect.stringContaining('push git@github.com:o/r.git h2:refs/heads/claude/b2'), 'pr create', 'pr merge 7 --repo o/r --squash --match-head-commit h2'])
     expect(r.journal.map((j: any) => j.what)).toContain('verdict: pass')
+  })
+
+  describe('the pull request body is the truthful one from prBody', () => {
+    const planned = (item: Record<string, unknown>) => ({ predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'Make the engine truthful', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }], ...item }] })
+    test('the created body has the title sentence, the changed files and the plan heading', async () => {
+      const t = world()
+      await t.started()
+      await t.tick(3)
+      expect(t.w.bodies).toHaveLength(1)
+      expect(t.w.bodies[0]).toStartWith('One\n\n## Changed files\n\n- `src/a.ts`')
+      expect(t.w.bodies[0]).toContain('## Plan given to the coder\n\ndo it')
+    })
+    test('an item without closes says Part of and no closing keyword, even when its plan says Fixes', async () => {
+      const t = world({ plan: planned({ issue: 5, what: 'Fixes #5 by doing it' }) })
+      await t.started()
+      await t.tick(3)
+      expect(t.w.bodies[0]).toContain('Part of #5')
+      expect(t.w.bodies[0]).not.toMatch(/Closes|Fixes/)
+    })
+    test('closes yes gives Closes', async () => {
+      const t = world({ plan: planned({ issue: 5, closes: true }) })
+      await t.started()
+      await t.tick(3)
+      expect(t.w.bodies[0]).toContain('Closes #5')
+    })
+    test('a later push to the open pull request edits its body once and opens no second one', async () => {
+      const t = await opened()
+      await review(t, thread())
+      expect(t.w.log.filter((l) => l === 'pr create')).toHaveLength(1)
+      expect(t.w.edits).toHaveLength(1)
+      expect(t.w.edits[0]).toStartWith('pr edit 7 --repo o/r --body One\n')
+    })
   })
 
   test('nothing starts until the person plans it and approves the card', async () => {

@@ -179,6 +179,11 @@ describe('default mode setting', () => {
       expect(loadSettings(file, base).defaultMode).toBe(mode)
     }
   })
+  test('an update of another setting keeps the saved default mode', () => {
+    const saved = validateSettings({ defaultMode: 'babysit' }, base)
+    const next = saved.ok ? validateSettings({ attribution: false, active: 'opencode-go' }, saved.value) : saved
+    expect(next.ok && next.value.defaultMode).toBe('babysit')
+  })
   test('refuses an unknown value and a non-string', () => {
     for (const bad of ['yolo', '', 3, null, {}, true]) expect(validateSettings({ defaultMode: bad }, base).ok).toBe(false)
   })

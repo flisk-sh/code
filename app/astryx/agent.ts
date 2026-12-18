@@ -362,7 +362,8 @@ export function useAgent() {
       // A saved Autopilot or Babysit default still needs its one confirmation per launch: ask it before the task is made.
       if (owedRef.current && !pickedRef.current && text.trim() !== '') {
         await setMode('autopilot')
-        if (confirmRef.current) return false
+        // setMode keeps a failed request to itself, so the confirmation is read again: nothing but "on" goes on.
+        if (confirmRef.current || (await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false
         use = 'autopilot'
       }
       return startNewTask(text, {

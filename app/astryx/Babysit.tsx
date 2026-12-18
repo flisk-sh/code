@@ -6,7 +6,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { call } from '../web/api.js'
 import { DEMO } from './agent'
-import { startMode } from './default-mode'
+import { afterCreate, startMode } from './default-mode'
 import { openUrls, planText, stateLabel, unwatched } from './watches'
 
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
@@ -58,8 +58,8 @@ export function useBabysit(agent: any, scheduled = false) {
   const forget = (task: string) => setChosen((c) => ({ ...c, [task]: false }))
   // The task made from the composer takes over the choice made before it existed.
   useEffect(() => {
-    if (!agent.made || !chosen['']) return
-    setChosen((c) => ({ ...c, '': startMode(agent.defaultMode, true).babysit, [agent.made]: true }))
+    if (!agent.made) return
+    setChosen((c) => afterCreate(c, agent.made, agent.defaultMode))
   }, [agent.made])
   // A new task starts on the saved default: Babysit PRs is picked there when that is the default.
   useEffect(() => {

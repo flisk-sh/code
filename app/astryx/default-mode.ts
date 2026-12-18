@@ -16,3 +16,11 @@ export function startMode(saved, autopilotOn) {
     confirm: autopilot && !autopilotOn,
   }
 }
+
+/** Babysit's choices after a task is made from the new task page: the task takes the choice made for it (only when it was
+ * Babysit), and the page goes back to the saved default, whatever the one-task pick was. */
+export const afterCreate = (chosen, made, saved) => ({
+  ...chosen,
+  '': startMode(saved, true).babysit,
+  ...(chosen[''] ? { [made]: true } : {}),
+})

@@ -525,7 +525,7 @@ test('sidebarClosed tells the open sidebar from the closed strip', () => {
 })
 
 // The saved default mode for new tasks.
-import { DEFAULT_MODES, startMode } from './default-mode'
+import { afterCreate, DEFAULT_MODES, startMode } from './default-mode'
 
 describe('the default mode for new tasks', () => {
   test('a restart starts on each saved value', () => {
@@ -555,4 +555,17 @@ describe('the default mode for new tasks', () => {
     const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
     expect(pick).not.toContain('/api/settings')
   })
+})
+
+test('a one-task override of a Babysit default does not lose the default for the next new task', () => {
+  const next = afterCreate({ '': false }, '7', 'babysit')
+  expect(next['']).toBe(true)
+  expect(next['7']).toBeUndefined()
+  expect(afterCreate({ '': true }, '8', 'babysit')).toMatchObject({ '': true, '8': true })
+  expect(afterCreate({ '': true }, '9', 'ask')).toMatchObject({ '': false, '9': true })
+})
+
+test('a failed confirmation request does not let the task be made in Autopilot', () => {
+  const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
+  expect(agent).toContain("(await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false")
 })

@@ -475,8 +475,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   }
 
   // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
+  // Factory names its own tasks by their marker ("[factory:<run>:plan] <goal>"): that is the app's name, so a suggestion replaces it.
   function nameFromReply(task: TaskRecord, reply: string): void {
-    if (!task.session.setMeta || task.session.meta?.().title) return
+    const now = task.session.meta?.().title
+    if (!task.session.setMeta || (now && !(now.startsWith('[factory:') && task.goal.text.startsWith('[factory:')))) return
     const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
     const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
     if (title) task.session.setMeta({ title })

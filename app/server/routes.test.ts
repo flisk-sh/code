@@ -24,9 +24,16 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, project: expect.any(String), gitRepo: expect.any(Boolean) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
+test('default mode: PUT saves it, status serves it, an unknown value is 400', async () => {
+  expect((await call('/api/settings', 'PUT', { defaultMode: 'yolo' })).status).toBe(400)
+  expect((await call('/api/settings', 'PUT', { defaultMode: 'factory-co' })).status).toBe(200)
+  expect(((await (await call('/api/status', 'GET')).json()) as { defaultMode: string }).defaultMode).toBe('factory-co')
+  await call('/api/settings', 'PUT', { defaultMode: 'ask' })
+})
+
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
   const put = await call('/api/key', 'PUT', { key: 'fi-secret123456' })
   expect(await put.text()).not.toContain('secret')

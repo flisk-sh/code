@@ -219,4 +219,8 @@ describe('the pull request body', () => {
     expect(d(['test', '-f', 'a'])).toContain('(the path exists)')
     expect(d(['test', '-f', 'a'])).not.toContain('text is present')
   })
+  test('defuse leaves words that only contain a keyword, and plain issue mentions, alone', () => {
+    expect(defuse('disclosed #1, prefixes #2, see #3')).toBe('disclosed #1, prefixes #2, see #3')
+    expect(defuse('CLOSED: #4 and fixed o/r#5')).toBe('Part of #4 and Part of o/r#5')
+  })
 })

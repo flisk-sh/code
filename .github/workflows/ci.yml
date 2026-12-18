@@ -28,6 +28,9 @@ jobs:
             echo mac=false >> "$GITHUB_OUTPUT"
           fi
       - uses: oven-sh/setup-bun@v2
+        # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.
+        with:
+          bun-version: 1.4.5
       # ADR-102: caps come from the default branch, so a PR cannot loosen its own budget.
       - run: node scripts/check-budget.mjs --base origin/${{ github.event.repository.default_branch }}
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -42,6 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.
+        with:
+          bun-version: 1.4.5
       # app/web/approvals.test.ts renders React: without the install, bun test cannot find 'react'.
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test
@@ -54,5 +60,8 @@ jobs:
       # Ratchet: the native shell must still compile (render-icon.swift is a script, so it is not checked here).
       - run: xcrun swiftc -typecheck mac/FliskCode.swift
       - uses: oven-sh/setup-bun@v2
+        # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.
+        with:
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test

@@ -5,16 +5,19 @@ on:
   pull_request:
   push:
     branches: [main, claude/code-m0-skeleton]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push cancels an older check, but never a run on main: it may be in the middle of a deploy.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   lint:
     runs-on: ubuntu-latest
     outputs:
       mac: ${{ steps.changes.outputs.mac }}
+      website: ${{ steps.site.outputs.website }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +29,19 @@ jobs:
             echo mac=true >> "$GITHUB_OUTPUT"
           else
             echo mac=false >> "$GITHUB_OUTPUT"
+          fi
+      - id: site
+        name: did website/ change on main
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # A manual run always deploys. If the earlier commit cannot be compared, deploy too: shipping twice does no harm,
+          # never shipping does.
+          if [ "$EVENT" = workflow_dispatch ] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- website 2>/dev/null; then
+            echo website=true >> "$GITHUB_OUTPUT"
+          else
+            echo website=false >> "$GITHUB_OUTPUT"
           fi
       - uses: oven-sh/setup-bun@v2
         # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.
@@ -65,3 +81,39 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test
+  # code.flisk.si (website/) deploys itself after a merge to main, once lint and test are green on that commit, and only
+  # when website/ changed. The same pattern as the other flisk-sh sites: the "production" environment holds
+  # CLOUDFLARE_API_TOKEN, made and replaced by the rotator (flisk-sh/secrets, target code-site); CLOUDFLARE_ACCOUNT_ID is an
+  # organization secret. A missing token fails the job, so green means deployed (or website/ did not change). The last
+  # step reads the live page back, so green also means the new page is what visitors get.
+  deploy-website:
+    needs: [lint, test]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.lint.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: deploy-code-site # one deploy at a time; a running one is never cancelled
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy
+        working-directory: website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::No CLOUDFLARE_API_TOKEN, so nothing was deployed. See https://github.com/flisk-sh/secrets/blob/main/AGENTS.md"; exit 1; }
+          npx --yes wrangler@4 deploy
+      - name: The live page is the committed page
+        run: |
+          want=$(sha256sum website/public/index.html | cut -d' ' -f1)
+          for _ in 1 2 3 4 5 6; do
+            live=$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 20 https://code.flisk.si/ | sha256sum | cut -d' ' -f1)
+            [ "$live" = "$want" ] && exit 0
+            sleep 10
+          done
+          echo "::error::https://code.flisk.si/ does not serve website/public/index.html after the deploy"
+          exit 1

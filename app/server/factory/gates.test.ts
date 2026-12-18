@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { LIMITS, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
+import { LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
 
 const green = { name: 'test', app: 'github-actions', status: 'COMPLETED', conclusion: 'SUCCESS' }
 const facts = (over: Partial<GateFacts> = {}, pr: Partial<GateFacts['pr']> = {}): GateFacts => ({
@@ -180,5 +180,47 @@ describe('limits, issues, ratchets and records', () => {
         for (const o of opts) { expect(o.length).toBeGreaterThan(0); expect(o.length).toBeLessThanOrEqual(120); expect(o).toBe(o.trim()) }
       }
     }
+  })
+})
+
+describe('the pull request body', () => {
+  const base = { title: 'Make the body truthful', what: 'Do it', changed: ['a.ts'], predicates: [{ id: 'g', argv: ['grep', '-q', 'x', 'a.ts'] }] }
+  const closing = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s*(#|\S+\/\S+#|https)/i
+  test('without closes it says Part of and has no closing keyword', () => {
+    const b = prBody({ ...base, issue: 5, what: 'Part of 329, does not close #329' })
+    expect(b).toContain('Part of #5')
+    expect(closing.test(b)).toBe(false)
+  })
+  test('planner Fixes and closes lines close nothing; Factory closes only on yes', () => {
+    const b = prBody({ ...base, issue: 5, what: 'Fixes #1\ncloses #2\nRESOLVED: o/r#3 and Close https://github.com/o/r/issues/4' })
+    expect(closing.test(b)).toBe(false)
+    expect(defuse('Fixes #1')).toBe('Part of #1')
+    expect(prBody({ ...base, issue: 5, closes: true })).toContain('Closes #5')
+  })
+  test('a cut plan says so', () => {
+    expect(prBody({ ...base, what: 'x'.repeat(2000) })).toContain('Cut at 1500 of 2000')
+    expect(prBody(base)).not.toContain('Cut at')
+  })
+  test('a grep is text present, a test command is tests pass', () => {
+    const b = prBody({ ...base, predicates: [...base.predicates, { id: 't', argv: ['bun', 'test', 'a'] }] })
+    expect(b).toContain('(text is present)')
+    expect(b).toContain('(those tests pass)')
+    expect(b).toContain('Plan given to the coder')
+  })
+  test('a fence open at the cut is closed, so the Closes line stays outside it', () => {
+    const b = prBody({ ...base, issue: 5, closes: true, what: '```\n' + 'x\n'.repeat(1000) + '```' })
+    expect((b.match(/^```/gm) ?? []).length % 2).toBe(0)
+    expect(b.indexOf('Closes #5')).toBeGreaterThan(b.lastIndexOf('```'))
+  })
+  test('inverted greps and file-existence tests claim no more than they show', () => {
+    const d = (argv: string[]) => prBody({ ...base, predicates: [{ id: 'g', argv }] })
+    expect(d(['grep', '-q', '-v', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['grep', '-qL', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['test', '-f', 'a'])).toContain('(the path exists)')
+    expect(d(['test', '-f', 'a'])).not.toContain('text is present')
+  })
+  test('defuse leaves words that only contain a keyword, and plain issue mentions, alone', () => {
+    expect(defuse('disclosed #1, prefixes #2, see #3')).toBe('disclosed #1, prefixes #2, see #3')
+    expect(defuse('CLOSED: #4 and fixed o/r#5')).toBe('Part of #4 and Part of o/r#5')
   })
 })

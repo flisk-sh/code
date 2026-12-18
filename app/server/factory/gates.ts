@@ -185,7 +185,7 @@ export function reply(text: string, key: string): Record<string, unknown> | null
   return null
 }
 
-export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number; /** Only the planner's yes makes the pull request close the issue. */ closes?: boolean }
+export interface PlanItem { id: string; title: string; what: string; deps: string[]; files: string[]; predicates: Predicate[]; issue?: number; /** The planner says the item fixes its issue. Only this makes the pull request close it. */ closes?: boolean }
 export interface Plan { predicates: Predicate[]; items: PlanItem[]; questions: string[]; choices: string[][]; optional: string[] }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -284,7 +284,7 @@ export function refusedCall(tool: string, args: unknown): string | null {
     ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
 }
 
-/** Rewrites closing keywords before an issue number or link to "Part of", so only Factory decides what closes. */
+/** Rewrites every closing keyword GitHub acts on (close, fix, resolve in every form and case, before an issue number or link) to "Part of", so only Factory decides what closes. */
 export function defuse(text: string): string {
   return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
 }
@@ -296,6 +296,7 @@ function shows(argv: readonly string[]): string {
     const inverted = argv.some((x) => x === '--invert-match' || x === '--files-without-match' || (/^-[^-]/.test(x) && /[vL]/.test(x)))
     return inverted ? 'it exited 0' : 'the text is there'
   }
+  if (a === 'test' && /^-[efdsrwx]$/.test(b)) return 'the path exists'
   if (['bun', 'npm', 'pnpm', 'yarn'].includes(a) && argv.includes('test')) return 'those tests pass'
   if (a === 'pytest' || (a === 'go' && b === 'test') || (a === 'cargo' && b === 'test')) return 'those tests pass'
   return 'it exited 0'
@@ -306,11 +307,11 @@ export const PLAN_CUT = 1500
 /** The pull request body: what the change does, the changed files, the plan (and when it was cut), the issue line, the checks. */
 export function prBody(o: { what: string; files: readonly string[]; cut?: boolean; issue?: number; closes?: boolean; predicates: readonly Predicate[] }): string {
   const cut = !!o.cut || o.what.length > PLAN_CUT
-  const plan = defuse(o.what.slice(0, PLAN_CUT).trim())
+  let plan = defuse(o.what.slice(0, PLAN_CUT).trim())
+  if ((plan.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).length % 2) plan += '\n```' // a cut inside a fence must not swallow what follows
   const first = defuse(o.what.trim()).split(/(?<=[.!?])\s|\n/)[0]?.trim().slice(0, 300) || 'Change made by Factory.'
   const files = o.files.length ? o.files.map((f) => `- \`${f}\``).join('\n') : '- no changed file read'
-  const fence = (plan.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).length % 2 ? '\n```' : ''
   const issue = o.issue ? `${o.closes ? 'Closes' : 'Part of'} #${o.issue}\n\n` : ''
   const checks = o.predicates.length ? o.predicates.map((p) => `\`${p.argv.join(' ')}\` (${shows(p.argv)})`).join('; ') : 'no item check'
-  return `${first}\n\n## Changed files\n\n${files}\n\n## Plan given to the coder\n\n${plan}${fence}${cut ? `\n\n(Cut at ${PLAN_CUT} characters.)` : ''}\n\n${issue}Checked before opening: ${checks}.`
+  return `${first}\n\n## Changed files\n\n${files}\n\n## Plan given to the coder\n\n${plan}${cut ? `\n\n(Cut at ${PLAN_CUT} of ${o.what.length} characters.)` : ''}\n\n${issue}Checked before opening: ${checks}.`
 }

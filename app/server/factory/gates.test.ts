@@ -218,4 +218,22 @@ describe('the pull request body', () => {
     expect(c('no')).toBeUndefined()
     expect(c('maybe')).toBeUndefined()
   })
+  // from the merged tests, adapted
+  test('without closes it says Part of', () => {
+    const b = prBody({ ...base, issue: 5, what: 'Part of 329, does not close #329' })
+    expect(b).toContain('Part of #5')
+    expect(closing.test(b)).toBe(false)
+  })
+  test('a fence open at the cut is closed', () => {
+    const b = prBody({ ...base, issue: 5, closes: true, what: '```\n' + 'x\n'.repeat(1000) + '```' })
+    expect((b.match(/^```/gm) ?? []).length % 2).toBe(0)
+    expect(b.indexOf('Closes #5')).toBeGreaterThan(b.lastIndexOf('```'))
+  })
+  test('inverted greps and file tests claim no more than they show', () => {
+    const d = (argv: string[]) => prBody({ ...base, predicates: [{ id: 'g', argv }] })
+    expect(d(['grep', '-q', '-v', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['grep', '-qL', 'x', 'a'])).toContain('(it exited 0)')
+    expect(d(['test', '-f', 'a'])).toContain('(the path exists)')
+  })
+  })
 })

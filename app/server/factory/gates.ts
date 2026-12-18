@@ -309,7 +309,7 @@ export function prBody(o: { what: string; files: readonly string[]; cut?: boolea
   const cut = !!o.cut || o.what.length > PLAN_CUT
   let plan = defuse(o.what.slice(0, PLAN_CUT).trim())
   if ((plan.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).length % 2) plan += '\n```' // a cut inside a fence must not swallow what follows
-  const first = defuse(o.what.trim()).split(/(?<=[.!?])\s|\n/)[0]?.trim().slice(0, 300) || 'Change made by Factory.'
+  const first = defuse(o.what.replace(/^ {0,3}(`{3,}|~{3,}).*$/gm, '').trim()).split(/(?<=[.!?])\s|\n/)[0]?.trim().slice(0, 300) || 'Change made by Factory.'
   const files = o.files.length ? o.files.map((f) => `- \`${f}\``).join('\n') : '- no changed file read'
   const issue = o.issue ? `${o.closes ? 'Closes' : 'Part of'} #${o.issue}\n\n` : ''
   const checks = o.predicates.length ? o.predicates.map((p) => `\`${p.argv.join(' ')}\` (${shows(p.argv)})`).join('; ') : 'no item check'

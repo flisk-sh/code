@@ -235,5 +235,4 @@ describe('the pull request body', () => {
     expect(d(['grep', '-qL', 'x', 'a'])).toContain('(it exited 0)')
     expect(d(['test', '-f', 'a'])).toContain('(the path exists)')
   })
-  })
 })

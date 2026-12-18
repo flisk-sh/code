@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { LIMITS, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
+import { LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
 
 const green = { name: 'test', app: 'github-actions', status: 'COMPLETED', conclusion: 'SUCCESS' }
 const facts = (over: Partial<GateFacts> = {}, pr: Partial<GateFacts['pr']> = {}): GateFacts => ({
@@ -180,5 +180,42 @@ describe('limits, issues, ratchets and records', () => {
         for (const o of opts) { expect(o.length).toBeGreaterThan(0); expect(o.length).toBeLessThanOrEqual(120); expect(o).toBe(o.trim()) }
       }
     }
+  })
+})
+
+describe('the pull request body', () => {
+  const g = { id: 'g', argv: ['grep', '-q', 'x', 'a.ts'] }
+  const base = { what: 'Do it. Then more.', files: ['a.ts'], predicates: [g] }
+  const closing = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s*(#|\S+\/\S+#|https)/i
+  test('opens with the first sentence, then files, then the plan', () => {
+    const b = prBody(base)
+    expect(b.startsWith('Do it.\n')).toBe(true)
+    expect(b.indexOf('`a.ts`')).toBeLessThan(b.indexOf('Plan given to the coder'))
+  })
+  test('closing keywords in planner text close nothing; only closes yes closes', () => {
+    const w = 'Fixes #1\ncloses #2\nRESOLVED: o/r#3 and Close https://github.com/o/r/issues/4'
+    expect(closing.test(prBody({ ...base, what: w, issue: 5 }))).toBe(false)
+    expect(prBody({ ...base, issue: 5 })).toContain('Part of #5')
+    expect(prBody({ ...base, issue: 5, closes: true })).toContain('Closes #5')
+    expect(defuse('disclosed #1, see #3')).toBe('disclosed #1, see #3')
+  })
+  test('says when the plan was cut', () => {
+    expect(prBody({ ...base, what: 'x'.repeat(2000) })).toContain('Cut at 1500')
+    expect(prBody({ ...base, cut: true })).toContain('Cut at 1500')
+    expect(prBody(base)).not.toContain('Cut at')
+  })
+  test('the checks line says what each check shows', () => {
+    const b = prBody({ ...base, predicates: [g, { id: 't', argv: ['bun', 'test', 'a'] }, { id: 'l', argv: ['sh', 'x.sh'] }] })
+    expect(b).toContain('(the text is there)')
+    expect(b).toContain('(those tests pass)')
+    expect(b).toContain('(it exited 0)')
+  })
+  test('closes in planFrom: only yes or true', () => {
+    const item = (closes: unknown) => ({ predicates: [g], items: [{ id: 'a', title: 't', files: ['a'], closes }] })
+    const c = (v: unknown) => (planFrom(item(v)) as { items: { closes?: boolean }[] }).items[0]?.closes
+    expect(c('yes')).toBe(true)
+    expect(c(true)).toBe(true)
+    expect(c('no')).toBeUndefined()
+    expect(c('maybe')).toBeUndefined()
   })
 })

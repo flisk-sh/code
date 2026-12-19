@@ -602,6 +602,23 @@ describe('factory runs (ADR-158)', () => {
     })
   })
 
+  test('planning reads a fresh fetch of the default branch', async () => {
+    const t = world()
+    const git: string[] = []
+    const run = t.deps.exec
+    t.deps.exec = (argv, opts) => {
+      git.push(argv.join(' '))
+      if (argv[0] === 'git' && argv.includes('ls-remote')) return Promise.resolve({ code: 0, out: 'fresh9\trefs/heads/main', err: '' })
+      return run(argv, opts)
+    }
+    const sent = t.deps.tasks.send
+    t.deps.tasks.send = async (id, content, images) => { if (content.startsWith('Factory planning')) git.push('PLANNING PROMPT'); return sent(id, content, images) }
+    await t.started()
+    const reset = git.findIndex((c) => c.endsWith('reset --hard fresh9'))
+    expect(reset).toBeGreaterThan(-1)
+    expect(reset).toBeLessThan(git.indexOf('PLANNING PROMPT'))
+  })
+
   test('a file whose lines the diff does not show is not merged by itself', async () => {
     const t = world({ unlisted: true, changed: ['src/a.ts'] })
     await t.started()

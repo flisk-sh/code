@@ -375,6 +375,9 @@ export function createFactory(deps: FactoryDeps) {
     if (stopped(r)) return
     if ('error' in made) return halt(r, 'asking', made.error)
     r.planTask = made.id
+    // The task's worktree is made from the local checkout, which may be old: planning reads origin's default branch.
+    const tip = await baseTip(r, made.dir)
+    await must(git(r, made.dir, ['reset', '--hard', tip], { write: true }), 'moving the plan worktree to the base')
     const key = randomBytes(8).toString('hex')
     const head = [
       `Factory planning turn. Goal from the person: ${r.goal}`,

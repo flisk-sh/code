@@ -61,6 +61,8 @@ export interface Run {
   classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; /** How often Factory planned again because a check could not run. */ replans?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
   /** Planning turns in a row that failed without a plan. */
   planFails?: number
+  /** The base tip the goal was last checked on. */
+  goalTip?: string
 }
 
 export interface Ran { /** null: no exit code (timeout, signal, could not start). */ code: number | null; out: string; err: string; cut?: boolean }
@@ -994,8 +996,9 @@ export function createFactory(deps: FactoryDeps) {
     i.why = notes.length ? `${base}; ${notes.join('; ')}` : base
   }
 
-  async function finish(r: Run): Promise<void> {
-    const dir = await checkout(r, await baseTip(r, deps.projectRoot), 'base')
+  /** Checks every goal predicate on a fresh checkout of the base's tip. why is set when the check could not run. */
+  async function checkGoal(r: Run, tip: string): Promise<{ pass: boolean; why: string }> {
+    const dir = await checkout(r, tip, 'base')
     // A fresh checkout has no packages: install the locked ones, without package scripts (prepare changes shared git settings). No lockfile: as before.
     let why = ''
     if (existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb'))) {
@@ -1009,8 +1012,13 @@ export function createFactory(deps: FactoryDeps) {
       journal(r, `goal predicate ${p.id}: ${c.result}`, `${p.argv.join(' ')}\n${c.out}`)
       got.push(c.result)
     }
+    return { pass: got.every((x) => x === 'pass'), why }
+  }
+
+  async function finish(r: Run): Promise<void> {
+    const { pass, why } = await checkGoal(r, await baseTip(r, deps.projectRoot))
     r.doneAt = now()
-    if (got.every((x) => x === 'pass')) return halt(r, 'done', `every predicate passes on ${r.base}`)
+    if (pass) return halt(r, 'done', `every predicate passes on ${r.base}`)
     if (why) return halt(r, 'asking', `the goal could not be checked: ${why}. Answer to check again or plan again.`)
     halt(r, 'asking', `the items are merged but the goal is not met: ${r.predicates.filter((p) => r.results[p.id] !== 'pass').map((p) => p.id).join(', ')}. Answer to plan again.`)
   }
@@ -1066,9 +1074,31 @@ export function createFactory(deps: FactoryDeps) {
     // One owner at a time: what was interrupted first, then the next item whose dependencies are merged.
     const open = r.items.filter((i) => ['pushing', 'checking', 'verifying'].includes(i.state)).length
     const next = r.items.find((i) => i.state === 'owning' && !parked(i)) ?? (open < LIMITS.openPrs ? r.items.find((i) => i.state === 'ready' && !parked(i) && i.deps.every((d) => r.items.some((x) => x.id === d && x.state === 'done'))) : undefined)
+    // Whenever the base moved since the goal was last checked, check it before more work starts: it may be met already.
+    if (r.predicates.length && r.items.some((i) => i.state !== 'done')) {
+      const tip = await baseTip(r, deps.projectRoot)
+      if (tip !== r.goalTip) {
+        r.goalTip = tip
+        if ((await checkGoal(r, tip)).pass) return goalMet(r)
+      }
+    }
     if (next) return start(r, next)
     if (r.items.every((i) => i.state === 'done')) return finish(r)
     if (!r.items.some((i) => ['proving', 'pushing', 'checking', 'verifying', 'watching'].includes(i.state))) halt(r, 'paused', WAITING)
+  }
+
+  async function goalMet(r: Run): Promise<void> {
+    await stopTurns(r)
+    const why = 'the goal is already met'
+    for (const i of r.items) {
+      if (i.state === 'done') continue
+      if (i.pr) await sh(r, ['gh', 'pr', 'close', String(i.pr), '--repo', r.repo, '--comment', why], deps.projectRoot, { write: true })
+      i.state = 'done'
+      i.why = why
+      journal(r, 'done', why, i)
+    }
+    r.doneAt = now()
+    halt(r, 'done', `every predicate passes on ${r.base}; ${why}`)
   }
 
   async function stopTurns(r: Run) {

@@ -18,7 +18,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, lock: false, installs: [] as string[][], installOk: true, installed: false,
+    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
@@ -27,7 +27,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const no = (): Ran => ({ code: 1, out: '', err: '' })
   const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
-    if (argv[0] === 'check') return (argv[1] === 'goal' ? w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
+    if (argv[0] === 'check') return (argv[1] === 'goal' ? (++w.goalCalls > 1 || w.early) && w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
     if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
     const line = a.join(' ')
@@ -35,7 +35,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'rev-parse' && a[1]?.includes(':')) return ok(w.blobs[a[1].split(':')[1]!] ?? 'blob0')
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
-      if (a[0] === 'ls-remote') return ok('tip0\trefs/heads/main')
+      if (a[0] === 'ls-remote') return ok(`${w.tip}\trefs/heads/main`)
       if (a[0] === 'rev-list') return ok(String(w.ahead))
       if (a[0] === 'diff' && a.includes('--name-only')) return ok(w.changed.join('\n'))
       if (a[0] === 'diff' && a.includes('--')) {
@@ -60,6 +60,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
     if (line.startsWith('pr edit')) { w.edits.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
     if (line.startsWith('pr create')) { w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
+    if (line.startsWith('pr close')) { w.log.push(line); w.pr!.state = 'CLOSED'; return ok() }
     if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
@@ -729,6 +730,7 @@ describe('factory runs (ADR-158)', () => {
     await t.call(`/api/factory/${id}`, { do: 'answer', text: 'try again' })
     await t.tick()
     t.approve()
+    for (let n = 0; n < 12 && t.w.log.filter((l) => l === 'pr create').length < 2; n++) await t.tick()
     t.w.goalPasses = true
     await finish(t)
     expect(t.w.made.filter((m) => m.includes(':2:one]'))).toHaveLength(1)
@@ -1477,7 +1479,7 @@ describe('goal check installs locked packages', () => {
     await t.started()
     await finish(t)
     const r = await t.get()
-    expect(t.w.installs).toEqual([['bun', 'install', '--frozen-lockfile', '--ignore-scripts']])
+    expect(t.w.installs.at(-1)).toEqual(['bun', 'install', '--frozen-lockfile', '--ignore-scripts'])
     expect(r).toMatchObject({ state: 'done', results: { g: 'pass' } })
   })
 
@@ -1544,4 +1546,20 @@ describe('goal check installs locked packages', () => {
     })
   })
 
+})
+
+describe('the goal is already met', () => {
+  test('a goal that passes on a moved base ends the run: items done, open pull request closed', async () => {
+    const t = world({ check: 'IN_PROGRESS' })
+    await t.started()
+    await t.tick(3)
+    expect(t.w.log).toContain('pr create')
+    t.w.tip = 'tip1'
+    t.w.early = true
+    await t.tick(3)
+    const r = await t.get()
+    expect(r.state).toBe('done')
+    expect(r.items.every((i: any) => i.state === 'done' && i.why === 'the goal is already met')).toBe(true)
+    expect(t.w.log.some((l) => l.startsWith('pr close 7 --repo o/r --comment the goal is already met'))).toBe(true)
+  })
 })

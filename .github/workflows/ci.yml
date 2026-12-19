@@ -7,7 +7,7 @@ on:
     branches: [main, claude/code-m0-skeleton]
   workflow_dispatch:
   # flisk-sh/secrets starts this after it stores a new CLOUDFLARE_API_TOKEN, and its rotation goes red if the deploy
-  # fails (flisk-sh/secrets ADR-0027). It always deploys, and skips the Mac job.
+  # fails (flisk-sh/secrets ADR-0028). It always deploys, and skips the Mac job.
   repository_dispatch:
     types: [deploy-token-rotated]
 permissions:

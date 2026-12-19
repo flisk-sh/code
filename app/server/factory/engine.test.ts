@@ -307,6 +307,18 @@ describe('factory runs (ADR-158)', () => {
     expect(pushes(t.w.log)).toBe(0)
   })
 
+  test('an item whose predicates already pass on the base is done without a commit', async () => {
+    const t = world({ itemPasses: true })
+    t.w.idle = true
+    await t.started()
+    await t.tick(8)
+    const r = await t.get()
+    expect(r.items[0]).toMatchObject({ state: 'done', why: 'its predicates already pass on the base, nothing to change' })
+    expect(r.items.filter((i: any) => i.state === 'person')).toHaveLength(0)
+    expect(pushes(t.w.log)).toBe(0)
+    expect(t.w.log.filter((l) => /pr create/.test(l))).toHaveLength(0)
+  })
+
   test('a check that stays red on GitHub proposes a check', async () => {
     const t = world({ check: 'FAILURE' })
     await t.started()
@@ -802,7 +814,9 @@ describe('factory runs (ADR-158)', () => {
     const t = world()
     await t.started()
     t.w.sends.push({}, { retry: true, error: 'limit' })
+    t.w.itemPasses = false
     await t.tick(3)
+    t.w.itemPasses = true
     t.w.clock += 5 * 3_600_000
     await finish(t)
     expect(merges(t.w.log)).toBe(1)
@@ -819,7 +833,7 @@ describe('factory runs (ADR-158)', () => {
   })
 
   test('turns without a commit propose no check that nothing could prove', async () => {
-    const t = world({ idle: true })
+    const t = world({ idle: true, itemPasses: false })
     await t.started()
     await t.tick(10)
     const r = await t.get()

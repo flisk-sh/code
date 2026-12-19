@@ -245,12 +245,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
   const at = (ms: number) => new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 
   /** Starts one claude process. `onLine` may return a reason to stop it. It is stopped after `ms` of silence, or at `cap`. `busy`: a command is running, so silence is expected. */
-  function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false) {
+  function launch(bin: string, args: string[], env: Record<string, string>, input: string, onLine: (line: string) => string | null, signal: AbortSignal, ms: number, cwd = o.root, cap = ms, busy = () => false, open = () => false) {
     return new Promise<{ code: number | null; failure: string | null; why?: StopWhy; lingered: boolean; cut: boolean }>((done) => {
       let failure: string | null = null
       let why: StopWhy | undefined
       let quiet: ReturnType<typeof setTimeout> | undefined, lingered = false, cut = false
-      const waiting = () => quiet !== undefined && hasOwnCommand(child) // answered, and its own command still runs
+      const waiting = () => quiet !== undefined && (open() || hasOwnCommand(child)) // answered, and its own command still runs
       let buffer = ''
       const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: true })
       children.add(child)
@@ -281,7 +281,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (reason === DONE) setTimeout(() => kill(child), RESULT_GRACE_MS).unref()
           else if (reason === LINGER || reason === WORKING) {
             clearTimeout(quiet)
-            const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => (hasOwnCommand(child) ? quiet!.refresh() : ((lingered = true), kill(child))), o.followUpMs ?? FOLLOW_UP_MS)
+            const wait = (): ReturnType<typeof setTimeout> => setTimeout(() => (open() || hasOwnCommand(child) ? quiet!.refresh() : ((lingered = true), kill(child))), o.followUpMs ?? FOLLOW_UP_MS)
             quiet = reason === LINGER ? wait() : undefined
           } else if (reason !== null) stop(reason)
         } catch {
@@ -421,6 +421,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const live = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     let unapproved = false
     let limited = false
+    const flows = new Set<string>() // workflows that ran and have not reported back: they run inside Claude, in no process group of their own
     let background = false // a background command, monitor or workflow was started: its follow-up comes after a result
     let rejectedAt: number | undefined
     const deadline = new Map<string, number>() // when a shell command's own timeout (and a margin) is over
@@ -553,13 +554,18 @@ export function createClaudeAgent(o: ClaudeOpts) {
         }
         return null
       }
+      if (ev.type === 'system' && ev.subtype === 'task_notification') {
+        const own = typeof ev.tool_use_id === 'string' ? ev.tool_use_id : ''
+        if (own && flows.has(own)) flows.delete(own)
+        else if (!own) flows.clear()
+      }
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
       if (ev.type === 'result') {
         result = ev
         // Only the account's own limit locks: a context or token limit does not, and a rejection that the run went on from does not count.
         const until = ev.is_error === true && (rejectedAt !== undefined || isAccountLimit(String(ev.result))) ? (rejectedAt ?? resetIn(String(ev.result), now())) : null
         if (until && until > now()) limitedUntil.set(info.account?.id ?? '', until), (limited = true)
-        if (running.size === 0) return background ? LINGER : DONE
+        if (running.size === 0) return background || flows.size > 0 ? LINGER : DONE
       }
       if (ev.type === 'rate_limit_event') rejectedAt = ev.rate_limit_info?.status === 'rejected' && typeof ev.rate_limit_info.resetsAt === 'number' ? ev.rate_limit_info.resetsAt * 1000 : undefined
       else if (ev.type === 'assistant' || ev.type === 'user') rejectedAt = undefined
@@ -625,7 +631,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
           }
           settle(id)
           // Only a call that ran can leave something behind to report later.
-          background ||= ran && (use?.name === 'Monitor' || use?.name === 'Workflow' || (use?.input as Event | undefined)?.run_in_background === true)
+          background ||= ran && (use?.name === 'Monitor' || (use?.input as Event | undefined)?.run_in_background === true)
+          if (ran && use?.name === 'Workflow') flows.add(id)
           // Without an allow the call never ran. With one it ran and failed.
           const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
           if (use?.name === 'Agent') {
@@ -669,13 +676,15 @@ export function createClaudeAgent(o: ClaudeOpts) {
       const json = n > 0 && imagesSupported(info.version)
       const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: [...where.folders, ...(where.readRoots ?? [])], attribution: attributed(), prePrompt: o.prePrompt?.(), json, ...mcpArgs(t, settingsPath) })
       const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
-      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root, o.capMs ?? RUN_CAP_MS, () => running.size > 0 || [...commands.keys()].some((id) => (deadline.get(id) ?? 0) > Date.now()))
+      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root, o.capMs ?? RUN_CAP_MS, () => running.size > 0 || [...commands.keys()].some((id) => (deadline.get(id) ?? 0) > Date.now()), () => flows.size > 0)
     } finally {
       over.abort()
       off()
       for (const id of [...writes.keys()]) settle(id)
       // Stopped or failed: no command or subagent is left showing as running.
-      for (const [id, row] of commands) ended(id, { content: `${row.content} Failed`, detail: 'Stopped before it finished.' })
+      // A run that ended well did not fail the commands of its subagents (a workflow's): they end with it.
+      const well = (result as Event | null)?.subtype === 'success' && (result as Event | null)?.is_error !== true
+      for (const [id, row] of commands) ended(id, well ? { detail: 'Ended with the run; no result was reported.' } : { content: `${row.content} Failed`, detail: 'Stopped before it finished.' })
       for (const id of running) t.say({ role: 'tool', content: '', parent: id, done: 'error', detail: 'Stopped before it answered.' })
       // A session Claude never answered in may or may not exist on disk; a fresh id is safe either way.
       if (!t.session.started) t.session.id = randomUUID()

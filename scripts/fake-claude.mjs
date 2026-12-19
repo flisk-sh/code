@@ -109,7 +109,7 @@ let last = 'done'
 let replies = 0
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
-  if (step.linger || step.after || step.child || step.helper) continue
+  if (step.linger || step.after || step.child || step.helper || step.notify) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.sleep) {
     await Bun.sleep(step.sleep)
@@ -173,6 +173,13 @@ for (const step of script.filter((s) => s.after)) {
   await Bun.sleep(4000)
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
+}
+// "notify": a workflow started earlier reports back after this many ms of silence, then the program answers and ends.
+for (const step of script.filter((s) => s.notify)) {
+  await Bun.sleep(step.notify)
+  emit({ type: 'system', subtype: 'task_notification', session_id: session, status: 'completed', summary: 'Workflow finished' })
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'The workflow finished.' }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: 'The workflow finished.', modelUsage })
 }
 // Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
 // Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.

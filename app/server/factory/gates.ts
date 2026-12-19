@@ -71,8 +71,8 @@ export function mergeGate(f: GateFacts): Gate {
     const optional = f.optional.includes(c.name) && !f.required.some((r) => r.name === c.name)
     if (got === 'red') return no('fix', `check "${c.name}" failed`)
     if (got === 'running') waiting.push(`check "${c.name}" is running`)
-    // Skipped or neutral is fine where that has happened before; cancelled is fine only for a check nothing requires.
-    else if (got === 'other' && !(f.optional.includes(c.name) && (/^(SKIPPED|NEUTRAL)$/.test(c.conclusion ?? '') || optional))) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
+    // GitHub counts skipped and neutral as passing; cancelled is fine only for a check nothing requires.
+    else if (got === 'other' && !(/^(SKIPPED|NEUTRAL)$/.test(c.conclusion ?? '') || (f.optional.includes(c.name) && optional))) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
   }
   const open = pr.threads.filter((t) => !t.isResolved)
   const answer = (t: { key?: string }) => f.answers?.[t.key ?? '']

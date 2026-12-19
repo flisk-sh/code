@@ -6,6 +6,10 @@ on:
   push:
     branches: [main, claude/code-m0-skeleton]
   workflow_dispatch:
+  # flisk-sh/secrets starts this after it stores a new CLOUDFLARE_API_TOKEN, and its rotation goes red if the deploy
+  # fails (flisk-sh/secrets ADR-0027). It always deploys, and skips the Mac job.
+  repository_dispatch:
+    types: [deploy-token-rotated]
 permissions:
   contents: read
 concurrency:
@@ -25,7 +29,9 @@ jobs:
       - id: changes
         name: does this PR touch the Mac app
         run: |
-          if [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|\.github/workflows/)'; then
+          if [ "${{ github.event_name }}" = repository_dispatch ]; then
+            echo mac=false >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|\.github/workflows/)'; then
             echo mac=true >> "$GITHUB_OUTPUT"
           else
             echo mac=false >> "$GITHUB_OUTPUT"
@@ -36,9 +42,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           EVENT: ${{ github.event_name }}
         run: |
-          # A manual run always deploys. If the earlier commit cannot be compared, deploy too: shipping twice does no harm,
+          # A manual run, or a new token from flisk-sh/secrets, always deploys. If the earlier commit cannot be compared, deploy too: shipping twice does no harm,
           # never shipping does.
-          if [ "$EVENT" = workflow_dispatch ] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- website 2>/dev/null; then
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = repository_dispatch ] || ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- website 2>/dev/null; then
             echo website=true >> "$GITHUB_OUTPUT"
           else
             echo website=false >> "$GITHUB_OUTPUT"
@@ -88,7 +94,7 @@ jobs:
   # step reads the live page back, so green also means the new page is what visitors get.
   deploy-website:
     needs: [lint, test]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.lint.outputs.website == 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && needs.lint.outputs.website == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production

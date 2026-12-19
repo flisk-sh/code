@@ -590,6 +590,19 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(said.at(-1)!.content).toContain('stopped waiting for a follow-up')
   }, 90_000)
 
+  test('a workflow still running keeps the process alive past the follow-up window, and its report ends the turn', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const started = Date.now()
+    const res = await a.send(id, [{ tool: 'Workflow', input: { script: 'x' } }, { text: 'It runs.' }, { notify: 2500 }] as Step[])
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500)
+    const said = await a.transcript(id)
+    expect(said.at(-1)!.content).toBe('The workflow finished.')
+    expect(said.map((m) => m.content).join('\n')).not.toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
   const waits = async (limits: { timeoutMs?: number; capMs?: number }, left: Record<string, number>) => {
     const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500, ...limits } })
     await a.autopilot()

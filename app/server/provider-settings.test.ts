@@ -81,7 +81,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -265,4 +265,18 @@ test('token ceilings are whole numbers from 0, kept when saved, with defaults (A
   const path = join(mkdtempSync(join(tmpdir(), 'fc-set-')), 'provider.json')
   if (set.ok) saveSettings(path, set.value)
   expect(tokenCeilings(loadSettings(path, base))).toEqual({ warn: 0, stop: 5000 })
+})
+
+describe('factoryAutoStart setting', () => {
+  test('on by default, saved when switched off, refused when not a boolean', () => {
+    expect(base.factoryAutoStart).not.toBe(false)
+    const off = validateSettings({ factoryAutoStart: false }, base)
+    expect(off.ok && off.value.factoryAutoStart).toBe(false)
+    const kept = off.ok ? validateSettings({ attribution: false }, off.value) : off
+    expect(kept.ok && kept.value.factoryAutoStart).toBe(false)
+    const file = join(mkdtempSync(join(tmpdir(), 'fa-')), 'provider.json')
+    if (off.ok) saveSettings(file, off.value)
+    expect(loadSettings(file, base).factoryAutoStart).toBe(false)
+    for (const bad of ['no', 0, null]) expect(validateSettings({ factoryAutoStart: bad }, base).ok).toBe(false)
+  })
 })

@@ -18,8 +18,8 @@ describe('the merge gate (ADR-158)', () => {
   const blocked: [string, GateFacts, string][] = [
     ['a failed check', facts({}, check({ status: 'COMPLETED', conclusion: 'FAILURE' })), 'fix'],
     ['a cancelled check', facts({}, check({ status: 'COMPLETED', conclusion: 'CANCELLED' })), 'wait'],
-    ['a skipped check', facts({}, check({ status: 'COMPLETED', conclusion: 'SKIPPED' })), 'wait'],
-    ['a neutral check', facts({}, check({ status: 'COMPLETED', conclusion: 'NEUTRAL' })), 'wait'],
+    ['a skipped check', facts({}, check({ status: 'COMPLETED', conclusion: 'SKIPPED' })), 'merge'],
+    ['a neutral check', facts({}, check({ status: 'COMPLETED', conclusion: 'NEUTRAL' })), 'merge'],
     ['a stale check', facts({}, check({ status: 'COMPLETED', conclusion: 'STALE' })), 'wait'],
     ['an action-required check', facts({}, check({ status: 'COMPLETED', conclusion: 'ACTION_REQUIRED' })), 'wait'],
     ['a running check', facts({}, check({ status: 'IN_PROGRESS' })), 'wait'],
@@ -59,6 +59,11 @@ describe('the merge gate (ADR-158)', () => {
     const ql = (conclusion: string) => mergeGate(facts({ required: [{ name: 'ql' }], optional: ['ql'] }, { checks: [{ name: 'ql', status: 'COMPLETED', conclusion }] })).do
     expect([ql('NEUTRAL'), ql('SKIPPED'), ql('CANCELLED')]).toEqual(['merge', 'merge', 'wait'])
     expect(mergeGate(facts({ optional: ['extra'] }, check({ status: 'COMPLETED', conclusion: 'SKIPPED' }))).do).toBe('merge')
+  })
+
+  test('a skipped or neutral check does not block', () => {
+    for (const conclusion of ['SKIPPED', 'NEUTRAL']) expect(mergeGate(facts({}, { checks: [green, { name: 'deploy-website', status: 'COMPLETED', conclusion }] })).do).toBe('merge')
+    expect(mergeGate(facts({}, { checks: [green, { name: 'deploy-website', status: 'COMPLETED', conclusion: 'CANCELLED' }] })).do).toBe('wait')
   })
 
   test.each([

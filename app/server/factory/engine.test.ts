@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -85,7 +85,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const key = (p: string) => /"key":"(\w+)"/.exec(p)![1]!
   const replies = new Map<string, string>()
   const deps: FactoryDeps = {
-    dataDir: dir, projectRoot: dir, now: () => w.clock, env: {},
+    dataDir: dir, projectRoot: dir, now: () => w.clock, env: {}, autoStart: () => !!w.autoStart,
     exec: async (argv) => {
       const got = await run(argv)
       // The process dies right after the effect, before it can record it.
@@ -185,6 +185,32 @@ describe('factory runs (ADR-158)', () => {
       expect(t.w.edits).toHaveLength(1)
       expect(t.w.edits[0]).toStartWith('pr edit 7 --repo o/r --body One\n')
       expect(t.w.edits[0]).toContain('## Changed files\n\n- `src/a.ts`')
+    })
+  })
+
+  describe('Auto-Factory starts its own plan', () => {
+    const plan = async (t: ReturnType<typeof world>, mode: string) => {
+      const id = (await t.call('/api/factory', { goal: 'g1', mode })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick(2)
+      return t.get()
+    }
+    test('with the switch on, a plan without a question goes to running with no card, and the journal says so', async () => {
+      const t = world({ autoStart: true })
+      const r = await plan(t, 'auto')
+      expect(r.state).toBe('running')
+      expect(t.w.cards).toHaveLength(0)
+      expect(r.journal.map((j: any) => j.what)).toContain('started by itself')
+    })
+    test('Co-Factory still shows the plan card', async () => {
+      const t = world({ autoStart: true })
+      expect((await plan(t, 'co')).state).toBe('approval')
+      expect(t.w.cards).toHaveLength(1)
+    })
+    test('with the switch off, Auto-Factory shows the plan card', async () => {
+      const t = world({ autoStart: false })
+      expect((await plan(t, 'auto')).state).toBe('approval')
+      expect(t.w.cards).toHaveLength(1)
     })
   })
 

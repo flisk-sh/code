@@ -84,6 +84,8 @@ export interface FactoryDeps {
   notify?: (text: string) => void
   now?: () => number
   env?: Record<string, string | undefined>
+  /** Whether an Auto-Factory run starts its own plan when planning ends with no question. Absent: yes. Read at each plan. */
+  autoStart?: () => boolean
 }
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
@@ -422,6 +424,14 @@ export function createFactory(deps: FactoryDeps) {
       // A merged item keeps its record; one whose id the new plan takes again is kept under the plan it came from.
       const done = r.items.filter((i) => i.state === 'done').map((i) => (planned.some((p) => p.id === i.id) ? { ...i, id: `${i.id}@${r.gen ?? 0}` } : i))
       r.items = [...done, ...planned]
+      // Auto-Factory with the switch on grants its own plan, as an approved card would; Co-Factory and a switch that is off keep the card.
+      if (r.mode === 'auto' && (deps.autoStart?.() ?? true)) {
+        r.grant = { hash: hashPlan(r), until: now() + LIMITS.wallMs }
+        r.state = 'running'
+        r.startedAt = now()
+        journal(r, 'started by itself', `until ${new Date(r.grant.until).toISOString()}`)
+        return
+      }
       r.state = 'approval'
       openCard(r)
       tell(r, 'the plan is ready: approve it on the approvals page')

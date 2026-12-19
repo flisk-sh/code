@@ -1487,6 +1487,12 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
     if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
   }
+  const autoStart = status?.factoryAutoStart !== false
+  const changeAutoStart = async (value) => {
+    setStatus((s) => ({ ...s, factoryAutoStart: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
+  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1530,6 +1536,13 @@ function ProfilePanel({ status, setStatus }) {
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+            <VStack gap={1}>
+              <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
+              <Text type="supporting" color="secondary">When on, an Auto-Factory run goes to work as soon as its plan has no question. Co-Factory still shows the plan card.</Text>
+            </VStack>
+            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
+          </HStack>
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>

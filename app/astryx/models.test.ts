@@ -552,6 +552,8 @@ describe('the default mode for new tasks', () => {
     expect(agent).toContain("setMode('autopilot')")
     expect(app.match(/defaultMode: value/g)).toHaveLength(2)
     expect(app).toContain('Default mode for new tasks')
+    expect(app).toContain('Auto-Factory starts its own plans')
+    expect(app).toContain('factoryAutoStart: value')
     const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
     expect(pick).not.toContain('/api/settings')
   })

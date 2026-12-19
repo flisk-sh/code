@@ -556,8 +556,13 @@ export function createClaudeAgent(o: ClaudeOpts) {
       }
       if (ev.type === 'system' && ev.subtype === 'task_notification') {
         const own = typeof ev.tool_use_id === 'string' ? ev.tool_use_id : ''
-        if (own && flows.has(own)) flows.delete(own)
-        else if (!own) flows.clear()
+        // The workflow is over: its subagents' commands that never reported are not running any more, and a workflow that did not complete cut them off.
+        const over = own ? (flows.has(own) ? [own] : []) : [...flows]
+        const cut = ev.status === 'failed' || ev.status === 'stopped' || ev.status === 'killed'
+        for (const [id, row] of commands) {
+          if (row.parent && over.includes(row.parent)) ended(id, cut ? { content: `${row.content} Failed`, detail: 'Stopped before it finished.' } : { detail: 'Ended with the workflow; no result was reported.' })
+        }
+        for (const f of over) flows.delete(f)
       }
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
       if (ev.type === 'result') {

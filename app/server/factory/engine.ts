@@ -562,6 +562,20 @@ export function createFactory(deps: FactoryDeps) {
     const ahead = await must(git(r, dir, ['rev-list', '--count', `${await baseTip(r, dir)}..HEAD`]), 'comparing with the base')
     const committed = ahead !== '0' && head !== i.head
     if (asked && record(i, asked, text, committed, ahead !== '0') && !committed && ahead !== '0') { i.state = 'checking'; return }
+    if (!committed && ahead === '0' && !i.rule && !i.fix && i.predicates.length) {
+      // Nothing to change when the base already satisfies every predicate: that is done, not failed.
+      let all = true
+      for (const p of i.predicates) {
+        const got = await check(r, p, dir)
+        journal(r, `predicate ${p.id}: ${got.result}`, got.out, i)
+        if (got.result !== 'pass') { all = false; break }
+      }
+      if (all) {
+        Object.assign(i, { state: 'done', why: 'its predicates already pass on the base, nothing to change' })
+        journal(r, 'done without a commit', i.why, i)
+        return
+      }
+    }
     if (!committed) return failure(r, i, 'no commit', error ?? 'the turn ended without a new commit', head)
     for (const p of i.predicates) {
       const got = await check(r, p, dir)

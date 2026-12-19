@@ -603,6 +603,37 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(said.map((m) => m.content).join('\n')).not.toContain('stopped waiting for a follow-up')
   }, 90_000)
 
+  test('commands run by a workflow subagent get their own result', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const res = await a.send(id, [
+      { tool: 'Workflow', input: { script: 'x' } },
+      { text: 'It runs.' },
+      { tool: 'Bash', input: { command: 'echo from-subagent' }, parent: 'workflow', late: true },
+      { tool: 'Bash', input: { command: 'echo broke >&2; exit 3' }, parent: 'workflow', late: true },
+      { notify: 1500 },
+    ] as Step[])
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    const rows = (await a.transcript(id)).filter((m) => m.role === 'tool' && m.call)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.detail).toContain('from-subagent')
+    expect(rows[0]!.content).not.toContain('Failed')
+    expect(rows[1]!.content).toContain('Failed (exit 3)')
+    expect(rows[1]!.detail).toContain('broke')
+    expect(rows.map((r) => r.detail).join('\n')).not.toMatch(/Stopped before it finished|no result was reported/)
+  }, 90_000)
+
+  test('a workflow subagent command that reports no result ends with its workflow, not as cut off', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.send(id, [{ tool: 'Workflow', input: { script: 'x' } }, { text: 'It runs.' }, { tool: 'Bash', input: { command: 'true' }, parent: 'workflow', late: true, silent: true }, { notify: 1500 }] as Step[])
+    const row = (await a.transcript(id)).find((m) => m.role === 'tool' && m.call)!
+    expect(row.detail).toBe('Ended with the workflow; no result was reported.')
+    expect(row.content).not.toContain('Failed')
+  }, 90_000)
+
   const waits = async (limits: { timeoutMs?: number; capMs?: number }, left: Record<string, number>) => {
     const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500, ...limits } })
     await a.autopilot()

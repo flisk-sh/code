@@ -107,9 +107,10 @@ const run = (tool, input) => {
 let n = 0
 let last = 'done'
 let replies = 0
+let flow
 const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
-  if (step.linger || step.after || step.child || step.helper || step.notify) continue
+  if (step.linger || step.after || step.child || step.helper || step.notify || step.late) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.sleep) {
     await Bun.sleep(step.sleep)
@@ -122,8 +123,13 @@ for (const [at, step] of script.entries()) {
     emit({ type: 'assistant', message: { ...used, content: [{ type: 'text', text: step.text }] } })
     continue
   }
+  await tool(step, at)
+}
+// "silent": the call gets no result, as a workflow's subagent may not report one; "late": a step of a workflow's subagent, made after the answer; "parent": "workflow" is the call of the Workflow tool.
+async function tool(step, at) {
   const id = `toolu_${process.pid}_${++n}`
-  const from = step.parent ? { parent_tool_use_id: step.parent } : {}
+  if (step.tool === 'Workflow') flow = id
+  const from = step.parent ? { parent_tool_use_id: step.parent === 'workflow' ? flow : step.parent } : {}
   emit({ type: 'assistant', ...from, message: { ...(step.batch ? { id: step.batch } : {}), content: [{ type: 'tool_use', id, name: step.tool, input: step.input }] } })
   let allowed = step.skipHook === true
   let reason = 'blocked'
@@ -132,7 +138,7 @@ for (const [at, step] of script.entries()) {
     allowed = reply?.hookSpecificOutput?.permissionDecision === 'allow'
     reason = reply?.hookSpecificOutput?.permissionDecisionReason ?? reason
   }
-  if (step.open) continue
+  if (step.open || step.silent) return
   const reopening = reason.includes('is reopening this session')
   if (reopening) writeFileSync(resumeFile, JSON.stringify(script.slice(at)))
   let failed = false
@@ -174,6 +180,7 @@ for (const step of script.filter((s) => s.after)) {
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
 }
+for (const step of script.filter((s) => s.late)) await tool(step, -1)
 // "notify": a workflow started earlier reports back after this many ms of silence, then the program answers and ends.
 for (const step of script.filter((s) => s.notify)) {
   await Bun.sleep(step.notify)

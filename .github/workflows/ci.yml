@@ -56,6 +56,16 @@ jobs:
       # Ratchet: the committed bundles must be what the sources build to. A source edit without a rebuild fails here.
       - run: bun scripts/build-astryx.mjs
       - run: git diff --exit-code -- app/web
+  # GEL (flisk-sh/gel) proves a Factory change is tested: it puts each changed app/server/factory file back to main and
+  # runs the Factory tests again. change-verified blocks when they still pass; every other guard only reports.
+  gel:
+    if: github.event_name == 'pull_request'
+    permissions: { contents: read, checks: read, pull-requests: read }
+    uses: flisk-sh/gel/.github/workflows/gel.yml@fe776baa1c5b31d0095fc1a13f2651ade03d7599
+    with:
+      gel_ref: fe776baa1c5b31d0095fc1a13f2651ade03d7599
+      mode: report
+      block: change-verified
   test:
     runs-on: ubuntu-latest
     steps:

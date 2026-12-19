@@ -1,0 +1,10 @@
+{
+  "mode": "report",
+  "verify": {
+    "install": "npm install -g bun@1.4.5 && bun install --frozen-lockfile --ignore-scripts",
+    "test": "bun test app/server/factory",
+    "source": ["app/server/factory/**"],
+    "max_revert_files": 5,
+    "timeout_s": 300
+  }
+}

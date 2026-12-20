@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -69,6 +69,8 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
     if (line.includes('rules/branches')) return ok('0')
     if (/commits\/m1$/.test(line)) return ok(JSON.stringify({ parents: [{ sha: 'p1' }] }))
+    if (/commits\/p1$/.test(line)) return ok(JSON.stringify({ parents: w.grand ? [{ sha: 'p0' }] : [] }))
+    if (w.grand && line.includes('commits/p0/')) return ok(line.includes('/status') ? JSON.stringify({ state: 'success', statuses: [] }) : JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: w.grand }] }))
     if (line.includes('commits/p1/')) {
       if (w.parentRaw !== undefined) return typeof w.parentRaw === 'string' ? ok(w.parentRaw) : ok(JSON.stringify(w.parentRaw))
       if (line.includes('/status')) return ok(JSON.stringify({ state: 'success', statuses: [] }))
@@ -943,14 +945,35 @@ describe('factory runs (ADR-158)', () => {
     expect((await t.get()).items.filter((i: any) => i.fix)).toHaveLength(1)
   })
 
-  test('a parent that is cancelled or unreadable still adds the fix item', async () => {
-    for (const over of [{ parent: 'cancelled' }, { parentRaw: { message: 'Not Found' } }, { parentRaw: [] }]) {
+  test('a check already red on the default branch gets no fix item', async () => {
+    // The parent was cancelled: the commit before it says the check was already red.
+    const t = world({ main: 'failure', parent: 'cancelled', grand: 'failure' })
+    await t.started()
+    await t.tick(4)
+    await finish(t)
+    const r = await t.get()
+    expect(r.items.filter((i: any) => i.fix)).toHaveLength(0)
+    expect(r.items.some((i: any) => String(i.why).includes('already red'))).toBe(true)
+  })
+
+  test('a parent that cannot be read is waited on, with no fix item', async () => {
+    for (const over of [{ parentRaw: { message: 'Not Found' } }, { parentRaw: [] }]) {
       const t = world({ main: 'failure', ...over })
       await t.started()
       await t.tick(4)
       await finish(t)
-      expect((await t.get()).items.filter((i: any) => i.fix)).toHaveLength(1)
+      const r = await t.get()
+      expect(r.items.filter((i: any) => i.fix)).toHaveLength(0)
+      expect(r.items.some((i: any) => i.state === 'done')).toBe(false)
     }
+  })
+
+  test('a cancelled parent over a green commit still adds the fix item', async () => {
+    const t = world({ main: 'failure', parent: 'cancelled', grand: 'success' })
+    await t.started()
+    await t.tick(4)
+    await finish(t)
+    expect((await t.get()).items.filter((i: any) => i.fix)).toHaveLength(1)
   })
 
   test('a limit on the verifier turn is waited out', async () => {

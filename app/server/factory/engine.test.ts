@@ -171,6 +171,18 @@ describe('factory runs (ADR-158)', () => {
     expect(r.journal.map((j: any) => j.what).indexOf('verdict: pass')).toBeLessThan(r.journal.map((j: any) => j.what).indexOf('ready'))
   })
 
+  test('a draft a person made after taking Factory\'s draft off is not lifted by Factory', async () => {
+    const t = world()
+    await t.started()
+    for (let n = 0; n < 12 && !t.w.log.includes('pr create'); n++) await t.tick()
+    t.w.draft = false
+    await t.tick()
+    t.w.draft = true
+    await finish(t)
+    expect(t.w.ready).toEqual([])
+    expect(merges(t.w.log)).toBe(0)
+  })
+
   describe('the pull request body is the truthful one from prBody', () => {
     const planned = (item: Record<string, unknown>) => ({ predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'Make the engine truthful', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }], ...item }] })
     test('the created body has the title sentence, the changed files and the plan heading', async () => {

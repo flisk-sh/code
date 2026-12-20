@@ -761,6 +761,8 @@ export function createFactory(deps: FactoryDeps) {
   async function watchPr(r: Run, i: Item): Promise<void> {
     const pr = await view(r, i.pr!)
     if (!pr) return
+    // Seen as not a draft: someone took the draft off, so a later draft is theirs, not Factory's.
+    if (!pr.draft && i.madeDraft) i.madeDraft = false
     if (pr.mergeable === 'CONFLICTING') i.conflict = true
     else if (pr.mergeable === 'MERGEABLE') delete i.conflict
     const tip = await baseTip(r, i.dir!)

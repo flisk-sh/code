@@ -102,11 +102,11 @@ export function mergeGate(f: GateFacts): Gate {
 }
 
 const PROTECTED: readonly [RegExp, string][] = [
-  [/(^|\/)\.github\/|(^|\/)\.(claude|githooks|husky)\/|(^|\/)\.(mcp\.json|gitattributes)$/, 'CI, hooks or agent settings'],
-  [/(^|\/)(auth|login|secrets?|billing|payments?|migrations?|deploy)[^/]*(\/|\.[^/]*$)|(^|\/)(Dockerfile[^/]*|wrangler\.(toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
+  [/(?:^|\/)(?:\.github\/|\.(?:claude|githooks|husky)\/|\.(?:mcp\.json|gitattributes)$)/, 'CI, hooks or agent settings'],
+  [/(?:(?:^|\/)(?:auth|login|secrets?|billing|payments?|migrations?|deploy)(?:[^/]*\/|[^/.]*\.[^/]*$)|(?:^|\/)(?:Dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml)$|\.tf$)/i, 'auth, secrets, billing, migration or deploy'],
   [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
   [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Package\.resolved)$/, 'a lockfile'],
-  [/(^|\/)(__snapshots__|fixtures|test-?helpers?)\/|\.snap$/, 'test fixtures or snapshots'],
+  [/(?:(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$)/, 'test fixtures or snapshots'],
 ]
 export const GEL_PROOF = 'GEL proved the change is tested'
 const FACTORY_DIR = 'app/server/factory/'
@@ -311,7 +311,7 @@ export function refusedCall(tool: string, args: unknown): string | null {
 
 /** Rewrites every closing keyword GitHub acts on (close, fix, resolve in every form and case, before an issue number or link) to "Part of", so only Factory decides what closes. */
 export function defuse(text: string): string {
-  return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
+  return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*(?::\s*)?(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
 }
 
 /** What a check shows, and nothing more. */

@@ -861,8 +861,8 @@ describe('factory runs (ADR-158)', () => {
     expect((await t.get()).items[0].attempts).toBe(0)
   })
 
-  test('a check written by a task is not run before the person has seen it, and never if it pushes or uses gh', async () => {
-    for (const [line, asked] of [['CHECK: gh pr merge 5 --admin', false], ['CHECK: check rule', true]] as const) {
+  test('a check written by a task is never run by the app before CI, and never if it pushes or uses gh', async () => {
+    for (const [line] of [['CHECK: gh pr merge 5 --admin'], ['CHECK: check rule']] as const) {
       const t = world({ check: 'FAILURE' })
       const read = t.deps.tasks.read
       t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || line } }
@@ -871,7 +871,7 @@ describe('factory runs (ADR-158)', () => {
       t.deps.exec = (argv, opts) => { ran.push(argv.join(' ')); return run(argv, opts) }
       await t.started()
       await t.tick(10)
-      expect(t.w.cards.some((c) => c.tool === 'factory-check')).toBe(asked)
+      expect(t.w.cards.some((c) => c.tool === 'factory-check')).toBe(false)
       expect(ran.some((c) => c.startsWith('gh pr merge 5') || c.startsWith('check rule'))).toBe(false)
     }
   })
@@ -1045,6 +1045,20 @@ describe('factory runs (ADR-158)', () => {
     expect(git.some((c) => / origin\/main/.test(c))).toBe(false)
     const env = (await exec(['sh', '-c', 'echo $GIT_NO_REPLACE_OBJECTS $GIT_GRAFT_FILE'], { cwd: tmpdir() })).out.trim()
     expect(env).toBe('1 /dev/null')
+  })
+
+  test('a new check is proven by the tests CI runs on its pull request or dropped', async () => {
+    const t = world({ check: 'FAILURE' })
+    const read = t.deps.tasks.read
+    t.deps.tasks.read = async (task) => { const got = (await read(task))!; return { ...got, text: got.text || 'CHECK: check rule' } }
+    await t.started()
+    await t.tick(40)
+    expect(t.w.cards.some((c) => c.tool === 'factory-check')).toBe(false)
+    const r = await t.get()
+    // The owner is told to commit the script with a test that bun test runs: CI is the proof.
+    expect(t.w.prompts.some((p) => p.includes('bun test') && p.includes('scripts/factory-checks/') && p.includes('CI runs that test'))).toBe(true)
+    // CI stays red: the proof failed, so the check is dropped and nobody is asked.
+    expect(r.items.find((i: any) => i.rule)).toMatchObject({ state: 'done', why: 'dropped: could not be proven in CI' })
   })
 
   test('a check the person refused is never published, also after Resume', async () => {

@@ -130,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     guard gen == generation else { return }
     if let r = line.range(of: #"http://127\.0\.0\.1:\d+/index\.html#\S+"#, options: .regularExpression), web.url?.host != "127.0.0.1" {
       if let u = URL(string: String(line[r])) { web.load(URLRequest(url: u)) }
+    } else if line == "relaunch: update" {
+      // The server rebuilt from a newer main and nothing is working. Never drops waiting messages: the server asks again on its next check.
+      if !unsent { startServer() }
     } else if line.hasPrefix("approvals: ") {
       let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
       if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true; watchApprovals(u) }

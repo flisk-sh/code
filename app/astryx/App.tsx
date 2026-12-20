@@ -1500,6 +1500,12 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
     if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
   }
+  const autoUpdate = status?.autoUpdate !== false
+  const changeAutoUpdate = async (value) => {
+    setStatus((s) => ({ ...s, autoUpdate: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ autoUpdate: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, autoUpdate: !value }))
+  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1553,6 +1559,15 @@ function ProfilePanel({ status, setStatus }) {
           <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
           <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
         </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+          <VStack gap={1}>
+            <Text type="label" weight="semibold">Update itself</Text>
+            <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+          </VStack>
+          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={changeAutoUpdate} />
+        </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>

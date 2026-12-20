@@ -122,7 +122,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::No CLOUDFLARE_API_TOKEN, so nothing was deployed. See https://github.com/flisk-sh/secrets/blob/main/AGENTS.md"; exit 1; }
-          npx --yes wrangler@4 deploy
+      - name: Deploy, check the live site and roll back if broken
+        uses: flisk-sh/.github/actions/safe-deploy@main
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        with:
+          url: https://code.flisk.si
+          working-directory: website
+          wrangler: npx --yes --ignore-scripts wrangler@4
+          deploy: npx --yes --ignore-scripts wrangler@4 deploy
       - name: The live page is the committed page
         run: |
           want=$(sha256sum website/public/index.html | cut -d' ' -f1)

@@ -13,6 +13,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { CodeBracketSquareIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline'
 import { describeError } from '../web/dom.js'
+import { friendlyGitError } from '../web/git-panel-view.js'
 import { diffSegments, langOf, plural } from '../web/model.js'
 import { Pane } from './PanelBar'
 
@@ -84,6 +85,16 @@ function ChangedFile({ agent, file, isOpen, onOpenChange, generation }) {
   )
 }
 
+// The failure pane: plain words and one line on what to do, never the raw git text. Wraps in a narrow panel.
+export function ChangesFailure({ reason, request, actions }) {
+  const { error, hint } = friendlyGitError(reason, request ? 'request' : 'git')
+  return (
+    <Pane>
+      <EmptyState isCompact icon={<Icon icon={CodeBracketSquareIcon} size="md" />} title={<span className="fl-wrap">{error}</span>} description={hint ? <span className="fl-wrap">{hint}</span> : undefined} actions={actions} />
+    </Pane>
+  )
+}
+
 // `open` and `filter` belong to the app, so they are still there after a look at another tab.
 export function ChangesView({ agent, open, setOpen, filter, setFilter, asked, setAsked }) {
   const [list, setList] = useState(null)
@@ -97,7 +108,7 @@ export function ChangesView({ agent, open, setOpen, filter, setFilter, asked, se
         setList(r)
         setGeneration((g) => g + 1)
       },
-      (err) => mine === latest.current && setList({ ok: false, reason: describeError(err) }),
+      (err) => mine === latest.current && setList({ ok: false, request: true, reason: describeError(err) }),
     )
   }, [])
   // Again when a turn starts or ends and when the thread's own change count moves. No timer.
@@ -115,7 +126,7 @@ export function ChangesView({ agent, open, setOpen, filter, setFilter, asked, se
   useEffect(() => () => setAsked(''), [])
   const refresh = <Button label="Refresh" variant="ghost" size="sm" onClick={load} />
   if (!list) return <Pane><Spinner size="sm" label="Loading changes" /></Pane>
-  if (!list.ok) return <Pane><EmptyState isCompact icon={<Icon icon={CodeBracketSquareIcon} size="md" />} title={String(list.reason)} actions={refresh} /></Pane>
+  if (!list.ok) return <ChangesFailure reason={list.reason} request={list.request === true} actions={refresh} />
   const needle = filter.trim().toLowerCase()
   const files = list.files.filter((f) => f.path.toLowerCase().includes(needle))
   return (

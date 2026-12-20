@@ -368,6 +368,19 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-154](docs/adr/0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) Claude acts on short replies and reads its own saved output (accepted)
 - [ADR-155](docs/adr/0155-prod-loc-cap-17000.md) The production line cap goes from 16500 to 17000 (accepted)
 - [ADR-156](docs/adr/0156-babysit-prs.md) Babysit PRs watches a task's own pull requests and starts fix turns until they are green (accepted)
+- [ADR-157](docs/adr/0157-prod-loc-cap-17250.md) The production line cap goes from 17000 to 17250 (accepted)
+- [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500 (accepted)
+- [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
+- [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
+- [ADR-161](docs/adr/0161-a-task-with-its-own-background-command-is-not-ended.md) A task whose own background command still runs is not ended after the follow-up window (proposed)
+- [ADR-162](docs/adr/0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk (proposed)
+- [ADR-163](docs/adr/0163-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
+- [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome (proposed)
+- [ADR-165](docs/adr/0165-a-resumed-session-may-report-before-its-hook.md) A resumed session may report a lost background command before its prompt hook (proposed)
+- [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
+- [ADR-167](docs/adr/0167-an-expired-approval-card-waits-for-the-person.md) A task whose approval card expired is waiting for you, and the next message asks that step again (proposed)
+- [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card (proposed)
+- [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000 (accepted)
 
 </details>
 
@@ -428,7 +441,7 @@ Sponsors pay for the work behind Flisk: releases, the demo that must always run,
 
 ## 📝 License
 
-There is no license file in this repository yet, so no license is granted. Third-party notices are in [NOTICE.md](NOTICE.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+[MIT](LICENSE). Third-party notices are in [NOTICE.md](NOTICE.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 <!-- LINK GROUP -->
 

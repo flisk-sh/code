@@ -1,9 +1,12 @@
 // Regression: a user message appended while a turn is still awaiting chat must survive into the next turn's context.
+import { ASK } from '../../packages/core/src/claude-code'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
 import { createWorktree, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
 import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
+// @ts-ignore plain JavaScript
+import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
 import { listSkills, loadSkills } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
@@ -213,6 +216,24 @@ describe('TaskAgent taint across turns', () => {
   })
 })
 
+describe('a pasted startup banner', () => {
+  test('reaches neither the model nor the transcript with its link secrets', async () => {
+    let seen = ''
+    const answer = scripted([says('ok')])
+    const chat: typeof answer = (o) => {
+      seen = JSON.stringify(o.messages)
+      return answer(o)
+    }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-banner', 'ask')
+    const secret = 'da62'.repeat(12)
+    agent.append({ role: 'user', content: `terminal: http://127.0.0.1:56651/#${secret}` })
+    await agent.run()
+    expect(seen).toContain('[redacted]')
+    expect(seen).not.toContain(secret)
+    expect(JSON.stringify(agent.messages)).not.toContain(secret)
+  })
+})
+
 describe('TaskAgent overlapping user messages', () => {
   test('a second user message posted during turn 1 reaches turn 2 chat context', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-rt-root-'))
@@ -243,7 +264,7 @@ describe('TaskAgent overlapping user messages', () => {
     await p2
 
     expect(chatCalls.length).toBe(2)
-    expect(chatCalls[0]).toEqual([{ role: 'user', content: 'u1' }])
+    expect(chatCalls[0]).toEqual([{ role: 'system', content: ASK }, { role: 'user', content: 'u1' }])
     const secondContents = chatCalls[1].map((m) => m.content)
     expect(secondContents).toContain('u2')
     expect(secondContents).toContain('u1')
@@ -274,12 +295,12 @@ describe('TaskAgent sends the pre-prompt (ADR-152)', () => {
     const calls = await run('Name the task.')
     expect(calls.length).toBe(2)
     for (const c of calls) {
-      expect(c[0]).toEqual({ role: 'system', content: 'Name the task.' })
+      expect(c[0]).toEqual({ role: 'system', content: `${ASK}\n\nName the task.` })
       expect(c.filter((m) => m.role === 'system')).toHaveLength(1)
     }
   })
-  test('a cleared pre-prompt sends no system message', async () => {
-    for (const c of await run('')) expect(c.some((m) => m.role === 'system')).toBe(false)
+  test('a cleared pre-prompt leaves only the ask paragraph (ADR-168), which a pre-prompt cannot remove', async () => {
+    for (const c of await run('')) expect(c.filter((m) => m.role === 'system')).toEqual([{ role: 'system', content: ASK }])
   })
 })
 
@@ -335,6 +356,39 @@ describe('TaskAgent failed turns', () => {
     await back!.session.run()
     expect(used).toEqual(['a/m1', 'a/m1', 'a/m1'])
     rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a task left in Autopilot comes back in Autopilot after a restart, and Co-pilot stays Co-pilot (ADR-163)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-mode-'))
+    const opts = { chat: scripted([]), root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const rt = createAgentRuntime(opts)
+    const one = rt.openSession('t-auto', 'ask', goal)
+    one.append({ role: 'user', content: 'hi' })
+    one.setMode('autopilot')
+    const two = rt.openSession('t-ask', 'ask', goal)
+    two.append({ role: 'user', content: 'hi' })
+    two.setMode('autopilot')
+    two.setMode('ask')
+    const modes = Object.fromEntries(createAgentRuntime(opts).restore().map((t) => [t.id, t.session.session.mode]))
+    expect(modes).toEqual({ 't-auto': 'autopilot', 't-ask': 'ask' })
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a task whose model refused for its limit moves to the picked model', async () => {
+    let active = { provider: 'a', model: 'm1' }
+    const used: string[] = []
+    const chatFor = (pin: { provider: string; model: string }): ChatFn => async () => {
+      used.push(pin.model)
+      if (pin.model === 'm1') throw Object.assign(new Error('inference 429'), { name: 'InferenceError', kind: 'rate-limit', status: 429 })
+      return says('ok')
+    }
+    const agent = createAgentRuntime({ chat: scripted([]), chatFor, pinNow: () => active, root: taintRoot, dataDir: mkdtempSync(join(tmpdir(), 'agent-rt-limit-')), approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }).openSession('t-limit', 'ask', goal)
+    agent.append({ role: 'user', content: 'one' })
+    await expect(agent.run()).rejects.toThrow('429')
+    active = { provider: 'b', model: 'm2' }
+    agent.append({ role: 'user', content: 'two' })
+    await agent.run()
+    expect(used).toEqual(['m1', 'm2'])
   })
 
   test('a failure at step 3 keeps steps 1 and 2, their taint, and the running flag was on disk first', async () => {
@@ -400,7 +454,7 @@ describe('TaskAgent failed turns', () => {
     fail = false
     agent.append({ role: 'user', content: 'retry' })
     await agent.run()
-    expect(seen[1]).toEqual(['retry'])
+    expect(seen[1]).toEqual([ASK, 'retry'])
   })
 
   test('an outside agent that failed gets the message again, and an old file loads unchanged', async () => {
@@ -497,10 +551,33 @@ describe('loadSkills', () => {
     const why: string[] = []
     expect(loadSkills('/loop 5m check', dir, (_, w) => why.push(w))).toBeNull()
     expect(why).toEqual([expect.stringContaining('Scheduled')])
+    why.length = 0
+    expect(loadSkills('/schedule daily', dir, (_, w) => why.push(w))).toBeNull()
+    expect(why).toEqual([expect.stringContaining('built-in /schedule cannot run here; use Scheduled')])
     const own = mkdtempSync(join(tmpdir(), 'skills-loop-'))
     mkdirSync(join(own, 'loop'))
     writeFileSync(join(own, 'loop', 'SKILL.md'), '# My loop')
     expect(loadSkills('/loop', own)!.prompt).toContain('# My loop')
+  })
+
+  test('the default pre-prompt asks for the GOAL line, in one short sentence (ADR-164)', () => {
+    expect(DEFAULT_PRE_PROMPT).toContain('GOAL: done|not done|needs owner')
+    expect(DEFAULT_PRE_PROMPT.length).toBeLessThan(2600)
+  })
+
+  test('a task outcome is saved with the thread and comes back after a restart (ADR-164)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-out-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-out-data-'))
+    const o = { chat: async () => says('ok'), root, dataDir: data, keepThreads: true, approvals: { open: () => 'appr', status: () => 'pending' as const }, pollMs: 1 }
+    const agent = new TaskAgent(o, 'task-out', 'ask', createGoal({ text: 'g', budget: { unit: 'steps', ceiling: 5 } }))
+    agent.setMeta({ outcome: { state: 'needs owner', note: 'approve it' } })
+    expect(agent.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    const back = new TaskAgent(o, 'task-out', 'ask', undefined, loadThreads(data, realpathSync(root))[0]!)
+    expect(back.meta().outcome).toEqual({ state: 'needs owner', note: 'approve it' })
+    back.setMeta({ outcome: null })
+    expect(back.meta().outcome).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
   })
 
   test('the default pre-prompt says where Flisk Code\'s own source lives', () => {
@@ -606,7 +683,7 @@ test('a thread comes back after a restart and resumes the same Claude session (A
   const [back] = second.restore()
   expect(back!.goal.text).toBe('big job')
   expect(back!.session.messages.map((m) => m.content)).toEqual(['go', 'done'])
-  expect(back!.session.session.mode).toBe('ask')
+  expect(back!.session.session.mode).toBe('autopilot')
   back!.session.append({ role: 'user', content: 'more' })
   await second.runTurn('t1')
   expect(seen[1]).toEqual({ id: seen[0]!.id, started: true })
@@ -742,6 +819,19 @@ test('a pin is on disk across a restart, and a fork takes the thread up to one m
   expect(sent.at(-1)!.id).not.toBe(sent[0]!.id)
   expect(sent.at(-1)!.prompt).toContain('Person: one')
   expect(sent.at(-1)!.prompt).not.toContain('Person: two')
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('why a turn stopped is on disk, so a restart does not show the task as idle (ADR-160)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-failure-'))
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const open = () => createAgentRuntime({ chat: scripted([]), root: taintRoot, dataDir, keepThreads: true, approvals: { open: () => 'a', status: () => 'denied' } })
+  const first = open().openSession('t1', 'ask', goal)
+  first.append({ role: 'user', content: 'go' })
+  first.setFailure('disk full')
+  expect(open().restore()[0]!.session.meta().failure).toBe('disk full')
+  first.setFailure(undefined)
+  expect(open().restore()[0]!.session.meta().failure).toBeUndefined()
   rmSync(dataDir, { recursive: true, force: true })
 })
 
@@ -897,6 +987,48 @@ describe('task worktrees', () => {
     expect(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('work')
   })
 
+  test('needsCredentials matches each message git gives for a partial clone without credentials, and nothing else', () => {
+    for (const m of ["fatal: could not read Username for 'https://github.com': terminal prompts disabled", 'fatal: could not fetch 0b8f from promisor remote', 'fatal: terminal prompts are disabled', 'remote: Invalid username or password.\nfatal: Authentication failed for x']) expect(needsCredentials(m)).toBe(true)
+    for (const m of ['fatal: a branch named x already exists', "fatal: '/tmp/x' already exists", 'fatal: invalid reference: nope']) expect(needsCredentials(m)).toBe(false)
+  })
+
+  test('the fallback note is the transcript row that says where the task works', () => {
+    const agent = new TaskAgent({ chat: scripted([]), root: tmpdir(), dataDir: tmpdir(), approvals: { open: () => 'a', status: () => 'pending' }, pollMs: 1 }, 'task-wt-note', 'ask', { text: 'x', state: 'idle', checklist: [] } as never)
+    agent.useWorktree({ path: '/w/x-1', branch: 'claude/x-1', base: 'main' }, 'Worktree: origin/main could not be fetched, so it is cut from the local copy of main (3 commits behind origin/main).')
+    const row = agent.messages.find((m) => m.role === 'tool')!
+    expect(row.content).toContain('branch claude/x-1')
+    expect(row.content).toContain('3 commits behind origin/main')
+    agent.useWorktree(undefined, 'WARNING, no worktree was made: boom')
+    expect(agent.messages.at(-1)!.content).toBe('WARNING, no worktree was made: boom')
+  })
+
+  test('with origin unreachable it cuts from the local default branch first, says so, and a total failure names the shared branch', async () => {
+    const origin = realpathSync(mkdtempSync(join(tmpdir(), 'wt-origin-')))
+    sh(origin, 'init', '-q', '-b', 'main')
+    sh(origin, 'config', 'uploadpack.allowFilter', 'true')
+    writeFileSync(join(origin, 'a.txt'), 'one\n')
+    sh(origin, 'add', '.')
+    sh(origin, 'commit', '-qm', 'one')
+    const repo = join(realpathSync(mkdtempSync(join(tmpdir(), 'wt-clone-'))), 'c')
+    sh(origin, 'clone', '-q', '--filter=blob:none', `file://${origin}`, repo)
+    const bare = join(realpathSync(mkdtempSync(join(tmpdir(), 'wt-clone-'))), 'n')
+    sh(origin, 'clone', '-q', '--filter=blob:none', '--no-checkout', `file://${origin}`, bare)
+    const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'wt-data-')))
+    writeFileSync(join(origin, 'a.txt'), 'two\n')
+    sh(origin, 'commit', '-qam', 'two')
+    sh(repo, 'fetch', '-q', 'origin')
+    sh(repo, 'checkout', '-q', '-b', 'work')
+    rmSync(origin, { recursive: true })
+    const wt = await createWorktree(repo, dataDir, 'local main')
+    expect(wt.base).toBe('main')
+    expect(wt.note).toContain('local copy of main')
+    expect(wt.note).toContain('1 commit behind origin/main')
+    expect(readFileSync(join(wt.path, 'a.txt'), 'utf8')).toBe('one\n')
+    const err = await createWorktree(bare, dataDir, 'nothing').catch((e) => e as Error & { branch?: string })
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error & { branch?: string }).branch).toBe('main')
+  })
+
   test('a new task gets its own folder and branch, and the main checkout is untouched', async () => {
     const { repo, dataDir } = scratch()
     const wt = await createWorktree(repo, dataDir, 'Add a --dangerous title')
@@ -947,8 +1079,27 @@ describe('task worktrees', () => {
     rmSync(wt.path, { recursive: true })
     const [back] = runtime(repo, dataDir).restore()
     expect(back!.session.meta().worktree).toMatchObject({ missing: true })
+    expect(back!.session.worktreeError()).toMatch(/worktree folder of this task is gone/)
     back!.session.append({ role: 'user', content: 'more' })
-    await expect(back!.session.run()).rejects.toThrow(/worktree folder of this task is gone/)
+    // The branch is still there: the folder is brought back and the turn runs (ADR-160).
+    await back!.session.run()
+    expect(existsSync(wt.path)).toBe(true)
+    expect(back!.session.worktreeError()).toBeUndefined()
+    expect(back!.session.messages.some((m) => m.role === 'tool' && /restored/i.test(m.content))).toBe(true)
+  })
+
+  test('a folder that is gone and a branch that is gone too fails the turn with that reason (ADR-160)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'gone both')
+    const rt = runtime(repo, dataDir)
+    rt.openSession('t1', 'ask', goal, wt).append({ role: 'user', content: 'go' })
+    rmSync(wt.path, { recursive: true })
+    sh(repo, 'worktree', 'prune')
+    sh(repo, 'branch', '-D', wt.branch)
+    const [back] = runtime(repo, dataDir).restore()
+    back!.session.append({ role: 'user', content: 'more' })
+    await expect(back!.session.run()).rejects.toThrow(/branch .* is gone too/)
+    expect(existsSync(wt.path)).toBe(false)
   })
 
   test('removing a worktree refuses uncommitted work unless forced, keeps the branch, and never removes the main checkout', async () => {
@@ -966,6 +1117,66 @@ describe('task worktrees', () => {
     rmSync(lost.path, { recursive: true })
     expect(await removeWorktree(repo, dataDir, lost, false)).toBeNull()
     expect(sh(repo, 'worktree', 'list')).not.toContain(lost.path)
+  })
+
+  test('a worktree is never removed, even forced, while its branch has commits no remote has (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'wt-remote-')))
+    sh(bare, 'init', '-q', '--bare')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-q', 'origin', 'main')
+    const wt = await createWorktree(repo, dataDir, 'unpushed')
+    writeFileSync(join(wt.path, 'work.txt'), 'x')
+    sh(wt.path, 'add', '.')
+    sh(wt.path, 'commit', '-qm', 'mine')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/not on any remote/))
+    expect(existsSync(wt.path)).toBe(true)
+    sh(wt.path, 'push', '-q', 'origin', `HEAD:refs/heads/${wt.branch}`)
+    sh(repo, 'fetch', '-q', 'origin')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toBeNull()
+  })
+
+  test('a task that is not archived keeps its worktree, even when the person forces the delete (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'not archived')
+    const s = runtime(repo, dataDir).openSession('t1', 'ask', goal, wt)
+    expect(await s.release(true)).toHaveProperty('error', expect.stringMatching(/archive/i))
+    expect(existsSync(wt.path)).toBe(true)
+    s.setMeta({ archived: true })
+    expect(await s.release(true)).toBeNull()
+    expect(existsSync(wt.path)).toBe(false)
+  })
+
+  test('a task whose folder is already gone can be deleted without archiving it (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    const wt = await createWorktree(repo, dataDir, 'gone already')
+    const s = runtime(repo, dataDir).openSession('t1', 'ask', goal, wt)
+    rmSync(wt.path, { recursive: true, force: true })
+    expect(await s.release(false)).toBeNull()
+  })
+
+  test('a worktree is kept when git cannot say whether its commits are on a remote (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    sh(repo, 'remote', 'add', 'origin', join(dataDir, 'nowhere'))
+    const wt = await createWorktree(repo, dataDir, 'cannot tell')
+    writeFileSync(join(wt.path, '.git'), 'gitdir: /nonexistent\n')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/Could not check/))
+    expect(existsSync(wt.path)).toBe(true)
+  })
+
+  test('a turn does not start when the data volume is almost full, and says how much is free (ADR-162)', async () => {
+    const { repo, dataDir } = scratch()
+    let free = 122 * 1024 * 1024
+    let ran = 0
+    const rt = createAgentRuntime({ chat: async () => { throw new Error('no') }, root: repo, dataDir, keepThreads: true, freeBytes: () => free, approvals: { open: () => 'x', status: () => 'pending' }, external: () => async (t) => { ran++; t.say({ role: 'assistant', content: 'ok' }); return 'ok' } })
+    const s = rt.openSession('t1', 'ask', goal)
+    s.append({ role: 'user', content: 'go' })
+    await expect(s.run()).rejects.toThrow(/disk is almost full \(122 MB free\)/)
+    expect(ran).toBe(0)
+    free = 5000 * 1024 * 1024
+    s.append({ role: 'user', content: 'again' })
+    await s.run()
+    expect(ran).toBe(1)
   })
 
   test('removing a worktree also keeps valuable ignored files, lists them, and runs no code planted in the shared git config', async () => {
@@ -1011,6 +1222,7 @@ describe('task worktrees', () => {
     expect(await parent.release(true)).toBeNull()
     parent.remove()
     expect(existsSync(wt.path)).toBe(true)
+    fork.setMeta({ archived: true })
     expect(await fork.release(true)).toBeNull()
     expect(existsSync(wt.path)).toBe(false)
   })
@@ -1030,5 +1242,227 @@ describe('task worktrees', () => {
     sh(repo, 'add', '.')
     sh(repo, 'commit', '-qm', 'one')
     expect((await createWorktree(repo, mkdtempSync(join(tmpdir(), 'wt-data-')), 'x')).base).toBe('HEAD')
+  })
+})
+
+describe('what a restart and a resend keep', () => {
+  const approvals = { open: () => 'appr', status: () => 'pending' }
+  const dir = () => mkdtempSync(join(tmpdir(), 'agent-rt-keep-'))
+
+  test('a task that was running when the app died is offered Continue, and its goal reads as before', async () => {
+    const dataDir = dir()
+    let release = () => {}
+    const opts = { chat: (() => new Promise<Reply>((r) => { release = () => r(says('late')) })) as ChatFn, root: taintRoot, dataDir, approvals, pollMs: 1, keepThreads: true }
+    const agent = createAgentRuntime(opts).openSession('t-died', 'ask', createGoal({ text: 'job', budget: { unit: 'steps', ceiling: 5 } }))
+    agent.append({ role: 'user', content: 'go' })
+    agent.setGoal({ ...createGoal({ text: 'job', budget: { unit: 'steps', ceiling: 5 } }), state: 'running' })
+    const turn = agent.run()
+    await sleep(20)
+    const [back] = createAgentRuntime(opts).restore()
+    expect(wasInterrupted(back!.session.messages)).toBe(true)
+    expect(back!.goal.state).toBe('running')
+    release()
+    await turn
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('the same message sent again after failed turns is in the model history once', async () => {
+    const dataDir = dir()
+    let last: Msg[] = []
+    const chat: ChatFn = async (req) => { last = req.messages; throw new InferenceError('rate-limit', '429', 429) }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-resend', 'ask')
+    for (let i = 0; i < 3; i++) {
+      agent.append({ role: 'user', content: 'read this log' })
+      await expect(agent.run()).rejects.toThrow()
+    }
+    expect(last.filter((m) => m.content === 'read this log')).toHaveLength(1)
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('an outside agent gets a resent message once', async () => {
+    const dataDir = dir()
+    let prompt = ''
+    const external = () => async (turn: { prompt: string }) => { prompt = turn.prompt; throw new Error('limit') }
+    const agent = new TaskAgent({ chat: scripted([]), external, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-resend-outside', 'ask')
+    for (let i = 0; i < 3; i++) {
+      agent.append({ role: 'user', content: 'read this log' })
+      await expect(agent.run()).rejects.toThrow()
+    }
+    expect(prompt).toBe('read this log')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a rate-limit wait is one row, updated, that the model never sees', async () => {
+    const dataDir = dir()
+    const chat: ChatFn = async (req) => { req.onWait?.(1000); req.onWait?.(40_000); return says('ok') }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-wait', 'ask')
+    agent.append({ role: 'user', content: 'go' })
+    await agent.run()
+    expect(agent.messages.filter((m) => m.role === 'tool').map((m) => m.content)).toEqual(['Rate limited by the provider, trying again in 40 s'])
+    expect(JSON.stringify((agent as unknown as { history: Msg[] }).history)).not.toContain('Rate limited')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('an app command is not reported as a missing skill, and a local skill of that name still wins', () => {
+    const skills = dir()
+    const why: string[] = []
+    loadSkills('/mode ask', skills, (_n, w) => why.push(w))
+    expect(why).toEqual(['/mode is not a skill; in Flisk Code the mode control under the message box sets it'])
+    mkdirSync(join(skills, 'mode'))
+    writeFileSync(join(skills, 'mode', 'SKILL.md'), 'mine')
+    expect(loadSkills('/mode', skills)?.names).toEqual(['mode'])
+    rmSync(skills, { recursive: true, force: true })
+  })
+})
+
+describe('per-turn usage and token ceilings (ADR-166)', () => {
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const spends = (input: number, more: boolean): Reply => ({ ...(more ? readsNote() : says('ok')), usage: { input, output: 0 } })
+  const open = (replies: Reply[], ceilings = { warn: 100, stop: 200 }) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-usage-'))
+    let asked = 0
+    const opts = { chat: (async () => (asked++, replies.shift()!)) as ChatFn, ceilings: () => ceilings, root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const agent = createAgentRuntime(opts).openSession('t-usage', 'ask', goal)
+    const send = async (content: string) => { agent.append({ role: 'user', content }); return agent.run() }
+    return { agent, send, opts, dataDir, asked: () => asked }
+  }
+
+  test('every turn keeps its own steps and tokens, also after a restart', async () => {
+    const t = open([spends(10, true), spends(20, false), spends(5, false)])
+    await t.send('one')
+    await t.send('two')
+    const turns = [{ steps: 2, input: 30 }, { steps: 1, input: 5 }]
+    expect(t.agent.meta().turns).toMatchObject(turns)
+    expect(createAgentRuntime(t.opts).restore()[0]!.session.meta!()).toMatchObject({ turns })
+  })
+
+  test('a warning past one ceiling, a stop with a reason past the other, and the next message gets a new allowance', async () => {
+    const t = open([spends(150, true), spends(150, true), spends(10, false)])
+    expect(await t.send('go')).toBe(false)
+    expect(t.asked()).toBe(2)
+    expect(t.agent.messages.at(-1)!.content).toMatch(/token limit.*Send a message to continue/s)
+    expect(t.agent.meta()).toMatchObject({ failure: 'token limit', tokenWarning: expect.stringContaining('300') })
+    expect(createAgentRuntime(t.opts).restore()[0]!.session.meta!()).toMatchObject({ failure: 'token limit' })
+    expect(await t.send('continue')).toBe(true)
+    expect(t.agent.meta().failure).toBeUndefined()
+    expect(t.agent.meta().tokenWarning).toBeUndefined()
+  })
+
+  test('the reply that passes the ceiling is kept when it finishes the work; 0 turns a ceiling off', async () => {
+    const done = open([spends(300, false)])
+    expect(await done.send('go')).toBe(true)
+    expect(done.agent.messages.at(-1)!.content).toBe('ok')
+    expect(done.agent.meta().failure).toBeUndefined()
+    const off = open([spends(900, true), spends(900, false)], { warn: 0, stop: 0 })
+    expect(await off.send('go')).toBe(true)
+    expect(off.agent.meta().tokenWarning).toBeUndefined()
+  })
+
+  test('a task saved before this has its allowance counted from now, not from its whole past', async () => {
+    const t = open([spends(1, false), spends(150, true), spends(10, false)])
+    await t.send('one')
+    const file = join(t.dataDir, 'threads', 't-usage.json')
+    const { turns: _, limit: __, ...old } = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...old, usage: { input: 1e9, output: 0, cacheRead: 0, cacheWrite: 0 } }))
+    const [back] = createAgentRuntime(t.opts).restore()
+    back!.session.append({ role: 'user', content: 'two' })
+    expect(await back!.session.run()).toBe(true)
+  })
+})
+
+test('a card names the task that asks, without that title being part of what is hashed', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-title-'))
+  const goal = { text: 'Tidy   the\nlogs', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const opened: unknown[][] = []
+  const agent = createAgentRuntime({
+    chat: scripted([]), root: taintRoot, dataDir,
+    approvals: { open: (...a: unknown[]) => (opened.push(a), 'a'), status: () => 'approved' },
+    external: () => async (turn) => { await turn.approve({ id: 'c1', name: 'Bash', args: { command: 'ls' } }, new AbortController().signal); return 'ok' },
+  }).openSession('titled', 'ask', goal)
+  agent.append({ role: 'user', content: 'go' })
+  await agent.run()
+  expect(opened[0]![0]).toEqual({ task: 'titled', tool: 'Bash', args: { command: 'ls' } })
+  expect(opened[0]![2]).toBe('Tidy the logs')
+})
+
+test('an expired approval card leaves the task waiting for the person, says what was asked, and the next message asks that step again (ADR-167)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+  const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+  const prompts: string[] = []
+  let tried = false
+  const agent = createAgentRuntime({
+    chat: scripted([]), root: taintRoot, dataDir,
+    approvals: { open: () => 'a', status: () => 'expired' },
+    external: () => async (turn) => {
+      prompts.push(turn.prompt)
+      if (!tried) {
+        tried = true
+        await turn.approve({ id: 'c1', name: 'Bash', args: { command: 'git push origin main' } }, new AbortController().signal)
+      }
+      return 'ok'
+    },
+  }).openSession('exp', 'ask', goal)
+  agent.append({ role: 'user', content: 'push it' })
+  await agent.run()
+  expect(agent.expiredAsk?.()).toBe('Bash: git push origin main')
+  agent.append({ role: 'user', content: 'sorry, go on' })
+  await agent.run()
+  expect(prompts[1]).toContain('Bash: git push origin main')
+  expect(prompts[1]).toContain('sorry, go on')
+  // Asked again once, not on every later message.
+  expect(agent.expiredAsk?.()).toBeUndefined()
+  agent.append({ role: 'user', content: 'and now?' })
+  await agent.run()
+  expect(prompts[2]).not.toContain('git push')
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+describe('an expired approval card on the built-in loop (ADR-167)', () => {
+  const goal = () => ({ text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null })
+  const call = { id: 'c1', name: 'Bash', args: { command: 'git push' } }
+  const open = (dataDir: string, turns: (approve: () => Promise<unknown>, stop: () => void) => Promise<void>, card: 'expired' | 'pending' = 'expired') => {
+    let cancelled = false
+    const agent: any = createAgentRuntime({
+      chat: scripted([]), root: taintRoot, dataDir, keepThreads: true,
+      approvals: { open: () => 'a', status: () => (cancelled ? 'expired' : card), cancel: () => { cancelled = true } },
+      external: () => async (turn) => {
+        await turns(() => turn.approve(call, new AbortController().signal), () => agent.stop())
+        return 'ok'
+      },
+    })
+    return agent
+  }
+  const send = async (s: any, content: string) => { s.append({ role: 'user', content }); await s.run().catch(() => {}) }
+
+  test('is kept over a restart and a failed retry, and stays when the same step expires again', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+    const goals = goal()
+    let n = 0
+    const turns = async (approve: () => Promise<unknown>) => {
+      n++
+      if (n === 2) throw new Error('the model is down')
+      await approve()
+    }
+    const first = open(dataDir, turns).openSession('exp2', 'ask', goals)
+    await send(first, 'push it')
+    const again = open(dataDir, turns).restore()[0].session
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    await send(again, 'go on')
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    await send(again, 'go on')
+    expect(again.expiredAsk()).toBe('Bash: git push')
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  test('a card expired by Stop is not one the task waits on', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+    const s = open(dataDir, async (approve, stop) => {
+      const answer = approve()
+      stop()
+      await answer
+    }, 'pending').openSession('exp3', 'ask', goal())
+    await send(s, 'push it')
+    expect(s.expiredAsk()).toBeUndefined()
+    rmSync(dataDir, { recursive: true, force: true })
   })
 })

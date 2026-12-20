@@ -35,7 +35,10 @@ Off until you pick one of its models in the model picker and confirm on the appr
 - **Searches over a folder** are kept away from secret files by Claude Code's own deny rules, not by Flisk Code. Treat that as best effort.
 - **An approved command can see the run's hook token.** With it, it can raise extra approval cards in that run. It cannot approve them.
 - **Your Claude settings do not apply:** no user or project settings, hooks, permissions, skills, `CLAUDE.md` or `AGENTS.md`. Only one MCP server passed explicitly via `--mcp <name>` is forwarded to Claude; user/project `.mcp.json` files are ignored. Managed settings still apply; if they turn hooks off, the run is refused.
-- Only Read, Glob, Grep, Edit, Write and Bash. No web, no subagents, and Claude Code's own background-command option is off.
+- Tools: Read, Glob, Grep, Edit, Write, Bash, Agent, TodoWrite, Workflow, Monitor, TaskStop, WebFetch and WebSearch. Background commands (`run_in_background`, Monitor) and background subagents are allowed, and each command or tool call they make is judged as in the foreground: the same card, or the same read-only path. Starting a subagent, TodoWrite and TaskStop need no card.
+- **WebFetch and WebSearch always ask, also in Autopilot.** An address or query can carry what Claude read out of the machine, and a web page can talk it into that. Long text, and domain lists over 50 entries or the card size, are refused. This is the one exception to Autopilot allowing every call (ADR-148).
+- **A Workflow can run from `scriptPath`**: a plain file inside the project or an allowed skill folder, after the real path is resolved (a link out, a secret file and `.git` are refused). A relative path counts from the folder Claude Code runs in; without that folder it is refused. Saved workflows (`name`) are refused.
+- **Still not allowed:** isolation (worktrees) for subagents, other tools, and any argument not listed. A background command or subagent can outlive the turn; Stop ends the run, but Flisk Code does not track processes left behind.
 - **An approved command can leave processes running** after the turn ends or after Stop, for example with a trailing `&`. Flisk Code does not track or stop them. Read the command on the card.
 - **Another folder is asked for, per task** ([ADR-135](adr/0135-another-folder-for-one-task.md)). In Co-pilot a file tool aimed outside the project raises a card; Autopilot answers it (ADR-148). It lasts until Flisk Code restarts, and the Git panel and Changes tab do not show that folder. Other models stay inside the project.
 - A project that is your home folder, or contains it, is refused. Writes to `.git`, `.github`, `.claude` and `.mcp.json` are refused, as are writes through a symbolic link and arguments too long for the approval page (100,000 characters).
@@ -73,7 +76,7 @@ Typing `/name` loads that skill's text from the project's `.claude/skills`, then
 
 ### Modes
 
-Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page per launch ([ADR-126](adr/0126-co-pilot-and-autopilot.md)). There is no read-only mode.
+Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page, which is remembered across restarts ([ADR-126](adr/0126-co-pilot-and-autopilot.md), [ADR-163](adr/0163-autopilot-survives-restart.md)). There is no read-only mode.
 
 In Autopilot:
 
@@ -83,8 +86,8 @@ In Autopilot:
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
-- **One confirmation covers the launch.** After it, the main page can switch any task to Autopilot without asking again.
-- `web_fetch` still asks.
+- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
+- `web_fetch` still asks. In Autopilot, Claude's WebFetch and WebSearch still ask too.
 - **Stop** works for every model. For a hosted model it aborts the request in flight; a tool call already running is not interrupted. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 
 ### Model and provider

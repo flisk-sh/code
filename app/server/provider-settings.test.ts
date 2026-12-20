@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, tokenCeilings, validateProvider, validateSettings } from './provider-settings'
 
 const COLUMN_LABEL: Record<string, string> = {
   flisk: 'Flisk inference',
@@ -81,7 +81,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', autoUpdate: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -167,6 +167,37 @@ describe('attribution setting', () => {
   })
 })
 
+describe('default mode setting', () => {
+  test('saves and reads each of the five values; Co-pilot when nothing is saved', () => {
+    expect(base.defaultMode).toBe('ask')
+    const dir = mkdtempSync(join(tmpdir(), 'dm-'))
+    for (const mode of ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto']) {
+      const v = validateSettings({ defaultMode: mode }, base)
+      expect(v.ok && v.value.defaultMode).toBe(mode)
+      const file = join(dir, `${mode}.json`)
+      if (v.ok) saveSettings(file, v.value)
+      expect(loadSettings(file, base).defaultMode).toBe(mode)
+    }
+  })
+  test('an update of another setting keeps the saved default mode', () => {
+    const saved = validateSettings({ defaultMode: 'babysit' }, base)
+    const next = saved.ok ? validateSettings({ attribution: false, active: 'opencode-go' }, saved.value) : saved
+    expect(next.ok && next.value.defaultMode).toBe('babysit')
+  })
+  test('refuses an unknown value and a non-string', () => {
+    for (const bad of ['yolo', '', 3, null, {}, true]) expect(validateSettings({ defaultMode: bad }, base).ok).toBe(false)
+  })
+  test('a file without it reads as ask; a bad saved value falls back without resetting the rest', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dm-'))
+    const file = join(dir, 'provider.json')
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go' }))
+    expect(loadSettings(file, base).defaultMode).toBe('ask')
+    writeFileSync(file, JSON.stringify({ active: 'opencode-go', attribution: false, defaultMode: 'yolo' }))
+    const bad = loadSettings(file, base)
+    expect([bad.defaultMode, bad.active, bad.attribution]).toEqual(['ask', 'opencode-go', false])
+  })
+})
+
 describe('pre-prompt setting (ADR-152)', () => {
   test('nothing saved: the default session-naming text is used', () => {
     expect(base.prePrompt).toBeNull()
@@ -222,5 +253,59 @@ describe('listModels', () => {
       )) as unknown as typeof fetch
     const models = await listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)
     expect(models).toEqual(['kimi-k3', 'glm-5p3'])
+  })
+})
+
+test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-166)', () => {
+  const base = defaultSettings()
+  expect(tokenCeilings(base)).toEqual({ warn: 25_000_000, stop: 75_000_000 })
+  const set = validateSettings({ tokenWarn: 0, tokenStop: 5000 }, base)
+  expect(set.ok && tokenCeilings(set.value)).toEqual({ warn: 0, stop: 5000 })
+  for (const bad of [-1, 1.5, '100', null]) expect(validateSettings({ tokenStop: bad }, base).ok).toBe(false)
+  const path = join(mkdtempSync(join(tmpdir(), 'fc-set-')), 'provider.json')
+  if (set.ok) saveSettings(path, set.value)
+  expect(tokenCeilings(loadSettings(path, base))).toEqual({ warn: 0, stop: 5000 })
+})
+
+describe('factoryAutoStart setting', () => {
+  test('on by default, saved when switched off, refused when not a boolean', () => {
+    expect(base.factoryAutoStart).not.toBe(false)
+    const off = validateSettings({ factoryAutoStart: false }, base)
+    expect(off.ok && off.value.factoryAutoStart).toBe(false)
+    const kept = off.ok ? validateSettings({ attribution: false }, off.value) : off
+    expect(kept.ok && kept.value.factoryAutoStart).toBe(false)
+    const file = join(mkdtempSync(join(tmpdir(), 'fa-')), 'provider.json')
+    if (off.ok) saveSettings(file, off.value)
+    expect(loadSettings(file, base).factoryAutoStart).toBe(false)
+    for (const bad of ['no', 0, null]) expect(validateSettings({ factoryAutoStart: bad }, base).ok).toBe(false)
+  })
+})
+
+describe('factoryMode setting', () => {
+  test('defaults to auto, accepts auto and co, rejects the rest, and survives a save and load', () => {
+    expect(validateSettings({}, base).ok && (validateSettings({}, base) as any).value.factoryMode).toBe('auto')
+    const co = validateSettings({ factoryMode: 'co' }, base)
+    expect(co.ok && co.value.factoryMode).toBe('co')
+    const kept = co.ok ? validateSettings({}, co.value) : co
+    expect(kept.ok && kept.value.factoryMode).toBe('co')
+    for (const bad of ['both', 1, null]) expect(validateSettings({ factoryMode: bad }, base).ok).toBe(false)
+    const file = join(mkdtempSync(join(tmpdir(), 'fm-')), 's.json')
+    writeFileSync(file, JSON.stringify({ factoryMode: 'co' }))
+    expect(loadSettings(file, base).factoryMode).toBe('co')
+  })
+})
+
+describe('autoUpdate setting', () => {
+  test('is on by default, checked, kept and loaded', () => {
+    const d = validateSettings({}, base)
+    expect(d.ok && d.value.autoUpdate).toBe(true)
+    const off = validateSettings({ autoUpdate: false }, base)
+    expect(off.ok && off.value.autoUpdate).toBe(false)
+    const kept = validateSettings({ active: 'flisk' }, (off as any).value)
+    expect(kept.ok && kept.value.autoUpdate).toBe(false)
+    for (const bad of ['yes', 1, null]) expect(validateSettings({ autoUpdate: bad }, base).ok).toBe(false)
+    const file = join(mkdtempSync(join(tmpdir(), 'fl-au-')), 's.json')
+    writeFileSync(file, JSON.stringify({ autoUpdate: false }))
+    expect(loadSettings(file, base).autoUpdate).toBe(false)
   })
 })

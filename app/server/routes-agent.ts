@@ -2,8 +2,11 @@
 // Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
+import type { Outcome } from './threads'
+import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Effort } from '../../packages/core/src/policy'
 import type { ChecklistItem, Goal, GoalInput } from '../../packages/core/src/goal'
@@ -33,6 +36,8 @@ export interface AgentSession {
   /** Drops transcript entries after `length`; used only when there was no key to send with. */
   truncate?(length: number): void
   pending(): readonly PendingApproval[]
+  /** The step whose approval card expired and was not run, until the next message asks it again (ADR-167). */
+  expiredAsk?(): string | undefined
   /** True while a turn that can be stopped is running. */
   busy?(): boolean
   /** Stops that turn. False when there was nothing to stop. */
@@ -41,9 +46,13 @@ export interface AgentSession {
   setMode?(mode: Mode): void
   /** How hard the model should think, from now on. */
   setEffort?(effort: Effort): void
+  /** The goal as the routes moved it, so it is saved with the task. */
+  setGoal?(goal: Goal): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
-  setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
+  meta?(): { lastStop?: string; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number }; turns?: unknown[]; tokenWarning?: string; failure?: string }
+  /** Saves why the last turn failed with the thread; undefined clears it (ADR-160). */
+  setFailure?(why: string | undefined): void
+  setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void
   /** A saved picture of one of this task's messages (ADR-141). */
   image?(id: string): { bytes: Uint8Array; mediaType: string } | null
   /** Deletes what was saved of the task. */
@@ -58,6 +67,10 @@ export interface AgentSession {
   pin?(index: number, on: boolean): void
   /** The folder of the task's own worktree (ADR-146); absent when it works in the project folder. */
   workRoot?(): string | undefined
+  /** Why the last turn stopped before it was done (a STOP_NOTES key), or absent. */
+  stopReason?(): string | undefined
+  /** Why the task cannot run in its folder (a lost or gone worktree), or absent. */
+  worktreeError?(): string | undefined
   /** Removes that worktree. Null: done or nothing to do. `dirty`: uncommitted files, kept unless forced. */
   release?(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null>
 }
@@ -81,7 +94,7 @@ export interface AgentRouteDeps {
   /** Opens a folder in the file manager. */
   openFolder?: (path: string) => void
   /** Tasks kept from earlier runs. */
-  restore?: () => readonly { id: string; goal: Goal; session: AgentSession }[]
+  restore?: () => readonly { id: string; goal: Goal; mode?: Mode; session: AgentSession }[]
   /** Builds the session of a new task that holds another's transcript up to and including message `upTo`. */
   fork?: (from: string, taskId: string, upTo: number, goal: Goal) => AgentSession
   goal: GoalOps
@@ -106,6 +119,8 @@ export interface AgentRouteDeps {
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
   /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
   schedule?: (text: string) => string | void
+  /** A `/loop` message: makes its routine and says what to tell the model. `undo` takes the routine back when nothing was sent. */
+  loop?: (content: string) => { note: string; undo(): void } | null
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -119,8 +134,12 @@ interface TaskRecord {
   ended?: 'ok' | 'halted'
   /** The person pressed Stop on the turn that is running. */
   stopped?: boolean
+  /** Why the last turn failed for a reason outside the work (ADR-160). Cleared when the next turn starts. */
+  failure?: string
   goal: Goal
   readonly session: AgentSession
+  /** Why the task has no worktree of its own although one was asked for; it works in the shared project folder. */
+  worktreeError?: string
 }
 
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
@@ -187,22 +206,102 @@ function parseEffort(v: unknown): Effort | undefined {
 
 const MAX_TITLE_CHARS = 200
 
+/** Stops that say nothing about the work: Factory, Babysit and routines ask again later (turnEnd). */
+const STOP_KINDS: Record<string, { kind: string }> = { limit: { kind: 'rate-limit' }, 'not-started': { kind: 'not-started' } }
+
+/** A few words for why a failed turn stopped, shown beside "Stopped" in the task list and by list_tasks (ADR-160). */
+export function failureOf(err: unknown): string {
+  const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown } | null
+  const text = String(e?.hint ?? e?.message ?? '')
+  if (e?.code === 'ENOSPC' || /\bENOSPC\b|no space left on device/i.test(text)) return 'disk full'
+  const low = text.match(/disk is almost full \((\d+ MB) free\)/)
+  if (low) return `disk almost full, ${low[1]} free`
+  if (/worktree folder of this task is gone/.test(text)) return 'worktree folder gone'
+  if (/did not load the approval hooks/.test(text)) return 'approval hooks not loaded'
+  if (/\b(?:hit|reached) your .{0,24}limit\b|limit is used up/.test(text)) {
+    const at = text.match(/\bresets (?:at )?(.+?)(?:\.(?:\s|$)|$)/)?.[1]
+    return `Claude limit used up${at ? `, resets ${at.slice(0, 40)}` : ''}`
+  }
+  if (/^Claude Code did not answer/.test(text)) return 'Claude Code did not answer'
+  return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
+}
+
+// The turn's last "GOAL: done|not done|needs owner - why" line (ADR-164). null: it has none.
+function outcomeOf(reply: string): Outcome | null {
+  const line = [...reply.matchAll(/^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/gim)].at(-1)
+  return line ? { state: line[1]!.toLowerCase() as Outcome['state'], note: (line[2] ?? '').trim().slice(0, MAX_TITLE_CHARS) } : null
+}
+
 function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
 
-function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = []) {
+function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?: string) {
+  const madeBranch = taskGit(t.session.messages).branches.at(-1)
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0 || (t.turns === 0 && !!t.session.expiredAsk?.()), ...(t.session.expiredAsk?.() && t.turns === 0 ? { asked: t.session.expiredAsk() } : {}), archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
   const tasks = new Map<string, TaskRecord>()
   const newId = deps.newId ?? randomUUID
-  for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: 'ask', turns: 0 })
+  for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: t.mode ?? 'ask', turns: 0 })
 
-  const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()))
+  // Message drafts (/api/drafts): the text in a task's box, kept in drafts.json beside the journal. The page's own
+  // storage is per port, and the app takes a new port on each start. Key 'new' is the box with no task open.
+  const draftFile = join(deps.journalDir, 'drafts.json')
+  type StoredDraft = { text: string; files: number }
+  const loadDrafts = (): Record<string, StoredDraft> => {
+    try {
+      const raw = JSON.parse(readFileSync(draftFile, 'utf8')) as unknown
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      const out: Record<string, StoredDraft> = {}
+      for (const [k, v] of Object.entries(raw)) {
+        const d = v as Partial<StoredDraft> | null
+        if (d && typeof d.text === 'string' && typeof d.files === 'number' && (d.text !== '' || d.files > 0)) out[k] = { text: d.text, files: d.files }
+      }
+      return out
+    } catch {
+      return {}
+    }
+  }
+  const saveDrafts = (all: Record<string, StoredDraft>) => {
+    try {
+      mkdirSync(deps.journalDir, { recursive: true })
+      const tmp = `${draftFile}.${process.pid}.tmp`
+      writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 })
+      renameSync(tmp, draftFile)
+    } catch (err) {
+      deps.log?.(`draft not saved: ${describeError(err)}`)
+    }
+  }
+  // `files` is only how many files or pictures were attached: they are not kept, and the page says so.
+  const setDraft = (key: string, text: string, files = 0) => {
+    const all = loadDrafts()
+    const old = all[key]
+    if (text === '' && files === 0 ? !old : old?.text === text && old.files === files) return
+    if (text === '' && files === 0) delete all[key]
+    else all[key] = { text, files }
+    saveDrafts(all)
+  }
+  async function draftsRoute(req: Request): Promise<Response> {
+    if (req.method === 'GET') {
+      const all = loadDrafts()
+      return json({ drafts: Object.fromEntries(Object.entries(all).filter(([k]) => k === 'new' || tasks.has(k))) })
+    }
+    if (req.method !== 'PUT') return notAllowed()
+    const body = await readJson(req)
+    if (typeof body.key !== 'string' || (body.key !== 'new' && !tasks.has(body.key))) throw new InputError('key must be new or a task id')
+    if (typeof body.text !== 'string') throw new InputError('text must be a string')
+    if (body.text.length > MAX_MESSAGE_CHARS * 2) throw new InputError('text is too long')
+    const files = body.files === undefined ? 0 : Number(body.files)
+    if (!Number.isInteger(files) || files < 0) throw new InputError('files must be a count')
+    setDraft(body.key, body.text, Math.min(files, 99))
+    return json({ ok: true })
+  }
+
+  const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages, t.session.workRoot?.()), t.session.workRoot?.() ?? deps.projectRoot)
 
   function lookup(id: string): TaskRecord | null {
     return tasks.get(id) ?? null
@@ -243,6 +342,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (kept) return json({ error: kept.error, code: 'worktree-kept' }, 409)
     task.session.remove?.()
     tasks.delete(task.id)
+    setDraft(task.id, '')
     return json({ ok: true })
   }
 
@@ -256,20 +356,20 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const goal = deps.goal.createGoal(body.goal as GoalInput)
     const id = newId()
     // Work in: 'worktree' gives the task a folder and branch of its own. When that cannot be made it works in the project folder, and says so.
-    let worktree: Worktree | undefined
-    let note: string | undefined
+    let worktree: Worktree | undefined, note: string | undefined, worktreeError: string | undefined
     if (body.workIn !== undefined && body.workIn !== 'worktree' && body.workIn !== 'folder') throw new InputError('workIn must be worktree or folder')
     if (body.workIn === 'worktree' && deps.newWorktree) {
       try {
-        worktree = await deps.newWorktree(goal.text)
-        if (worktree.note) note = worktree.note
+        note = (worktree = await deps.newWorktree(goal.text)).note
       } catch (err) {
-        note = `Worktree: none was made (${(err as Error).message.slice(0, 300)}). This task works in the project folder.`
+        const where = (err as { branch?: string }).branch
+        worktreeError = `${(err as Error).message.slice(0, 300)} (working in the shared project folder${where ? ` on branch ${where}` : ''})`
+        note = `WARNING, no worktree was made: ${worktreeError}. This task works in the SHARED project folder, so its edits land in your own checkout.`
       }
     }
     const session = deps.openSession(id, mode, goal, worktree, note)
     if (effort) session.setEffort?.(effort)
-    const task: TaskRecord = { id, mode, turns: 0, goal, session }
+    const task: TaskRecord = { id, mode, turns: 0, goal, session, worktreeError }
     tasks.set(id, task)
     return json(sum(task), 201)
   }
@@ -288,6 +388,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (code === 'no-key') return json({ error: 'Add a key for the chosen model first.', code }, 409)
       throw err
     }
+  }
+
+  // The one place a goal changes: the session saves what the list shows, so a restart reads the same.
+  function setGoal(task: TaskRecord, goal: Goal): void {
+    task.goal = goal
+    task.session.setGoal?.(goal)
   }
 
   async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
@@ -309,51 +415,70 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       task.session.setMode?.(task.mode)
     }
     if (effort) task.session.setEffort?.(effort)
+    const looped = deps.loop?.(body.content)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
-    task.session.append({ role: 'user', content: body.content, ...(images.length ? { images } : {}) })
-    if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    task.session.append({ role: 'user', content: body.content, ...(looped ? { model: looped.note } : {}), ...(images.length ? { images } : {}) })
+    if (task.goal.state === 'idle') setGoal(task, deps.goal.start(task.goal))
+    setDraft(task.id, '')
     task.turns++
     task.stopped = false
+    task.failure = undefined
+    task.session.setFailure?.(undefined)
     try {
       const finished = deps.runTurn ? await deps.runTurn(task.id) : true
       task.ended = finished === false || task.stopped ? 'halted' : 'ok'
+      // Cut at the cap, which does not throw: still not "idle" (ADR-161).
+      if (task.session.meta?.().lastStop === 'timeout-cap') task.failure = 'turn time limit reached'
     } catch (err) {
       task.ended = 'halted'
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.
-      task.goal = goalBefore
+      setGoal(task, goalBefore)
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
+      // Not "idle": nothing finished, and the person has to know to come back (ADR-160).
+      task.failure = failureOf(err)
+      task.session.setFailure?.(task.failure)
       // No key saved: say what to do, instead of the generic retry message.
       if ((err as { code?: unknown }).code === 'no-key') {
         // Nothing ran, and the text goes back to the composer.
         task.session.truncate?.(transcriptBefore)
+        task.failure = undefined
+        task.session.setFailure?.(undefined)
+        looped?.undo()
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
+      if (task.failure?.startsWith('disk almost full') && e.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'disk-full' }, 502)
+      if (task.failure === 'disk full') return json({ error: 'The disk is full, so the turn could not run. Free some space, then send your message again.', code: 'disk-full' }, 502)
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
-      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true } }, 502)
+      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(STOP_KINDS[task.session.meta?.().lastStop ?? ''] ?? {}) } }, 502)
       const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined
       return json({ error: e?.name === 'InferenceError' ? explainInference(e) : 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     } finally {
       task.turns--
+      // Also after a stopped or failed turn. A no-key rollback has removed the rows by now.
+      const replies = task.session.messages.slice(transcriptBefore).filter((m) => m.role === 'assistant' && !m.parent).map((m) => m.content).join('\n')
+      nameFromReply(task, replies)
+      scheduleFromReply(replies)
+      // Every turn that ran replaces the outcome, so an old "done" never outlives it.
+      const outcome = outcomeOf(replies)
+      if (task.session.messages.length > transcriptBefore && (outcome || task.session.meta?.().outcome)) task.session.setMeta?.({ outcome })
     }
-    nameFromReply(task)
-    scheduleFromReply(task)
     return json(sum(task), 201)
   }
 
   // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.
-  function scheduleFromReply(task: TaskRecord): void {
+  function scheduleFromReply(reply: string): void {
     if (!deps.schedule) return
-    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
     const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_]+(.+)$/gim)].slice(0, 3)
     for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, ''))
   }
 
   // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
-  function nameFromReply(task: TaskRecord): void {
-    if (!task.session.setMeta || task.session.meta?.().title) return
-    const reply = task.session.messages.findLast((m) => m.role === 'assistant')?.content ?? ''
+  // Factory names its own tasks by their marker ("[factory:<run>:plan] <goal>"): that is the app's name, so a suggestion replaces it.
+  function nameFromReply(task: TaskRecord, reply: string): void {
+    const now = task.session.meta?.().title
+    if (!task.session.setMeta || (now && !(now.startsWith('[factory:') && task.goal.text.startsWith('[factory:')))) return
     const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
     const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
     if (title) task.session.setMeta({ title })
@@ -494,7 +619,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const picMatch = /^\/api\/tasks\/([^/]+)\/images\/([a-f0-9]{32})$/.exec(pathname)
     const markMatch = /^\/api\/tasks\/([^/]+)\/(fork|pin|open-folder)$/.exec(pathname)
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname)
-    const owned = pathname === '/api/tasks' || picMatch !== null || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo' || pathname === '/api/enhance'
+    const owned = pathname === '/api/tasks' || picMatch !== null || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo' || pathname === '/api/enhance' || pathname === '/api/drafts'
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
@@ -509,6 +634,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (taskMatch) {
+        // One task's summary, read-only (the agent key may use it).
+        if (req.method === 'GET') {
+          const one = lookup(taskMatch[1])
+          return one ? json(sum(one)) : json({ error: 'unknown task' }, 404)
+        }
         if (req.method !== 'POST' && req.method !== 'DELETE') return notAllowed()
         const task = lookup(taskMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)
@@ -560,6 +690,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
+      if (pathname === '/api/drafts') return await draftsRoute(req)
       if (pathname === '/api/enhance') return await enhanceRoute(req)
       return await undoRoute(req, searchParams)
     } catch (err) {

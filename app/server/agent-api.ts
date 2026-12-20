@@ -7,9 +7,10 @@ import { join } from 'node:path'
 
 const ROUTES: readonly [string, RegExp][] = [
   // Babysit (ADR-156): the key can read and propose watches; starting or removing one is the person's.
-  ['GET', /^\/api\/(status|models|tasks|babysit)$/],
-  ['POST', /^\/api\/(tasks|babysit)$/],
-  ['GET', /^\/api\/tasks\/[\w-]{1,64}\/messages$/],
+  // Factory (ADR-158): the same for runs. A proposed run starts nothing; planning it, the grant and Stop are the person's.
+  ['GET', /^\/api\/(status|models|tasks|babysit|factory)$/],
+  ['POST', /^\/api\/(tasks|babysit|factory)$/],
+  ['GET', /^\/api\/tasks\/[\w-]{1,64}(\/messages)?$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]
 const deny = (why: string) => new Response(why, { status: 403, headers: { 'cache-control': 'no-store' } })
@@ -33,10 +34,10 @@ export function agentApi(dataDir: string, port: number, opts: { token?: string }
       if (!ROUTES.some(([m, re]) => m === req.method && re.test(pathname))) return deny('the agent key may only create, read, message and stop tasks')
       return req
     },
-    /** POST /api/tasks from this key: always Co-pilot, so the person approves each change. */
+    /** A POST from this key never chooses a mode, and a new task is always Co-pilot, so the person approves each change. */
     async copilot(req: Request): Promise<Request> {
-      const body = (await req.clone().json().catch(() => ({}))) as Record<string, unknown>
-      return new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify({ ...body, mode: 'ask' }) })
+      const { mode: _, ...body } = ((await req.clone().json().catch(() => ({}))) ?? {}) as Record<string, unknown>
+      return new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(new URL(req.url).pathname === '/api/tasks' ? { ...body, mode: 'ask' } : body) })
     },
     close: () => rmSync(file, { force: true }),
   }

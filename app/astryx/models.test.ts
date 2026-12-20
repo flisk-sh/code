@@ -1,7 +1,8 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps } from './followup'
+import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
-import { addFiles, clampDraft, overLimit, withFiles, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -126,8 +127,8 @@ test('every composer write and input goes through the size gate', () => {
   expect(inputs.length).toBeGreaterThan(0)
   for (const tag of inputs) expect(tag).toContain('onPaste={(_e, text) => tooBig(text.length)}')
   expect(app).toContain("document.addEventListener('beforeinput', onBefore, true)")
-  expect(app).toContain('const setValue = useCallback((next) => setBox((v) => clampDraft(')
-  expect(app.match(/setBox\(/g)).toHaveLength(1)
+  expect(app).toContain('writeDraft(all, at, { text: clampDraft(')
+  expect(app.match(/writeDraft\(all, at, \{ text:/g)).toHaveLength(1)
 })
 
 // 'a' was submitted before 'b', and so on: the key says so.
@@ -207,6 +208,32 @@ test('the Mac app is told while messages wait, and asks before it drops them', a
   for (const action of ['Quit', 'Restart', 'Choose Folder', 'Reload']) expect(app).toContain(`mayDropQueue("${action}")`)
 })
 
+test('the Mac app opens the folder chooser from the sidebar row', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
+  expect(page).toContain('messageHandlers?.chooseProject')
+  expect(page).toContain('nativeChooser.postMessage')
+  expect(app).toContain('userContentController.add(self, name: "chooseProject")')
+  expect(app).toMatch(/message\.name == "chooseProject" \{ chooseProject\(\); return \}/)
+})
+
+test('page tells the Mac app where the sidebar ends', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
+  expect(app).toContain('userContentController.add(self, name: "sidebar")')
+  expect(app).toContain('message.name == "sidebar"')
+  // guarded: nothing runs when the handler is missing (a normal browser)
+  expect(page).toContain('messageHandlers?.sidebar')
+  expect(page).toMatch(/if \(nativeSidebar\) \{/)
+  // posts a number: the right edge times the CSS zoom, 0 without a sidebar
+  expect(page).toMatch(/nativeSidebar\.postMessage\(right\)/)
+  expect(page).toMatch(/getBoundingClientRect\(\)\.right \* zoom\) : 0/)
+  // on load, on resize of the sidebar or window
+  expect(page).toContain("window.addEventListener('resize'")
+  expect(page).toContain('resizes.observe(side)')
+  expect(page).toMatch(/\n  soon\(\)\n\}/)
+})
+
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))
@@ -278,17 +305,19 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
   expect(css.slice(css.indexOf('.fl-turn {'))).not.toMatch(/text-transform|box-shadow/)
 })
 
-test('task header folds Share, Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
+test('task header folds Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
   const { topbarHidden, topbarItems } = await import('./topbar')
-  expect([1200, 990, 900, 800, 700, 500].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
-  const labels = topbarItems(3, { share() {}, report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
-  expect(labels).toEqual(['Share', 'Report a bug', 'Open in Finder / Terminal'])
+  expect([680, 650, 600, 560, 520, 400].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
+  const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
+  expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app).not.toMatch(/shareTask|Sharing is not available|label="Share"/)
 })
 
-test('the turn keeps one order: actions, plan, files changed, then what waits for the person', async () => {
+test('the turn keeps one order: actions, the reply, files changed, plan, then what waits for the person', async () => {
   const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
   const at = (s: string) => app.indexOf(s)
-  const order = [at('<Steps key={r.key}'), at('>Plan</span>'), at('{files && (\n'), at('{waiting ? (')]
+  const order = [at('<Steps key={r.key}'), at('{turn.answer.map((row)'), at('{files && (\n'), at('>Plan</b>'), at('{waiting ? (')]
   expect(order.every((n) => n > 0)).toBe(true)
   expect(order).toEqual([...order].sort((a, b) => a - b))
 })
@@ -407,4 +436,138 @@ test('open PRs are proposed again only when no watch holds them', () => {
   expect(openUrls(prs)).toEqual(['a', 'c'])
   expect(unwatched(['a', 'c'], [watch('a')])).toEqual(['c'])
   expect(unwatched(['a'], [watch('a', 'done')])).toEqual([])
+})
+
+test('an image is what its first bytes say, not what its name says', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0])
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])
+  const pdf = new TextEncoder().encode('%PDF-1.4 ...')
+  const got = await addFiles([], [new File([pdf], 'fake.png', { type: 'image/png' }), new File([png], 'real.png', { type: 'image/png' }), new File([jpeg], 'photo.png', { type: 'image/png' })])
+  expect(got.refused).toHaveLength(1)
+  expect(got.refused[0]).toContain('fake.png is not really')
+  expect(got.files.map((f: any) => [f.name, f.image.mediaType])).toEqual([['real.png', 'image/png'], ['photo.png', 'image/jpeg']])
+})
+
+test('each task keeps its own draft: text and files are slots keyed by task, New Task has its own', () => {
+  const pic = { name: 'a.png', image: { name: 'a.png', mediaType: 'image/png', base64: 'AA' } }
+  let all = writeDraft({}, draftKey(null), { text: 'new one' })
+  all = writeDraft(all, draftKey('7'), { text: 'seven', files: [pic] })
+  all = writeDraft(all, draftKey('8'), { text: 'eight' })
+  expect(readDraft(all, draftKey(null))).toEqual({ text: 'new one', files: [] })
+  expect(readDraft(all, draftKey('7'))).toEqual({ text: 'seven', files: [pic] })
+  expect(readDraft(all, draftKey('8')).files).toEqual([])
+  // Sending clears only the sending slot.
+  const sent = writeDraft(writeDraft(all, draftKey('7'), { text: '' }), draftKey('7'), { files: [] })
+  expect(readDraft(sent, draftKey('7'))).toEqual({ text: '', files: [] })
+  expect(readDraft(sent, draftKey('8')).text).toBe('eight')
+  expect(readDraft(sent, draftKey(null)).text).toBe('new one')
+  // The wiring: App.tsx keeps text and files in the keyed store, not in one shared useState each.
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain('readDraft(drafts, draftAt).text')
+  expect(app).toContain('readDraft(drafts, draftAt).files')
+  expect(app).toContain('writeDraft(all, at, { files:')
+  expect(app).not.toMatch(/const \[files, setFiles\] = useState/)
+  expect(app).not.toMatch(/const \[value, setBox\] = useState/)
+  expect(app).toContain('setFiles([], at)')
+})
+
+test('draft images are not kept: the page saves text and a count, loads into empty slots, and says so', () => {
+  const pic = { name: 'a.png', image: 'x' } as never
+  const txt = (n: number) => ({ name: `f${n}.txt` }) as never
+  const all = writeDraft(writeDraft({}, draftKey('7'), { text: 'seven', files: [pic] }), draftKey(null), { text: 'new one' })
+  expect(draftsToStore(all)).toEqual({ '7': { text: 'seven', files: 1 }, new: { text: 'new one', files: 0 } })
+  // Five text files: the count is saved as it is, so the text is never refused.
+  expect(draftsToStore(writeDraft({}, draftKey('7'), { text: 'gamma', files: [1, 2, 3, 4, 5].map(txt) }))['7']).toEqual({ text: 'gamma', files: 5 })
+  // A stored draft fills an empty slot but never replaces what was typed before it arrived.
+  const back = withStored({ 'task:8': { text: 'typed', files: [] } }, { '7': { text: 'seven', files: 1 }, '8': { text: 'old', files: 0 }, new: { text: 'n', files: 0 } })
+  expect(readDraft(back, 'task:7')).toEqual({ text: 'seven', files: [], lost: 1 })
+  expect(readDraft(back, 'task:8').text).toBe('typed')
+  expect(readDraft(back, 'new')).toEqual({ text: 'n', files: [] })
+  // Load, then the first save: the stored count is saved again, not overwritten with 0, also for a draft with no text.
+  const loaded = withStored({}, { '7': { text: '', files: 2 }, '9': { text: 'nine', files: 1 } })
+  expect(draftsToStore(loaded)).toEqual({ '7': { text: '', files: 2 }, '9': { text: 'nine', files: 1 } })
+  expect(draftsToStore(withStored(loaded, draftsToStore(loaded)))).toEqual(draftsToStore(loaded))
+  // The notice ends when the text is emptied or files are attached again, not before.
+  expect(readDraft(writeDraft(loaded, 'task:9', { text: 'nine more' }), 'task:9').lost).toBe(1)
+  expect(readDraft(writeDraft(loaded, 'task:9', { text: '' }), 'task:9')).toEqual({ text: '', files: [] })
+  expect(readDraft(writeDraft(loaded, 'task:7', { files: [txt(1)] }), 'task:7').lost).toBeUndefined()
+  // The line is true for text files too.
+  expect(filesNotice(0, 0)).toBe('')
+  expect(filesNotice(1, 0)).toContain('images and files are not kept')
+  expect(filesNotice(0, 1)).toContain('not kept')
+  const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+  expect(app).toContain("keyFetch('/api/drafts'")
+  expect(app).toContain('filesNotice(files.length, lostImages)')
+})
+
+test('sidebar closed keeps the title clear of the switcher', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
+  // the page is marked only when the native sidebar handler exists
+  expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
+  expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
+  // closed: the title starts after x 247
+  // it replaces the closed sidebar's 170px header padding (shell.css) instead of stacking a margin on it, and outranks that rule
+  expect(css).toContain('body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }')
+  expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 190px; \}/)
+  expect(css).not.toMatch(/fl-native-closed[^{]*\.fl-title[^{]*\{[^}]*margin-left/)
+  // narrow sidebar: no search field
+  expect(css).toMatch(/@container \(max-width: 250px\) \{[^}]*Search tasks[^}]*display: none/)
+  // sidebar-open rules unchanged
+  expect(css).toContain('.fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }')
+  expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
+})
+
+test('sidebarClosed tells the open sidebar from the closed strip', () => {
+  expect(sidebarClosed(327)).toBe(false)
+  expect(sidebarClosed(55)).toBe(true)
+  expect(sidebarClosed(0)).toBe(true)
+})
+
+// The saved default mode for new tasks.
+import { afterCreate, DEFAULT_MODES, startMode } from './default-mode'
+
+describe('the default mode for new tasks', () => {
+  test('a restart starts on each saved value', () => {
+    expect(DEFAULT_MODES).toEqual(['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'])
+    expect(startMode('ask', true)).toMatchObject({ mode: 'ask', babysit: false, factory: null, confirm: false })
+    expect(startMode('autopilot', true)).toMatchObject({ mode: 'autopilot', babysit: false, factory: null, confirm: false })
+    expect(startMode('babysit', true)).toMatchObject({ mode: 'autopilot', babysit: true, factory: null, confirm: false })
+    expect(startMode('factory-co', false)).toMatchObject({ mode: 'ask', babysit: false, factory: 'co', confirm: false })
+    expect(startMode('factory-auto', false)).toMatchObject({ mode: 'ask', babysit: false, factory: 'auto', confirm: false })
+  })
+  test('nothing saved, or an unknown value, is Co-pilot', () => {
+    for (const v of [undefined, null, '', 'turbo']) expect(startMode(v, true)).toMatchObject({ value: 'ask', mode: 'ask', factory: null, confirm: false })
+  })
+  test('Autopilot or Babysit as default still needs the confirmation until it is given', () => {
+    expect(startMode('autopilot', false).confirm).toBe(true)
+    expect(startMode('babysit', false).confirm).toBe(true)
+    expect(startMode('autopilot', true).confirm).toBe(false)
+    expect(startMode('ask', false).confirm).toBe(false)
+  })
+  test('the page reads it from /api/status and no menu pick writes it', () => {
+    const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
+    const app = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')
+    expect(agent).toContain('startMode(r.body?.defaultMode')
+    expect(agent).toContain("setMode('autopilot')")
+    expect(app.match(/defaultMode: value/g)).toHaveLength(2)
+    expect(app).toContain('Default mode for new tasks')
+    expect(app).toContain('Auto-Factory starts its own plans')
+    expect(app).toContain('factoryAutoStart: value')
+    const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
+    expect(pick).not.toContain('/api/settings')
+  })
+})
+
+test('a one-task override of a Babysit default does not lose the default for the next new task', () => {
+  const next = afterCreate({ '': false }, '7', 'babysit')
+  expect(next['']).toBe(true)
+  expect(next['7']).toBeUndefined()
+  expect(afterCreate({ '': true }, '8', 'babysit')).toMatchObject({ '': true, '8': true })
+  expect(afterCreate({ '': true }, '9', 'ask')).toMatchObject({ '': false, '9': true })
+})
+
+test('a failed confirmation request does not let the task be made in Autopilot', () => {
+  const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
+  expect(agent).toContain("(await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false")
 })

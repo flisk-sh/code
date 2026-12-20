@@ -18,6 +18,13 @@ export function normalizePrompt(text) {
 // The words the person typed: what a message carries after the "Attached image/file" blocks (attach.ts) are cut off.
 export const stripAttachments = (text) => String(text ?? '').split(/\n*Attached (?:image|file): /)[0].trim()
 
+// The tasks that count toward the repeat tip: not those a routine made "(scheduled)", nor the Factory's own "[factory: ...".
+export const repeatTasks = (tasks) =>
+  (tasks ?? []).filter((t) => {
+    const title = String(t.title ?? '')
+    return !title.endsWith('(scheduled)') && !title.startsWith('[factory:')
+  })
+
 // The prompt and name a converted task starts with: its first real user message, else the goal text.
 export function draftOf(task, messages = []) {
   const first = messages.find((m) => m?.role === 'user' && stripAttachments(m.content) !== '')

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ApiError, GOAL_BUDGET, createTask, deleteTask, getBranchChanges, getBranchDiff, getChanges, getFileText, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, taskState, toApproval, toTask, undoTask, call } from './api.js'
+import { goalCard, sidebarTasks } from './model.js'
 import { EFFORTS, EFFORT_TOKENS, MAX_OUTPUT_TOKENS, effortToMaxTokens, isEffort } from './effort.js'
 
 type Seen = { url: string; init: RequestInit }
@@ -26,6 +27,7 @@ describe('state and shape adapters', () => {
     expect(toTask({ id: 't', goal: { text: 'Fix it\n\nAttached image: a.png', state: 'idle' } }).title).toBe('Fix it')
     expect(toTask({ id: 't', goal, pullRequests: [{ url: 'https://github.com/o/r/pull/1', state: 'open' }] }).pullRequests).toHaveLength(1)
     expect(toTask({ id: 't', goal, pullRequests: [] })).not.toHaveProperty('pullRequests')
+    expect(toTask({ id: 't', goal, madeBranch: 'claude/mine' }).madeBranch).toBe('claude/mine')
     expect(toTask({ id: 't', goal })).not.toHaveProperty('mode')
   })
 
@@ -35,6 +37,12 @@ describe('state and shape adapters', () => {
     expect(taskState('done')).toBe('done')
     expect(taskState('stopped-budget')).toBe('stopped')
     expect(taskState('stopped-user')).toBe('stopped')
+    expect(toTask({ id: 't', working: false, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'stopped', failure: 'disk full' })
+    // A failed first turn puts the goal back to idle: still stopped, not idle (ADR-160).
+    expect(toTask({ id: 't', working: false, failure: 'worktree folder gone', goal: { text: 'x', state: 'idle' } })).toMatchObject({ state: 'stopped', failure: 'worktree folder gone' })
+    expect(toTask({ id: 't', working: true, failure: 'disk full', goal: { text: 'x', state: 'running' } })).toMatchObject({ state: 'running' })
+    expect(toTask({ id: 't', working: false, outcome: { state: 'done', note: 'ok' }, goal: { text: 'x', state: 'running' } })).toMatchObject({ outcome: { state: 'done', note: 'ok' } })
+    expect(toTask({ id: 't', outcome: { state: 'bogus', note: 1 }, goal: { text: 'x', state: 'idle' } })).not.toHaveProperty('outcome')
     expect(taskState('idle')).toBe('idle')
     expect(taskState(undefined)).toBe('idle')
   })
@@ -454,6 +462,7 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     const { lostServer, lostServerMessage } = await import('./api.js')
     const stale = await listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e) => e)
     expect(lostServer(stale)).toBe(true)
+    stale.hadSession = true
     expect(lostServerMessage(stale, false)).toBe('Flisk Code restarted, so this page no longer works. Open the new link printed in your terminal.')
     expect(lostServerMessage(stale, true)).toContain('Choose Flisk Code, then Restart')
     expect(lostServerMessage(new TypeError('Failed to fetch'), false)).toContain('not answering')
@@ -462,10 +471,36 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(refused.message).toBe('Confirm Autopilot first.')
   })
 
-  test('loading the page puts every Autopilot task back in Co-pilot and leaves the others alone', async () => {
-    const { resetModes } = await import('./api.js')
-    const { impl, seen } = fakeFetch((url) => ({ body: url === '/api/tasks' ? { tasks: [{ id: 'a', mode: 'autopilot', working: true }, { id: 'b', mode: 'ask' }] } : {} }))
-    await resetModes(impl)
-    expect(seen.slice(1).map((c) => [c.url, c.init.body])).toEqual([['/api/tasks/a/mode', '{"mode":"ask"}']])
+  test('a page that never got an answer says it has no sign-in link, not that the server restarted', async () => {
+    const fresh = await import('./api.js?no-session')
+    const err = await fresh.listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e: unknown) => e)
+    expect(fresh.lostServerMessage(err, false)).toBe('This page has no sign-in link. Open the link printed in your terminal when Flisk Code started.')
+    await fresh.listTasks(fakeFetch(() => ({ status: 200, body: { tasks: [] } })).impl)
+    const later = await fresh.listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e: unknown) => e)
+    expect(fresh.lostServerMessage(later, false)).toContain('restarted')
   })
+
+  test('a launch link opened in the open tab is taken and the page reloads; a cleared hash does nothing', async () => {
+    const { reloadOnLaunchLink } = await import('./api.js')
+    const handlers: (() => Promise<void>)[] = []
+    const log: string[] = []
+    const win = { location: { hash: '', reload: () => log.push('reload') }, addEventListener: (_: string, h: () => Promise<void>) => handlers.push(h) }
+    reloadOnLaunchLink(win, async () => { log.push('exchange') })
+    await handlers[0]()
+    expect(log).toEqual([])
+    win.location.hash = '#abc'
+    await handlers[0]()
+    expect(log).toEqual(['exchange', 'reload'])
+  })
+})
+
+test('a task carries its turns and its token warning to the page (ADR-166)', () => {
+  const turns = [{ steps: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }]
+  expect(toTask({ id: 't', turns, tokenWarning: 'w' })).toMatchObject({ turns, tokenWarning: 'w' })
+})
+
+test('an expired approval card shows as waiting with what it asked, in the list and on the goal card (ADR-167)', () => {
+  const task = toTask({ id: 't', working: false, waiting: true, asked: 'Bash: ls', goal: { text: 'x', state: 'running' } })
+  expect(sidebarTasks([task])[0]).toMatchObject({ waiting: true, stateLabel: 'Waiting for you: Bash: ls' })
+  expect(goalCard({ text: 'x', state: 'running' }, task.state, [], '', task.asked)?.stateLabel).toBe('Waiting for you: Bash: ls')
 })

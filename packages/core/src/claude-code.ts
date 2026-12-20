@@ -1,10 +1,11 @@
 // The adapter for the unmodified Claude Code program as an outside coding agent (ADR-125). The connector file defines
 // the login (models, protocol, minimum version). Everything that decides what runs is here, not in that file: the
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
+import { commandLine } from './task-git'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from './paths'
 import type { Effort } from './policy'
 import { readOnlyCommand } from './read-only-command'
@@ -50,7 +51,7 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true
 }
 
-export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow']
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite', 'Workflow', 'Monitor', 'TaskStop', 'WebFetch', 'WebSearch', 'StructuredOutput']
 
 /** What `system/init` calls the permission mode: Manual arrives as "default". */
 export const INIT_MODE = 'default'
@@ -63,7 +64,6 @@ export function claudeEnv(source: Record<string, string | undefined>, path: stri
     PATH: path,
     CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
     DISABLE_AUTOUPDATER: '1',
     // The plan the thread shows comes from TodoWrite. Without these two, Claude Code does not offer it.
     CLAUDE_CODE_ENABLE_TASKS: '0',
@@ -165,12 +165,19 @@ const FOLDERS = [
 // The person watches the plan to know what to expect; left to itself the model rarely writes one.
 const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
 
+// Mistakes seen across long tasks: plans left open, git stash (one stash list shared by all worktrees), partial test runs
+// called a pass, sleep loops. Fixed text, so the prompt stays byte-stable. About 60 tokens.
+export const SELF_CHECK = 'Before your final reply, update the to-do list so no step is left open. Never use git stash (all worktrees share one stash list): make a WIP commit. Say exactly which tests ran; a partial run is never "tests pass". For long waits use Monitor or a background command, not sleep loops.'
+
 // Flisk Code links a task to a pull request by the URL the task printed. "PR #860" alone, or a PR opened from
 // another clone, left the task without its PR link and icon.
 export const PR_LINK = 'When you open, update or mention a pull request, write its full link (https://github.com/<owner>/<repo>/pull/<number>) in your reply, never only "#<number>". Flisk Code links the task to the pull request by that URL, so the person can click it.'
 
 // Short replies answer the last question. Asking it again made the person type the same request many times.
 const ACT = 'Short replies from the person ("ok", "so?", "yes", "fix and merge", "do it") answer what you last asked or offered: take the most likely reading of the conversation and do it, and do not ask the same question again. Ask only when two readings would publish, delete or send different things. A message that starts with "/loop 5m task" already made a routine on the Scheduled page before you see it; for any other repeat, and when a skill tells you to loop or repeat, write one line in your reply, `Schedule: every 10 minutes: <what to do>` (5 to 59 minutes, or `every 1 hour`): Flisk Code makes the routine on the Scheduled page. Do one round now.'
+
+// A question the person can answer with one click (ADR-168). No tool and no permission: the app reads the last fence.
+export const ASK = 'Only when you need a decision from the person that you cannot make yourself, end your message with one fenced block labelled ask, and nothing after it: ```ask\n{"questions":[{"q":"...","options":["...","..."]}]}\n```. One to four questions, two to four short options each, the best first. An option is plain words, never a secret or a path. Flisk Code shows the options as buttons; the person may also type their own answer. Do not use it for anything you can decide or find out yourself.'
 
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {
@@ -180,7 +187,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${PR_LINK}\n${ACT}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
+    '--append-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PLAN}\n${SELF_CHECK}\n${PR_LINK}\n${ACT}\n${ASK}${a.prePrompt?.trim() ? `\n\n${a.prePrompt.trim()}` : ''}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model, a.attribution !== false)}\n${FOLDERS}\n${PR_LINK}`, '--system-prompt-snapshot', 'off'] : []),
@@ -251,18 +258,26 @@ export type Verdict =
   /** `target` lies outside every folder of this run; only the person may allow `dir`. */
   | { kind: 'folder'; dir: string; target: string }
 
-// Every argument a tool may carry. Anything else (dangerouslyDisableSandbox, run_in_background, a future flag) is refused.
+/** Most entries in a domain list of WebFetch or WebSearch. */
+const MAX_DOMAINS = 50
+
+// Every argument a tool may carry. Anything else (dangerouslyDisableSandbox, a future flag) is refused.
 const KEYS: Record<string, readonly string[]> = {
   Read: ['file_path', 'offset', 'limit', 'pages'],
   Glob: ['pattern', 'path'],
   Grep: ['pattern', 'path', 'glob', 'output_mode', '-A', '-B', '-C', '-n', '-i', '-o', 'type', 'head_limit', 'offset', 'multiline', 'context'],
   Edit: ['file_path', 'old_string', 'new_string', 'replace_all'],
   Write: ['file_path', 'content'],
-  Bash: ['command', 'description', 'timeout'],
+  Bash: ['command', 'description', 'timeout', 'run_in_background'],
+  // A command watched in the background: judged exactly like Bash.
+  Monitor: ['command', 'description', 'timeout_ms', 'persistent'],
+  TaskStop: ['task_id'],
+  WebFetch: ['url', 'prompt'],
+  WebSearch: ['query', 'allowed_domains', 'blocked_domains'],
   TodoWrite: ['todos'],
-  // No isolation or background: a subagent works in this folder, and the turn waits for it.
+  // No isolation: a subagent works in this folder. Its own tool calls are judged the same in the background.
   Agent: ['description', 'prompt', 'subagent_type', 'model', 'run_in_background'],
-  // A workflow script (the workflow-authoring skill). Inline only: scriptPath and saved names would run a file from outside.
+  // A workflow script (the workflow-authoring skill): inline, or a file inside the project or an allowed skill folder. Saved names are refused.
   Workflow: ['script', 'args', 'description', 'title', 'resumeFromRunId', 'scriptPath', 'name'],
 }
 
@@ -320,8 +335,8 @@ function otherFolder(real: string, w: Where): Verdict {
   while (!existsSync(join(repo, '.git')) && repo !== dirname(repo)) repo = dirname(repo)
   const dir = existsSync(join(repo, '.git')) && !isInside(repo, home) ? repo : own
   const top = isInside(home, dir) ? parts(relative(home, dir))[0]! : ''
-  if (!existsSync(dir)) return deny(`not found: ${real}`)
-  const why = isInside(dir, home) ? 'it is your home folder or above it'
+  const why = !existsSync(dir) ? 'it does not exist'
+    : isInside(dir, home) ? 'it is your home folder or above it'
     // macOS mounts the home folder a second time under /System/Volumes/Data, so a search there would reach it.
     : isInside('/System', dir) || isInside(dir, '/System') ? 'it is a system folder'
     : top.startsWith('.') || top === 'library' ? 'it holds app settings and sign-ins'
@@ -338,27 +353,39 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     if (sent.length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters)`)
     return { kind: 'card', target: tool.slice(5), args: { arguments: sent } }
   }
-  const allowedKeys = Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
+  // StructuredOutput returns a workflow agent's data to its caller; its arguments follow the caller's schema, so any key passes.
+  const allowedKeys = tool === 'StructuredOutput' ? Object.keys(input) : Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
   if (!allowedKeys || !AGENT_TOOLS.includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed`)
   const extra = Object.keys(input).filter((k) => !allowedKeys.includes(k))
   if (extra.length > 0) return deny(`unsupported argument: ${extra.join(', ').slice(0, 120)}`)
   const text = (key: string): string | null => (typeof input[key] === 'string' ? (input[key] as string) : null)
-  for (const key of tool === 'Glob' || tool === 'Grep' ? ['path'] : ['file_path']) {
+  for (const key of tool === 'Glob' || tool === 'Grep' ? ['path'] : tool === 'Workflow' ? ['scriptPath'] : ['file_path']) {
     if (notPlain(text(key) ?? '')) return deny(`${key} must be a plain path: no leading "~" and no space around it`)
   }
   // The to-do list lives inside Claude Code and changes nothing in the project.
-  if (tool === 'TodoWrite') return { kind: 'allow', target: 'to-do list' }
+  if (tool === 'TodoWrite' || tool === 'StructuredOutput') return { kind: 'allow', target: tool === 'TodoWrite' ? 'to-do list' : 'structured output' }
   // Starting a subagent changes nothing. Every tool it calls is judged here like any other (ADR-130).
   if (tool === 'Agent') {
-    if (input.run_in_background === true) return deny('background subagents are not supported')
     return { kind: 'allow', target: String(input.description ?? 'subagent').slice(0, 200) }
   }
   // A workflow only starts subagents, and -p waits for it. Every tool its agents call is judged here like any other.
   if (tool === 'Workflow') {
-    if (input.scriptPath !== undefined || input.name !== undefined) return deny('pass the workflow script inline as script; scriptPath and saved workflows are not supported')
-    if (typeof input.script !== 'string' || input.script.trim() === '') return deny('script is required')
-    return { kind: 'allow', target: `workflow ${/name:\s*['"]([^'"]{1,80})/.exec(input.script)?.[1] ?? String(input.description ?? '')}`.trim().slice(0, 200) }
+    if (input.name !== undefined) return deny('saved workflows are not supported; pass the script inline as script, or as scriptPath inside the project')
+    const path = input.scriptPath
+    if (path === undefined ? typeof input.script !== 'string' || input.script.trim() === '' : input.script !== undefined || typeof path !== 'string' || path === '') return deny('pass either script or scriptPath, as text')
+    if (typeof path === 'string') {
+      // A plain file of the project or a named skill. A link out, a secret and .git are refused as for Read.
+      // A relative path counts from the folder Claude Code runs in; without that folder only an absolute path can be judged.
+      if (!isAbsolute(path) && !w.cwd) return deny('scriptPath must be absolute here')
+      const top = realpathSync(resolve(w.root))
+      const real = realpathOfExisting(resolve(w.cwd ?? top, path), path)
+      const base = [top, ...(w.folders ?? []), ...(w.readRoots ?? [])].find((d) => isInside(d, real))
+      if (!base || !statSync(resolveInProject(base, real, w.dataDir)).isFile()) return deny(`scriptPath must be a file inside the project or an allowed skill folder: ${path.slice(0, 120)}`)
+    }
+    return { kind: 'allow', target: `workflow ${/name:\s*['"]([^'"]{1,80})/.exec(String(input.script ?? ''))?.[1] ?? String(input.description ?? '')}`.trim().slice(0, 200) }
   }
+  // Stopping a task only ends a background command or agent that this run started.
+  if (tool === 'TaskStop') return typeof input.task_id === 'string' && /^[\w-]{1,100}$/.test(input.task_id) ? { kind: 'allow', target: `stop ${input.task_id}` } : deny('task_id is required')
   const realRoot = realpathSync(resolve(w.root))
   // The project, or an allowed folder, that holds this real path. Every refusal inside it applies (ADR-117).
   const baseOf = (real: string, reading = false) => [realRoot, ...(w.folders ?? []), ...(reading ? [...(w.readRoots ?? []), ...savedOutput(w.session)] : [])].find((d) => isInside(d, real))
@@ -389,15 +416,34 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   if (Object.values(input).some((v) => typeof v === 'string' && v.length > w.maxChars)) {
     return deny(`too long to show on the approval page (over ${w.maxChars} characters); split it into smaller steps`)
   }
-  if (tool === 'Bash') {
+  // Anything fetched or searched leaves the machine, and the address or words can carry what was read: always a card.
+  if (tool === 'WebFetch' || tool === 'WebSearch') {
+    const main = text(tool === 'WebFetch' ? 'url' : 'query')
+    const args: CardArgs = {}
+    for (const [k, v] of Object.entries(input)) {
+      // A list is shown joined, so its whole size is held to the same limit as a string.
+      if (typeof v === 'string') args[k] = v
+      else if (Array.isArray(v) && v.length <= MAX_DOMAINS && v.every((d) => typeof d === 'string')) args[k] = v.join(',')
+      else return deny(`${k} must be text or a list of at most ${MAX_DOMAINS} texts`)
+      if (String(args[k]).length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters); split it into smaller steps`)
+    }
+    return main && (tool === 'WebSearch' || /^https?:\/\//i.test(main)) ? { kind: 'card', target: main.slice(0, 200), args } : deny(`${tool} needs ${tool === 'WebFetch' ? 'an http or https url' : 'a query'}`)
+  }
+  if (tool === 'Bash' || tool === 'Monitor') {
     const command = text('command')
     if (!command) return deny('command is required')
     // Instructions in the repository can override the trailer above; a commit or merge with the wrong one is refused.
     const wrong = wrongFliskTrailer(command)
     if (wrong) return deny(`"${wrong.slice(0, 120)}" names Flisk Code with an email GitHub does not link to the Flisk Code account. Use exactly: ${FLISK_TRAILER}`)
     const args: CardArgs = { command }
-    if (typeof input.timeout === 'number') args.timeout = input.timeout
-    else if (input.timeout !== undefined) return deny('timeout must be a number')
+    const wait = tool === 'Bash' ? 'timeout' : 'timeout_ms'
+    if (typeof input[wait] === 'number') args[wait] = input[wait] as number
+    else if (input[wait] !== undefined) return deny(`${wait} must be a number`)
+    // Run in the background, a command is judged exactly as in the foreground: the same card, or the same read-only path.
+    for (const flag of ['run_in_background', 'persistent']) {
+      if (input[flag] !== undefined && typeof input[flag] !== 'boolean') return deny(`${flag} must be true or false`)
+      if (input[flag] === true) args[flag] = true
+    }
     if (typeof input.description === 'string') args.description = input.description
     if (w.cwd && readOnlyCommand(command, w.cwd, w.root, w.folders ?? [], w.dataDir)) return { kind: 'allow', target: command }
     return { kind: 'card', target: command, args }
@@ -442,10 +488,10 @@ const VERB: Record<string, string> = { Read: 'Read', Glob: 'Explored', Grep: 'Ex
 /** One transcript line for a tool call, in the words the UI groups by. `refused` says why a call never ran. */
 export function toolLine(tool: string, input: unknown, root: string, refused?: string): string {
   const a = (input ?? {}) as Record<string, unknown>
-  const raw = String((tool === 'Agent' || tool === 'Workflow' ? a.description ?? /name:\s*['"]([^'"]{1,80})/.exec(String(a.script ?? ''))?.[1] : (a.command ?? a.file_path ?? a.pattern)) ?? '')
+  const raw = String((tool === 'Agent' || tool === 'Workflow' ? a.description ?? /name:\s*['"]([^'"]{1,80})/.exec(String(a.script ?? ''))?.[1] : (a.command ?? a.file_path ?? a.pattern ?? a.url ?? a.query ?? a.task_id)) ?? '')
   const prefix = `${resolve(root)}${sep}`
   const target = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  const what = target.replace(/\s+/g, ' ').slice(0, 200)
+  const what = commandLine(target)
   if (refused !== undefined) return `Not done: ${`${tool} ${what}`.trim()} (${refused.replace(/\s+/g, ' ').slice(0, 200)})`
   // Line counts of an edit, as "+3 -1". A rewrite does not say what it removed.
   const lines = (v: unknown) => (typeof v === 'string' && v !== '' ? v.replace(/\n$/, '').split('\n').length : 0)

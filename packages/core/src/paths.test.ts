@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PathError, isSecretPath, linkedRoots, redact, resolveInProject, resolveInRoots } from './paths'
 import { redact as unifiedRedact } from './redact'
+import { readFileTool } from './tools/read-file'
 
 let base: string
 let root: string
@@ -48,13 +49,7 @@ test('resolves a path that does not exist yet, if its parent is inside', () => {
 
 test('rejects .. escapes', () => {
   expect(codeOf(() => resolveInProject(root, '../elsewhere/secret.txt'))).toBe('escape')
-  expect(codeOf(() => resolveInProject(root, 'src/../../elsewhere/secret.txt'))).toBe('escape')
-})
-
-test('a missing path outside the root is not found, not an escape', () => {
   expect(codeOf(() => resolveInProject(root, 'src/../../elsewhere/x'))).toBe('escape')
-  expect(() => resolveInRoots(root, join(outside, 'nope.md'), [])).toThrow(`not found: ${join(outside, 'nope.md')}`)
-  expect(codeOf(() => resolveInRoots(root, join(outside, 'secret.txt'), []))).toBe('escape')
 })
 
 test('rejects absolute paths outside the root', () => {
@@ -275,20 +270,47 @@ test('.git rule is relative to the root, and near-miss names stay readable', () 
   expect(codeOf(() => resolveInProject(root, 'docs/git-notes.md'))).toBeUndefined()
 })
 
-test('a symlink inside a skill folder opens its own target only, never the parent or secrets', () => {
-  const skill = join(base, 'claude-skills', 'fast')
-  const shared = join(base, 'gh-skills', 'fast')
+test('a path that is nowhere stays an escape outside the allowed roots, and is not found inside them', () => {
+  const missing = join(outside, 'nope.md')
+  expect(codeOf(() => resolveInRoots(root, missing, []))).toBe('escape')
+  expect(codeOf(() => resolveInRoots(root, join(outside, 'secret.txt'), []))).toBe('escape')
+  expect(readFileTool(root, missing, { extraRoots: [] })).toMatchObject({ ok: false, code: 'escape' })
+  expect(readFileTool(root, 'src/nope.md')).toMatchObject({ ok: false, code: 'not-found' })
+})
+
+test('a link in a skill folder opens its target only when that is a skill folder, and never home, settings or secrets', () => {
+  const home = join(base, 'home')
+  const skill = join(home, '.claude', 'skills', 'fast')
+  const shared = join(home, '.local', 'share', 'gh-skills', 'fast')
+  const plain = join(home, 'code', 'notes')
+  const settings = join(home, '.config', 'app')
   mkdirSync(join(shared, 'references'), { recursive: true })
+  mkdirSync(join(settings, 'references'), { recursive: true })
+  mkdirSync(join(home, 'Documents'), { recursive: true })
+  mkdirSync(join(home, 'secrets', '.ssh'), { recursive: true })
+  mkdirSync(plain, { recursive: true })
   mkdirSync(skill, { recursive: true })
-  writeFileSync(join(shared, 'references', 'pre.md'), 'x')
-  writeFileSync(join(shared, '.env'), 'TOKEN=1\n')
-  writeFileSync(join(shared, 'sibling.md'), 'x')
-  writeFileSync(join(shared, 'references', '.env'), 'TOKEN=1\n')
+  for (const f of [join(shared, 'SKILL.md'), join(shared, 'sibling.md'), join(shared, 'references', 'pre.md'), join(shared, 'references', '.env'), join(settings, 'SKILL.md'), join(plain, 'n.md')]) writeFileSync(f, 'x')
+  symlinkSync(shared, join(skill, 'shared'))
   symlinkSync(join(shared, 'references'), join(skill, 'references'))
-  expect(linkedRoots([skill])).toEqual([skill, join(shared, 'references')])
-  const via = join(skill, 'references', 'pre.md')
-  expect(resolveInRoots(root, via, [skill]).real).toBe(join(shared, 'references', 'pre.md'))
-  expect(codeOf(() => resolveInRoots(root, join(shared, '.env'), [skill]))).toBe('escape')
-  expect(codeOf(() => resolveInRoots(root, join(shared, 'references', '.env'), [skill]))).toBe('secret')
-  expect(codeOf(() => resolveInRoots(root, join(shared, 'sibling.md'), [skill]))).toBe('escape')
+  symlinkSync(plain, join(skill, 'plain'))
+  symlinkSync(settings, join(skill, 'settings'))
+  symlinkSync(join(settings, 'references'), join(skill, 'settings-refs'))
+  symlinkSync(home, join(skill, 'home'))
+  symlinkSync(join(home, 'Documents'), join(skill, 'docs'))
+  symlinkSync(join(home, 'secrets', '.ssh'), join(skill, 'ssh'))
+  symlinkSync(join(base, 'nowhere'), join(skill, 'dangling'))
+  {
+    // The skill folder, the shared skill folder, and the references inside it; nothing else.
+    expect(linkedRoots([skill], home).sort()).toEqual([skill, shared, join(shared, 'references')].sort())
+    const roots = linkedRoots([skill], home)
+    expect(resolveInRoots(root, join(skill, 'shared', 'SKILL.md'), roots).real).toBe(join(shared, 'SKILL.md'))
+    expect(resolveInRoots(root, join(skill, 'references', 'pre.md'), roots).real).toBe(join(shared, 'references', 'pre.md'))
+    expect(codeOf(() => resolveInRoots(root, join(shared, 'references', '.env'), roots))).toBe('secret')
+    for (const out of [join(plain, 'n.md'), join(settings, 'SKILL.md'), join(home, 'Documents'), join(home, 'secrets', '.ssh', 'id')]) {
+      expect(codeOf(() => resolveInRoots(root, out, roots))).toBe('escape')
+    }
+    // A sibling of a linked folder that is not itself a skill file stays closed when only the references link is followed.
+    expect(codeOf(() => resolveInRoots(root, join(shared, 'sibling.md'), linkedRoots([skill], home).filter((r) => r !== shared)))).toBe('escape')
+  }
 })

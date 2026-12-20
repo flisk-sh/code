@@ -31,7 +31,11 @@ export function toTask(summary) {
     id: String(summary?.id ?? ''),
     title: stripAttachments(summary?.title || goal?.text),
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
-    state: summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
+    // A failed turn is stopped whatever the goal says: a failed first turn puts the goal back to idle (ADR-160).
+    state: summary?.working === false && summary.failure ? 'stopped' : summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
+    ...(typeof summary?.failure === 'string' && summary.failure ? { failure: summary.failure } : {}),
+    ...(typeof summary?.asked === 'string' && summary.asked ? { asked: summary.asked } : {}),
+    ...(['done', 'not done', 'needs owner'].includes(summary?.outcome?.state) && typeof summary.outcome.note === 'string' ? { outcome: summary.outcome } : {}),
     ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
@@ -42,9 +46,14 @@ export function toTask(summary) {
     ...(summary?.archived === true ? { archived: true } : {}),
     ...(summary?.pinned === true ? { pinned: true } : {}),
     ...(summary?.usage && typeof summary.usage === 'object' ? { usage: summary.usage } : {}),
+    ...(Array.isArray(summary?.turns) ? { turns: summary.turns } : {}),
+    ...(typeof summary?.tokenWarning === 'string' ? { tokenWarning: summary.tokenWarning } : {}),
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
     ...(Array.isArray(summary?.pullRequests) && summary.pullRequests.length ? { pullRequests: summary.pullRequests } : {}),
     ...(summary?.cancelled === true ? { cancelled: true } : {}),
+    // The branch the task itself last created or pushed, not the one the shared checkout is on.
+    ...(typeof summary?.madeBranch === 'string' ? { madeBranch: summary.madeBranch } : {}),
+    ...(typeof summary?.worktreeError === 'string' ? { worktreeError: summary.worktreeError } : {}),
     // The task's own git worktree: { path, name, branch, base, detached?, missing?, shared? }.
     ...(summary?.worktree && typeof summary.worktree === 'object' ? { worktree: summary.worktree } : {}),
   }
@@ -61,10 +70,14 @@ export function toApproval(row) {
   }
 }
 
+// True once this page got an answer from the server: it had a session at some point.
+let answered = false
+
 // One round trip. Never throws on HTTP errors: the caller reads status and body.
 export async function call(fetchImpl, url, init = {}) {
   const headers = { accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}) }
   const res = await fetchImpl(url, { ...init, headers: { ...headers, ...(init.headers ?? {}) } })
+  if (res.ok) answered = true
   let body = null
   try {
     body = await res.json()
@@ -77,7 +90,7 @@ export async function call(fetchImpl, url, init = {}) {
 // Throws ApiError on HTTP errors and on a 2xx whose body did not parse as JSON (call sets body to null).
 function must(result) {
   // The server's guard answers a stale session with a plain-text 403: the app restarted under this page.
-  if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true })
+  if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true, hadSession: answered })
   // `code` tells refusals with the same status apart: 'busy' and 'no-key' are both 409.
   if (!result.ok) throw Object.assign(new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail), { code: result.body?.code })
   if (result.body === null || typeof result.body !== 'object') {
@@ -209,16 +222,21 @@ export function lostServer(err) {
   return err?.signedOut === true || err?.name === 'TypeError'
 }
 
-export function lostServerMessage(err, native) {
-  const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
-  return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
+// A launch link opened in a tab that is already open only changes the fragment, which does not reload the page:
+// take the new key and reload, so a banner and failing requests from the old one do not stay.
+export function reloadOnLaunchLink(win, exchange) {
+  win.addEventListener('hashchange', async () => {
+    if (win.location.hash.length <= 1) return
+    await exchange()
+    win.location.reload()
+  })
 }
 
-// A freshly loaded page starts in Co-pilot, so Autopilot is never on unnoticed (ADR-126). Dropping to Co-pilot is
-// always safe: a running turn goes on and asks before its next change.
-export async function resetModes(fetchImpl) {
-  const on = (await listTasks(fetchImpl)).filter((t) => t.mode === 'autopilot')
-  await Promise.all(on.map((t) => setTaskMode(fetchImpl, t.id, 'ask')))
+export function lostServerMessage(err, native) {
+  const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
+  // The server answers the same 403 for a restart and for a page that never had a key, so only this page can tell them apart.
+  if (err?.signedOut && !err.hadSession) return `This page has no sign-in link. ${native ? how : 'Open the link printed in your terminal when Flisk Code started.'}`
+  return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
 }
 
 // Scheduled routines (ADR-144). A server from before this does not know the routes, so say what to do.

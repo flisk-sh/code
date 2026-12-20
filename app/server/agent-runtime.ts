@@ -1,28 +1,33 @@
 // Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import { Meter, type Ceilings, type TurnUse } from './task-usage'
+import type { Tokens } from './usage'
+import { commandLine } from '../../packages/core/src/task-git'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
-import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
+import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type Outcome } from './threads'
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import { ASK } from '../../packages/core/src/claude-code'
 import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
-import { redact } from '../../packages/core/src/redact'
+import { linkedRoots } from '../../packages/core/src/paths'
+import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
-import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
+import { Session, WAITING, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
-import { AgentError, planOf, type ClaudeTurn } from './claude-agent'
-import { removeWorktree, trusted, view, type Worktree } from './worktrees'
+import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
+import { removeWorktree, restoreWorktree, trusted, view, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
@@ -44,9 +49,12 @@ const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', 
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
 
+// The same words twice, with nothing answered between them, are one request.
+const same = (a: Turn | undefined, b: Turn): boolean => a?.role === 'user' && JSON.stringify([a.content, a.images]) === JSON.stringify([b.content, b.images])
+
 function targetOf(args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>
-  return String(Array.isArray(a.argv) ? a.argv.join(' ') : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))).replace(/\s+/g, ' ').slice(0, 200)
+  return commandLine(String(Array.isArray(a.argv) ? a.argv.join(' ') : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))))
 }
 
 // The transcript says what each call did, in the same words for every model. The model history keeps the raw result.
@@ -75,7 +83,8 @@ function exactKey(call: ProviderCall, root: string): string | null {
 
 export interface ApprovalPort {
   /** `exact`: the page may offer "Allow this exact command for this task". */
-  open(payload: unknown, exact?: boolean): string
+  /** `task`: the asking task's title, shown on the card beside the payload (not part of what is hashed). */
+  open(payload: unknown, exact?: boolean, task?: string): string
   extra?(id: string): { note?: string; always?: boolean }
   status(id: string): string
   cancel?(id: string): void
@@ -101,6 +110,10 @@ export interface RuntimeOpts {
   approvals: ApprovalPort
   approvalTtlMs?: number
   pollMs?: number
+  /** A Factory run's grant (ADR-158): allow without a card, refuse with a reason, or null to leave it to the card. */
+  unattended?: (taskId: string, call: { name: string; args: unknown }) => 'allow' | { note: string } | null
+  /** Token warning and stop ceilings of a task (ADR-166); 0 is off. Read when asked. Absent: both off. */
+  ceilings?: () => Ceilings
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
@@ -112,6 +125,14 @@ export interface RuntimeOpts {
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
   prePrompt?: () => string
+  /** Free bytes on the volume of the data folder; undefined when unknown. Defaults to statfs. */
+  freeBytes?: (dir: string) => number | undefined
+}
+
+/** Below this much free space on the data volume no turn starts (ADR-162). */
+const MIN_FREE_BYTES = 500 * 1048576
+function freeBytes(dir: string): number | undefined {
+  try { const s = statfsSync(dir); return s.bavail * s.bsize } catch { return undefined }
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
@@ -205,13 +226,17 @@ export class TaskAgent implements AgentSession {
   // User messages accepted but not yet in history. Drained at the start of the next queued run, so a run in
   // flight never overwrites history with a snapshot that predates them.
   private pendingUser: Turn[] = []
+  // Why the last turn ended early (shown in the task summary). Cleared when a turn starts, so a refused one never shows an older reason.
+  private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
+  /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
+  private unasked?: string
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
   private taint: TaintState = CLEAN
-  private readonly claudeSession = { id: randomUUID() as string, started: false }
+  private readonly claudeSession: ClaudeTurn['session'] = { id: randomUUID() as string, started: false }
   // How much of the history Claude's session already holds.
   private claudeSeen = 0
   // The same in transcript messages: this is what is saved, because the history is rebuilt at a restart.
@@ -235,6 +260,8 @@ export class TaskAgent implements AgentSession {
   private title: string | undefined
   private archived = false
   private pinnedTask = false
+  private outcome?: Outcome
+  private failure?: string
   private startedWith: Pin | undefined
   private deleted = false
   private static all = new WeakMap<RuntimeOpts, Set<TaskAgent>>()
@@ -243,21 +270,25 @@ export class TaskAgent implements AgentSession {
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
   private outside = false
   // Tokens this task has spent, as reported (ADR-145). Saved with the thread.
-  private spent = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  private meter: Meter
   // Other folders the person allowed for this task (ADR-135). Never saved: a command could write the thread file.
   private readonly folders: string[] = []
   // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
   private readonly skillFolders = new Set<string>()
+  private linked: string[] | null = null
   // The task's own worktree (ADR-146): the root of every tool, when it has one. `lost` says why a saved one cannot be used.
   private wt: Worktree | undefined
   private lost: string | undefined
+  /** How the last turn stopped, when it was not done. */
+  private stopped: string | undefined
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
     this.o = o
     this.id = id
     TaskAgent.all.set(o, (TaskAgent.all.get(o) ?? new Set()).add(this))
-    // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `spent`, not charged to a ceiling.
+    this.meter = new Meter(o.ceilings ?? (() => ({ warn: 0, stop: 0 })), saved)
+    // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `meter`, not charged to a ceiling.
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
     // The loop's gate is authoritative; the executor re-checks it and runs only what the loop allowed.
     // The stored paste key is masked by exact value in every tool output (ADR-106, ADR-114 point 7), read per call.
@@ -272,7 +303,8 @@ export class TaskAgent implements AgentSession {
       return keys.filter((k): k is string => !!k)
     }
     const stopSignal = () => this.stopper?.signal
-    const skillRoots = () => [...this.skillFolders]
+    // The skill folders with the targets of their links, read once and again only when a message loads another skill.
+    const skillRoots = () => (this.linked ??= linkedRoots([...this.skillFolders]))
     const cwd = () => this.cwd
     this.exec = createExecutor({
       // Read when a command starts, so Stop ends it.
@@ -293,15 +325,17 @@ export class TaskAgent implements AgentSession {
     this.title = saved.title
     this.archived = saved.archived === true
     this.pinnedTask = saved.pinned === true
+    this.outcome = saved.outcome
+    this.failure = saved.failure
     this.startedWith = saved.pin
     this.outside = saved.outside === true
+    this.unasked = saved.unasked
     if (saved.worktree) {
       this.wt = trusted(o.root, o.dataDir, saved.worktree) ?? undefined
       if (!this.wt) this.lost = 'This task\'s worktree is not in a folder Flisk Code makes worktrees in, so it is not used. Delete the task, or start a new one.'
     }
-    this.spent = { input: saved.usage?.input ?? 0, output: saved.usage?.output ?? 0, cacheRead: saved.usage?.cacheRead ?? 0, cacheWrite: saved.usage?.cacheWrite ?? 0 }
     this.stamp = saved.stamp ?? null
-    Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started })
+    Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started, ...(saved.claude.used ? { used: saved.claude.used } : {}) })
     // Older files do not say: a started session is taken to hold everything.
     this.claudeRows = saved.claude.seen ?? (saved.claude.started ? saved.messages.length : 0)
     for (const m of saved.messages) this.session.append(m)
@@ -318,7 +352,7 @@ export class TaskAgent implements AgentSession {
       }
       if (m.role === 'tool') {
         // The line only: a command's output stays out.
-        if (!m.parent && m.content) steps.push(m.content)
+        if (!m.parent && m.content && !m.content.startsWith(WAITING)) steps.push(m.content)
         continue
       }
       noteSteps()
@@ -344,7 +378,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, usage: this.spent, ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -361,7 +395,8 @@ export class TaskAgent implements AgentSession {
   // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
   append(msg: Message): void {
     // The transcript row keeps the text; image bytes stay in memory and never reach the thread on disk (ADR-141).
-    const { images, ...plain } = msg
+    const { images, model, ...plain } = { ...msg, content: maskOwnLinks(msg.content) }
+    const asked = maskOwnLinks(model ?? msg.content)
     // The bytes are saved beside the thread (owner-only, capped); the row keeps only their ids (ADR-141, item 7).
     let pics: Pic[] = []
     if (images?.length && this.o.keepThreads) {
@@ -375,13 +410,16 @@ export class TaskAgent implements AgentSession {
     this.session.append(msg.role === 'user' ? { ...row, at: Date.now() } : row)
     // The transcript keeps what was typed; the model gets the skill's text (ADR-129).
     const skipped: string[] = []
-    const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(msg.content, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
+    const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(asked, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
     for (const name of skill?.names ?? []) this.session.append({ role: 'tool', content: `Skill ${name} loaded` })
     for (const content of skipped) this.session.append({ role: 'tool', content })
     if (skill?.outside) this.outside = true
     // The skill's own references and scripts stay reachable for the rest of the task (ADR-140).
     for (const folder of skill?.folders ?? []) this.skillFolders.add(folder)
-    this.pendingUser.push({ role: msg.role, content: skill?.prompt ?? msg.content, ...(images?.length ? { images } : {}) })
+    this.linked = null
+    const turn: Turn = { role: msg.role, content: skill?.prompt ?? asked, ...(images?.length ? { images } : {}) }
+    if (same(this.pendingUser.at(-1), turn)) this.pendingUser.pop()
+    this.pendingUser.push(turn)
     this.keep()
   }
 
@@ -401,6 +439,8 @@ export class TaskAgent implements AgentSession {
   run(): Promise<boolean> {
     const next = this.queue.then(async () => {
       this.running = true
+      this.lastStop = undefined
+      this.meter.begin()
       // The step in progress belonged to the last turn: none is marked until this turn's own list says so.
       if (this.goal) this.goal = { ...this.goal, checklist: this.goal.checklist.map(({ active: _, ...item }) => item) }
       this.keep()
@@ -425,6 +465,12 @@ export class TaskAgent implements AgentSession {
 
   setMode(mode: Mode): void {
     this.session.setMode(mode)
+    this.keep()
+  }
+
+  setGoal(goal: Goal): void {
+    this.goal = { ...goal, checklist: this.goal?.checklist ?? goal.checklist }
+    this.keep()
   }
 
   setEffort(effort: Effort): void {
@@ -443,13 +489,36 @@ export class TaskAgent implements AgentSession {
   // A new task's worktree, or the note that there is none. The first row of the transcript says where it works.
   useWorktree(wt?: Worktree, note?: string): void {
     this.wt = wt
-    const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}` : note
+    const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
     if (text) this.say({ role: 'tool', content: text })
+  }
+
+  expiredAsk(): string | undefined {
+    return this.unasked
+  }
+
+  /** Why the last turn failed, saved with the thread so a restart still shows the task as stopped (ADR-160). */
+  setFailure(why: string | undefined): void {
+    if (why === this.failure) return
+    this.failure = why?.slice(0, 120)
+    this.keep()
+  }
+
+  stopReason(): string | undefined {
+    return this.stopped
+  }
+
+  worktreeError(): string | undefined {
+    return this.problem()
   }
 
   // Why this task cannot run in its folder, if it cannot.
   private problem(): string | undefined {
     if (this.lost) return this.lost
+    if (this.wt && !existsSync(this.wt.path)) {
+      if (this.noRestore?.gone) return `The worktree folder of this task is gone (${this.wt.path}) and its branch ${this.wt.branch} is gone too, so there is nothing to restore. Delete this task.`
+      if (this.noRestore) return `The worktree folder of this task is gone (${this.wt.path}) and could not be restored: ${this.noRestore.reason}`
+    }
     if (this.wt && !existsSync(this.wt.path)) return `The worktree folder of this task is gone (${this.wt.path}). Its branch ${this.wt.branch} is still in the repository: git worktree add can bring the folder back, or delete this task.`
   }
 
@@ -458,6 +527,8 @@ export class TaskAgent implements AgentSession {
     if (!this.wt) return null
     // Forks share the folder: only the last task that uses it takes it away.
     for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
+    // Only an archived task gives up its folder (ADR-162). A folder that is already gone has nothing to keep.
+    if (!this.archived && existsSync(this.wt.path)) return { error: 'Archive this task first. A task that is not archived keeps its worktree, so no work is lost.' }
     return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
   }
 
@@ -476,12 +547,13 @@ export class TaskAgent implements AgentSession {
     if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
-    return { usage: { ...this.spent }, ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: Tokens; turns: TurnUse[]; tokenWarning?: string; failure?: string; worktree?: ReturnType<typeof view> } {
+    return { ...this.meter.meta(), ...(this.lastStop ? { lastStop: this.lastStop } : {}), ...(this.failure ? { failure: this.failure } : {}), ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}), ...(this.outcome ? { outcome: this.outcome } : {}) }
   }
 
   // An empty title takes the name away.
-  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean }): void {
+  setMeta(patch: { title?: string; archived?: boolean; pinned?: boolean; outcome?: Outcome | null }): void {
+    if (patch.outcome !== undefined) this.outcome = patch.outcome ?? undefined
     if (patch.pinned !== undefined) this.pinnedTask = patch.pinned
     if (patch.title !== undefined) this.title = patch.title || undefined
     if (patch.archived !== undefined) this.archived = patch.archived
@@ -546,14 +618,15 @@ export class TaskAgent implements AgentSession {
     return [`Earlier in this task, not in your session (another model, or a turn that did not finish). What the person asked there still holds:\n\n${text}\n\nThe new message:`]
   }
 
-  private async runExternal(external: ExternalTurn): Promise<boolean> {
+  private async runExternal(external: ExternalTurn, askAgain: string): Promise<boolean> {
     let finished = true
+    let unsent = false
     const turn = this.pendingUser.splice(0)
     const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()
     // Claude's own session still believes its edits are on disk.
     const told = [...this.undonePaths]
-    const note = told.length ? [`Note from Flisk Code: the person used Undo. These files are back as they were before your changes (a file you created is gone): ${told.join(', ')}`] : []
+    const note = [...(askAgain ? [askAgain] : []), ...(told.length ? [`Note from Flisk Code: the person used Undo. These files are back as they were before your changes (a file you created is gone): ${told.join(', ')}`] : [])]
     try {
       const text = await external({
         taskId: this.id,
@@ -575,8 +648,15 @@ export class TaskAgent implements AgentSession {
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
         halt: () => { finished = false },
-        onUsage: (u) => this.spend(u),
+        stopped: (why) => { this.lastStop = why },
+        notSent: () => { unsent = true },
+        onUsage: (u, steps = 0) => this.spend(u, steps),
+        checkpoint: () => { this.stopAtCeiling() },
       })
+      if (unsent) {
+        this.pendingUser.unshift(...turn)
+        return false
+      }
       // Words only: Claude Code keeps the pixels in its own session, so the bytes must not linger on a history entry.
       this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
       this.claudeSeen = this.history.length
@@ -594,21 +674,48 @@ export class TaskAgent implements AgentSession {
     }
   }
 
+  // The folder is gone but the branch may not be: `git worktree add` brings it back, and the turn runs (ADR-160).
+  private noRestore?: { gone: boolean; reason: string }
+  private async restoreFolder(): Promise<void> {
+    const wt = this.wt
+    if (!wt || this.lost || existsSync(wt.path)) return
+    this.noRestore = (await restoreWorktree(this.o.root, wt)) ?? undefined
+    if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
+  }
+
+  // The message after an expired approval card asks that step again (ADR-167). A turn that throws keeps it for the retry.
   private async runOnce(): Promise<boolean> {
+    const asked = this.unasked
+    this.unasked = undefined
+    try {
+      return await this.runAsking(asked ? `Note from Flisk Code: the approval card for this step expired, so it was not run: ${asked}. A new message has come since. Unless it says otherwise, ask for that step again.` : '')
+    } catch (err) {
+      this.unasked ??= asked
+      this.keep()
+      throw err
+    }
+  }
+
+  private async runAsking(askAgain: string): Promise<boolean> {
+    // A full disk fails commands and saves with no visible reason (ADR-162): do not start, and say so.
+    const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
+    if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
+    await this.restoreFolder()
     const stuck = this.problem()
     if (stuck) throw new AgentError(stuck)
-    // Pinned at the first turn: switching the active provider later does not move a running task.
-    if (!this.startedWith && this.o.pinNow) { this.startedWith = this.o.pinNow(); this.keep() }
+    // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
+    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(rate limiting this key|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
     const external = this.o.external?.(this.startedWith)
-    if (external) return this.runExternal(external)
+    if (external) return this.runExternal(external, askAgain)
     const snapshot = [...this.history]
-    this.history.push(...this.pendingUser.splice(0).map(wire))
+    // A resend after a turn that produced nothing: the unanswered copy is already there.
+    for (const m of this.pendingUser.splice(0).map(wire)) if (!same(this.history.at(-1), m)) this.history.push(m)
     let turnTaint: TaintState = CLEAN
     let replied = false
     const calls = new Map<string, WireCall['function']>()
     const commands = new Map<string, Message>() // rows of commands that are running
     const stopper = (this.stopper = new AbortController())
-    const said = this.o.prePrompt?.() ?? ''
+    const said = [ASK, this.o.prePrompt?.(), askAgain].filter(Boolean).join('\n\n')
     const pre: Msg[] = said ? [{ role: 'system', content: said }] : []
     let result: Awaited<ReturnType<typeof runAgent>>
     try {
@@ -686,22 +793,45 @@ export class TaskAgent implements AgentSession {
       this.stopper = null
     }
     this.history = result.messages.slice(pre.length)
+    this.stopped = result.stopReason === 'done' ? undefined : result.stopReason
     if (result.stopReason === 'done') return true
-    const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
+    const note = { role: 'assistant' as const, content: this.meter.stopped ? this.meter.stopNote() : STOP_NOTES[result.stopReason] }
     this.history.push(note)
     this.say(note)
     return false
   }
 
-  private spend(u: { input: number; output: number; cacheRead: number; cacheWrite: number }): void {
-    for (const f of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) this.spent[f] += u[f]
+  private spend(u: Tokens, steps: number): void {
+    this.meter.add(u, steps)
     this.keep()
+  }
+
+  // Past the stop ceiling: ends the running turn the way Stop does, with the reason (ADR-166). Asked before each
+  // further model request, so a reply that finishes the work is kept.
+  private stopAtCeiling(): boolean {
+    if (!this.stopper || this.stopper.signal.aborted || !this.meter.over()) return false
+    this.meter.stopped = true
+    this.stopper.abort(this.meter.stopNote())
+    this.keep()
+    return true
   }
 
   // The chat function, adding what each reply reports to this task. A reply with no usage adds nothing.
   private readonly counted: ChatFn = async (req) => {
-    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)(req)
-    if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 })
+    // One row per request, updated in place. It is not a reply and never enters the history.
+    let row: Message | undefined
+    if (this.stopAtCeiling()) {
+      // Answered a tick later, so the loop sees the stop first.
+      await new Promise((r) => setTimeout(r, 0))
+      return { text: '', toolCalls: [], model: '' }
+    }
+    const onWait = (ms: number) => {
+      const content = `${WAITING}, trying again in ${Math.ceil(ms / 1000)} s`
+      if (row) Object.assign(row, { content }), this.keep()
+      else this.say((row = { role: 'tool', content }))
+    }
+    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait })
+    if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 }, 1)
     return r
   }
 
@@ -843,10 +973,17 @@ export class TaskAgent implements AgentSession {
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
   // Autopilot allows every call, including web_fetch, connectors, the person's MCP server, another folder and a
   // loaded skill's text (ADR-148); each one is still written to the decision log by the caller.
-  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }> {
+  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true; expired?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
-    if (this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
+    // Claude's WebFetch and WebSearch always ask, also in Autopilot: an address or a query built from injected text can carry what was read out of the machine.
+    const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'
+    const step = redact([call.name, commandLine(String((call.args as { command?: unknown; file_path?: unknown } | undefined)?.command ?? (call.args as { file_path?: unknown } | undefined)?.file_path ?? targetOf(call.args))).slice(0, 120)].filter(Boolean).join(': '), this.knownKeys())
+    // Asked again, so it is no longer waiting from before.
+    if (this.unasked === step) this.unasked = undefined
+    const granted = this.o.unattended?.(this.id, call)
+    if (granted) return gone?.aborted ? false : granted === 'allow' ? 'auto' : { note: granted.note, system: true }
+    if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
     // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.
@@ -858,7 +995,7 @@ export class TaskAgent implements AgentSession {
       appendDecision(this.o.dataDir, 'exact-command-allow', { task: this.id, tool: call.name, call: call.id, decision: 'allow', auto: true, detail: redact(key, this.knownKeys()).slice(0, 500) })
       return true
     }
-    const approvalId = this.o.approvals.open(approvalPayload(this.id, call), key !== null)
+    const approvalId = this.o.approvals.open(approvalPayload(this.id, call), key !== null, redact(String(this.title ?? this.goal?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), this.knownKeys()) || undefined)
     this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
     // The asker gave up (stopped, or Claude Code no longer waits): expire the card at once.
     const drop = () => this.o.approvals.cancel?.(approvalId)
@@ -872,7 +1009,14 @@ export class TaskAgent implements AgentSession {
           if (extra?.always && key !== null) this.grants.add(key)
           return true
         }
-        if (st === 'expired') return { note: 'the approval card expired before anyone answered it, so nothing was run', system: true }
+        if (st === 'expired') {
+          // Stop also expires the card; the person who pressed it is not being waited for.
+          if (!this.stopper?.signal.aborted) {
+            this.unasked = step
+            this.keep()
+          }
+          return { note: 'the approval card expired before anyone answered it, so nothing was run', expired: true }
+        }
         if (st !== 'pending') return extra?.note ? { note: extra.note } : false
         await sleep(this.o.pollMs ?? 250)
       }
@@ -885,8 +1029,8 @@ export class TaskAgent implements AgentSession {
 
 export interface AgentRuntime {
   openSession(taskId: string, mode: Mode, goal?: Goal, worktree?: Worktree, note?: string): TaskAgent
-  /** Threads from earlier runs. Each comes back in the asking mode (ADR-126). */
-  restore(): { id: string; goal: Goal; session: TaskAgent }[]
+  /** Threads from earlier runs. Each comes back in the mode it was left in (ADR-163). */
+  restore(): { id: string; goal: Goal; mode: Mode; session: TaskAgent }[]
   fork(from: string, taskId: string, upTo: number, goal: Goal): TaskAgent
   runTurn(taskId: string): Promise<boolean | void>
   /** The folder a task works in when it is not the project's: its worktree, even when that folder is gone. */
@@ -905,9 +1049,10 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
     },
     restore: () =>
       (o.keepThreads ? loadThreads(o.dataDir, realpathSync(o.root)) : []).map((t) => {
-        const session = new TaskAgent(o, t.id, 'ask', t.goal, t)
+        const mode: Mode = t.mode === 'autopilot' ? 'autopilot' : 'ask'
+        const session = new TaskAgent(o, t.id, mode, t.goal, t)
         agents.set(t.id, session)
-        return { id: t.id, goal: t.goal, session }
+        return { id: t.id, goal: t.goal, mode, session }
       }),
     fork: (from, taskId, upTo, goal) => {
       const agent = agents.get(from)!.forkInto(taskId, upTo, goal)

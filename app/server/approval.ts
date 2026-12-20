@@ -14,8 +14,10 @@ export interface ApprovalOpts {
   port: number; secret: string; now?: () => number; ttlMs?: number
   /** Claude (this computer) was left on by the person, and what to do when they turn it on here (ADR-125). */
   aiLogin?: boolean; onAiLogin?: () => void
+  /** Autopilot was left confirmed by the person, and what to do when they confirm it here (ADR-163). */
+  autopilot?: boolean; onAutopilot?: () => void
 }
-interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; note?: string; always?: boolean }
+interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; task?: string; note?: string; always?: boolean }
 /** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
 export interface Extra { note?: string; always?: boolean }
 const NOTE_MAX_CHARS = 2000
@@ -47,8 +49,9 @@ export const payloadHash = (payload: unknown) =>
   createHash('sha256').update(canonicalJson(payload)).digest('hex')
 
 /** Exact Host check. Applies to every route, including unknown paths. */
-export const checkHost = (req: Request, port: number): Response | null =>
-  req.headers.get('host') === `127.0.0.1:${port}` ? null : new Response('bad host', { status: 403 })
+export function checkHost(req: Request, port: number): Response | null {
+  return req.headers.get('host') === `127.0.0.1:${port}` ? null : new Response('bad host', { status: 403 })
+}
 
 /** Exact Origin check plus Fetch-Metadata. Applies to every mutating request. */
 export function checkOrigin(req: Request, port: number): Response | null {
@@ -101,24 +104,27 @@ export function startApprovalServer(opts: ApprovalOpts) {
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
   // `exact` lets the page offer "Allow this exact command for this task" for this card (ADR-132).
-  function mint(payload: unknown, exact = false): { approvalId: string; payloadSha256: string } {
+  function mint(payload: unknown, exact = false, task?: string): { approvalId: string; payloadSha256: string } {
     sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending', exact })
+    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending', exact, ...(task ? { task } : {}) })
     return { approvalId, payloadSha256 }
   }
 
   function status(id: string): Status {
     const r = records.get(id)
-    if (r?.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
-    return r?.state ?? 'unknown'
+    if (!r) return 'unknown'
+    if (r.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
+    return r.state
   }
 
   // The asker gave up (stopped run, hook timeout): the card can no longer be decided.
-  const cancel = (id: string): void => { if (status(id) === 'pending') records.get(id)!.state = 'expired' }
+  function cancel(id: string): void {
+    if (status(id) === 'pending') records.get(id)!.state = 'expired'
+  }
 
-  // Settings the main origin may only ask for: Autopilot (ADR-126, until this process ends) and Claude (this
+  // Settings the main origin may only ask for: Autopilot (ADR-126, remembered by ADR-163) and Claude (this
   // computer) (ADR-125, which the caller remembers). Only an approval of that card, made here, turns one on.
   const asked: ((id: string) => void)[] = []
   function oneSwitch(payload: object, on = false, turnedOn?: () => void) {
@@ -131,7 +137,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
       off: (): void => { on = false; cancel(ask); ask = '' },
     }
   }
-  const autopilot = oneSwitch({ autopilot: true })
+  const autopilot = oneSwitch({ autopilot: true }, opts.autopilot, opts.onAutopilot)
   const aiLogin = oneSwitch({ aiLogin: 'claude' }, opts.aiLogin, opts.onAiLogin)
 
   // Pending rows for the approval page. Strings are capped so one huge argument cannot flood the page.
@@ -143,7 +149,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   function pending(): unknown[] {
     sweep()
     return [...records].filter(([id]) => status(id) === 'pending').map(([id, r]) => ({
-      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload), ...(r.exact ? { exact: true } : {}),
+      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload), ...(r.exact ? { exact: true } : {}), ...(r.task ? { task: cap(r.task) } : {}),
     }))
   }
 
@@ -165,7 +171,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (st === 'unknown') return json({ error: 'not found' }, 404)
     if (st === 'expired') return json({ error: 'expired' }, 410)
     const r = records.get(body.approvalId)!
-    if (st !== 'pending') return json({ error: 'already decided' }, 409)
+    if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
     if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
     if (want === 'approved' && body.always === true) {
       if (!r.exact) return json({ error: 'this card cannot be allowed for the whole task' }, 400)
@@ -211,11 +217,16 @@ export function startApprovalServer(opts: ApprovalOpts) {
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
 export function startApprovals(opts: ApprovalOpts) {
   const s = startApprovalServer(opts)
-  const { server, url, status, cancel, aiLogin, extra } = s
   return {
-    server, url, secret: opts.secret, status, cancel, aiLogin, extra,
+    server: s.server,
+    url: s.url,
+    secret: opts.secret,
+    status: s.status,
+    cancel: s.cancel,
     autopilot: s.autopilot.state,
     requestAutopilot: s.autopilot.request,
-    open: (payload: unknown, exact?: boolean): string => s.mint(payload, exact).approvalId,
+    aiLogin: s.aiLogin,
+    extra: s.extra,
+    open: (payload: unknown, exact?: boolean, task?: string): string => s.mint(payload, exact, task).approvalId,
   }
 }

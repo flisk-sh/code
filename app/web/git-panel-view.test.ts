@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BINARY_TEXT, buildGitPanelView, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
+import { BINARY_TEXT, buildGitPanelView, friendlyGitError, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
 import { ApiError } from './api.js'
 import { fetchGitPanel, GIT_ROUTE, mountGitPanel, refreshGitPanel } from './git-panel-mount.js'
 
@@ -273,4 +273,66 @@ test('git errors map to friendly text, never raw stderr', () => {
   const o = buildGitPanelView({ ok: false, reason: 'boom: fatal: weird', sensitive: [] })
   expect(o.error).toBe('Git status is unavailable')
   expect(JSON.stringify(o)).not.toContain('weird')
+})
+
+test('names the refused setting only', () => {
+  const raw = "diff: fatal: bad config variable 'core.fsmonitor' in file '/Users/x/repo/.git/config' line 7 refused\nhint: see docs"
+  // Raw text is never shown, and a key is only read from Flisk Code's own sentence.
+  const e = friendlyGitError(raw)
+  expect(e.error).toBe('Git status is unavailable')
+  const v = buildGitPanelView({ ok: false, reason: raw, sensitive: [] })
+  expect(JSON.stringify(v)).not.toContain('/Users')
+  expect(JSON.stringify(v)).not.toContain('fatal')
+  const own = "fatal: detected dubious ownership in repository at '/srv/core.git'\nTo add an exception, set safe.directory /srv/core.git"
+  expect(friendlyGitError(own).error).toBe('Git cannot read this folder')
+  expect(friendlyGitError('fatal: refused in /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
+})
+
+test('says in plain words that Flisk Code refuses because of a setting, naming every key', () => {
+  const lfs = 'Git LFS filters run a program, so Flisk Code does not read git here. Git in a terminal still works.'
+  const remove = 'Remove the setting, or use git in a terminal.'
+  const cases: [string, string, string][] = [
+    ['refused: repo config sets filter.lfs', 'filter.lfs', lfs],
+    ['refused: repo config sets [include]', '[include]', remove],
+    ['refused: repo config sets gpg.program', 'gpg.program', remove],
+    ['refused: repo config sets diff.x.command', 'diff.x.command', remove],
+    ['refused: repo config sets core.sshcommand, filter.lfs', 'core.sshcommand, filter.lfs', lfs],
+    ['status: refused: repo config sets core.fsmonitor', 'core.fsmonitor', remove],
+    ['diff: refused: repo config sets filter.lfs, core.sshcommand', 'filter.lfs, core.sshcommand', lfs],
+    ['branch: refused: repo config sets gpg.program', 'gpg.program', remove],
+  ]
+  for (const [reason, keys, hint] of cases) {
+    const e = friendlyGitError(reason)
+    expect(e.error).toBe(`Git status is off: this repository sets ${keys}`)
+    expect(e.hint).toBe(hint)
+    expect(e.error).not.toContain('Git refused')
+    const v = buildGitPanelView({ ok: false, reason, sensitive: [] })
+    expect(v.error).toBe(e.error)
+    expect(v.hint).toBe(e.hint)
+  }
+  const p = buildGitPanelView({ ok: false, reason: 'fatal: refused in /home/core.fsmonitor/x', sensitive: [] })
+  expect(p.error).toBe('Git status is unavailable')
+  expect(JSON.stringify(p)).not.toContain('core.fsmonitor')
+  expect(JSON.stringify(p)).not.toContain('/home')
+  expect(friendlyGitError('refused: repo config sets /home/core.fsmonitor/x').error).toBe('Git status is unavailable')
+})
+
+test("Changes keeps Flisk Code's own sentences, says too large and refused keys in plain words, and hides raw git text", () => {
+  for (const s of ['This repository has no commits yet.', 'Open the repository root to see changes. This folder has no .git.', 'Open the repository root to see changes. git works on another folder here (core.worktree).']) {
+    expect(friendlyGitError(s)).toEqual({ error: s, hint: '' })
+    expect(friendlyGitError(`${s} in /home/x`).error).toBe('Git status is unavailable')
+  }
+  expect(friendlyGitError('Open the repository root to see changes.').error).toBe('Git status is unavailable')
+  for (const r of ['output too large', 'status: output too large', 'diff: output too large', 'branch: output too large']) {
+    expect(friendlyGitError(r).error).toContain('too many changes to show')
+  }
+  expect(friendlyGitError('fatal: output too large in /home/x').error).toBe('Git status is unavailable')
+  for (const k of ['filter.git-crypt-a/b', 'diff.my tool.command']) {
+    const e = friendlyGitError(`refused: repo config sets ${k}`)
+    expect(e.error).toContain('repository')
+    expect(e.error).not.toContain(k)
+    expect(e.hint).toBe('Remove the setting, or use git in a terminal.')
+  }
+  expect(friendlyGitError('x', 'request').error).toContain('Could not reach')
+  expect(friendlyGitError("fatal: bad object in '/Users/x/repo/.git/config'")).toEqual({ error: 'Git status is unavailable', hint: '' })
 })

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var generation = 0  // a restart bumps it so the old child's late output is ignored
   var lifeline: Pipe?
   var unsent = false  // the page holds queued messages that a reload or restart would drop (ADR-142)
+  var linkPrompt: String?  // from a flisk-code:// link, waiting until the page can take it
 
   var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
 
@@ -25,6 +26,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     NSApp.appearance = NSAppearance(named: .darkAqua)
     buildMenu(); buildWindow()
     if defaults.string(forKey: "projectDir") == nil { chooseProject() } else { startServer() }
+  }
+
+  // MARK: links
+  /// flisk-code://new?q=<prompt>. Any page or app can open such a link, so the text only fills the message box of a
+  /// New Task: it is never sent, and nothing else is read from the link.
+  func application(_ a: NSApplication, open urls: [URL]) {
+    for u in urls where u.scheme == "flisk-code" {
+      guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.host == "new",
+            let q = c.queryItems?.first(where: { $0.name == "q" })?.value, !q.isEmpty else { continue }
+      linkPrompt = String(q.prefix(40000))
+    }
+    window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    deliverLink()
+  }
+
+  // When the app is only starting, the page is not there yet: it says "prefillReady" once it is.
+  func deliverLink() {
+    guard let q = linkPrompt, let w = web, w.url?.host == "127.0.0.1" else { return }
+    linkPrompt = nil
+    w.callAsyncJavaScript("if (!window.fliskPrefill) return false; window.fliskPrefill(q); return true", arguments: ["q": q], in: nil, in: .page) { [weak self] r in
+      if (try? r.get()) as? Bool != true, self?.linkPrompt == nil { self?.linkPrompt = q }
+    }
   }
 
   // MARK: server
@@ -107,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     guard gen == generation else { return }
     if let r = line.range(of: #"http://127\.0\.0\.1:\d+/index\.html#\S+"#, options: .regularExpression), web.url?.host != "127.0.0.1" {
       if let u = URL(string: String(line[r])) { web.load(URLRequest(url: u)) }
+    } else if line == "relaunch: update" {
+      // The server rebuilt from a newer main and nothing is working. Never drops waiting messages: the server asks again on its next check.
+      if !unsent { startServer() }
     } else if line.hasPrefix("approvals: ") {
       let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
       if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true; watchApprovals(u) }
@@ -169,9 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       guard let self, let view = self.approvalWeb, let content = self.window.contentView, let h = height as? Double, h > 0 else { return }
       let size = content.bounds.size
       let width = min(680, size.width - 32)
-      view.frame = NSRect(x: (size.width - width) / 2, y: 128, width: width, height: min(CGFloat(h), size.height - 200))
+      view.frame = NSRect(x: (size.width - width) / 2, y: 150, width: width, height: min(CGFloat(h), size.height - 222))
       // Only a number goes to the chat page: the room it keeps under the thread, so the card covers no row.
-      self.web?.evaluateJavaScript("document.documentElement.style.setProperty('--fl-approval-room', '\(Int(view.frame.height))px')")
+      self.web?.evaluateJavaScript("document.documentElement.style.setProperty('--fl-approval-room', '\(Int(view.frame.height) + 22)px')")
       view.isHidden = false
     }
   }
@@ -210,11 +236,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if defaults.string(forKey: "projectDir") != nil { startServer() }
   }
 
-  @objc func openApprovals() { placeApprovals() }
+  /** The card is usually on screen already, so its edge flashes: the click must never look dead. */
+  @objc func openApprovals() {
+    placeApprovals()
+    guard let layer = approvalWeb?.layer else { return }
+    let flash = CABasicAnimation(keyPath: "borderColor"), width = CABasicAnimation(keyPath: "borderWidth")
+    flash.fromValue = NSColor.controlAccentColor.cgColor; width.fromValue = 4
+    for a in [flash, width] { a.duration = 1.2; layer.add(a, forKey: a.keyPath) }
+  }
 
   // The page may ask for the approval card to be shown (the page never learns the link), and says whether messages wait.
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
     if message.name == "sidebar" { fitSwitcher(sidebarRight: CGFloat(message.body as? Double ?? 0)); return }
+    if message.name == "chooseProject" { chooseProject(); return }
+    if message.name == "prefillReady" { deliverLink(); return }
     if message.name == "unsent" { unsent = message.body as? Bool ?? false } else { openApprovals() }
   }
 
@@ -276,8 +311,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let cfg = WKWebViewConfiguration()
     cfg.userContentController.addUserScript(nativeMark)
     cfg.userContentController.add(self, name: "openApprovals")
+    cfg.userContentController.add(self, name: "chooseProject")
     cfg.userContentController.add(self, name: "unsent")
     cfg.userContentController.add(self, name: "sidebar")
+    cfg.userContentController.add(self, name: "prefillReady")
     cfg.userContentController.addUserScript(WKUserScript(source: "new ResizeObserver(() => { const s = document.querySelector('.fl-sidehead'); const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1; const r = s ? s.closest('nav,aside,[class*=SideNav]')?.getBoundingClientRect() : null; webkit.messageHandlers.sidebar.postMessage(r ? r.right * z : 0) }).observe(document.documentElement)", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]

@@ -36,12 +36,33 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | --- | --- |
 | Babysit in the mode picker after Autopilot; the watch-length select shows on hover and when chosen | `[ ]` |
 | Choosing Babysit asks the Autopilot confirmation, then lists the task's open PRs as planned checks; nothing runs before Start | `[ ]` |
-| First check at opened + 3 min; a failed check starts a fix turn in the PR's own task, which pushes to the PR branch | `[ ]` |
+| First check at opened + 3 min; a failed check starts a fix turn in the PR's own task, which pushes to the PR branch | `[x]` real claude 2.1.332 on flisk-sh/code#198, 2026-12-12, fix turn in Co-pilot with the owner approving each card; CI green, watch "green" |
 | An open review comment is fixed or answered, replied to and resolved; a merge conflict is merged, not rebased | `[ ]` |
 | The same problem on the same commit shows "needs you" instead of a second fix turn | `[ ]` |
 | Green, merged or closed ends the watch; nothing is ever merged by Babysit | `[ ]` |
-| The Schedules page lists the Babysit watches | `[ ]` |
-| The MCP's babysit_add plans but cannot start a watch | `[ ]` |
+| The Schedules page lists the Babysit watches | `[x]` browser with demo watches, 2026-12-12 |
+| The MCP's babysit_add plans but cannot start a watch | `[~]` add, list and status on a live server, 2026-12-12; the refused start is covered by a test only |
+
+## Factory (ADR-158), Claude (this computer)
+
+| Check | Claude (this computer) |
+| --- | --- |
+| A message sent in Co-Factory or Auto-Factory mode starts a run, its plan appears in the task's Progress list, and one card appears on the approvals page | `[ ]` |
+| After the card, the item's task works without further cards; gh, git push and web calls are refused to it | `[ ]` |
+| The app pushes and opens the pull request; a verifier task reads it; Co-Factory asks before the merge | `[ ]` |
+| A review bot's open thread reaches the owner task; after an accepted fix the app resolves it (Auto) or asks on a card | `[ ]` |
+| An item waiting for you is picked up after you merge its pull request or resolve its threads | `[ ]` |
+| Stop ends the run and nothing more is written | `[ ]` |
+| A restart of the app resumes the run without a second pull request | `[ ]` |
+| A run that asks shows a "Factory question" card above the box, with each option as a button | `[ ]` |
+| One click on an option of a single question answers it, and the run goes on | `[ ]` |
+| Typing your own answer in the box answers it; "or type your own answer below" moves to the box | `[ ]` |
+| The planning task's chat shows no raw factory JSON block | `[ ]` |
+| With several questions, one click picks only that question; "Answer Factory" sends one message and is off until each has a pick | `[ ]` |
+| A chat task whose reply ends with an `ask` block shows a "Question" card above the box, and the raw block is not in the message | `[ ]` |
+| One click on an option of a single chat question sends it as your message; with several, "Send answer" sends one message | `[ ]` |
+| The chat card is gone once you send any message, and while the task runs a turn | `[ ]` |
+| A Factory planning task never shows a "Question" card from its plan block | `[ ]` |
 
 ## Terminal, any model
 

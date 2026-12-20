@@ -18,14 +18,28 @@ import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
+import { createFactory } from './factory/engine'
+import { exec, factoryTasks, notify } from './factory/host'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
 import { startTerminal } from './terminal'
 import { agentApi } from './agent-api'
 import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
+import { createSelfUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
-import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
+import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
+
+type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; cancelled?: boolean; lastStop?: string }
+
+/** How a turn that Babysit or a routine started really ended. `retry`: nothing was wrong with the work, so ask again later. */
+export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean } {
+  const { body } = sent
+  if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.kind === 'not-started' }
+  if (body.ended !== 'halted') return {}
+  if (body.cancelled) return { error: 'You stopped the turn.' }
+  return { error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
+}
 
 export interface Deps {
   keyPath?: string
@@ -39,7 +53,7 @@ export interface Deps {
   /** --mcp <name>: one of the person's own MCP servers, handed to Claude (this computer) in Co-pilot mode (ADR-128). */
   mcp?: string
   /** Overrides for tests: the program to run, where PATH and HOME come from, and the run time limit. */
-  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number }
+  claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number; capMs?: number; marginMs?: number; followUpMs?: number; now?: () => number; managedSettings?: string; preflightMs?: number }
   approvalTtlMs?: number
   /** Overrides for tests: the gh program that finds pull requests. */
   gh?: string
@@ -95,6 +109,17 @@ export function start(port = 0, deps: Deps = {}) {
       console.error('could not save the Claude choice; it lasts until Flisk Code is restarted')
     }
   }
+  // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-163).
+  const autopilotPath = join(dataDir, 'autopilot')
+  const autopilotKept = (() => { try { return readFileSync(autopilotPath, 'utf8').trim() === 'on' } catch { return false } })()
+  const rememberAutopilot = () => {
+    try {
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+      writeFileSync(autopilotPath, 'on\n', { mode: 0o600 })
+    } catch {
+      console.error('could not save the Autopilot choice; it lasts until Flisk Code is restarted')
+    }
+  }
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -102,7 +127,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
   // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
-  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember })
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`
@@ -116,13 +141,13 @@ export function start(port = 0, deps: Deps = {}) {
   }
   // The provider and model a task starts with; it keeps them when the active provider is switched later.
   const pinNow = () => ({ provider: settings.active, model: settings.providers[settings.active].model })
-  const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal }) => {
+  const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal, onWait }) => {
     const preset = pin ? presetOf(pin.provider) : null
     const p = preset && pin ? { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
     const key = loadKey(p.keyPath)
     if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
     if (!p.model) throw new Error('choose a model')
-    return counted(p, key, await chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal }))
+    return counted(p, key, await chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, onWait }))
   })
   const chatFn = chatFor()
   // Claude (this computer) is not a chat backend: the person's own claude runs the whole turn (ADR-125).
@@ -137,6 +162,11 @@ export function start(port = 0, deps: Deps = {}) {
     env: deps.claude?.env ?? process.env,
     bin: deps.claude?.bin,
     timeoutMs: deps.claude?.timeoutMs,
+    capMs: deps.claude?.capMs,
+    marginMs: deps.claude?.marginMs, followUpMs: deps.claude?.followUpMs,
+    now: deps.claude?.now,
+    managedSettings: deps.claude?.managedSettings,
+    preflightMs: deps.claude?.preflightMs,
     knownKeys: () => savedKeys(),
     usage,
     attribution: () => settings.attribution,
@@ -160,9 +190,11 @@ export function start(port = 0, deps: Deps = {}) {
     keepThreads: deps.keepThreads,
     approvalTtlMs: deps.approvalTtlMs,
     pollMs: deps.approvalPollMs,
+    unattended: (task, call) => factory.allows(task, call),
     pinNow,
     chatFor,
     prePrompt: () => prePromptOf(settings),
+    ceilings: () => tokenCeilings(settings),
     external: (pin) => {
       if ((pin?.provider ?? settings.active) !== 'claude-local') return null
       const model = pin?.model || settings.providers['claude-local'].model
@@ -173,6 +205,16 @@ export function start(port = 0, deps: Deps = {}) {
   })
   const agent = createAgentRoutes({
     schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l) routines.ensure(l.prompt, l.schedule) },
+    // /loop <interval> <task> makes a routine on the Scheduled page; the model is told, and does the task once.
+    loop: (content) => {
+      const looped = parseLoop(content, Date.now())
+      if (!looped) return null
+      const made = routines.ensure(looped.prompt, looped.schedule, true)
+      const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
+      const about = !made ? 'but Flisk Code could not make the routine (the Scheduled page is full or cannot be saved). Say so in one line, then do the task once.'
+        : `${made.created ? `Flisk Code made a routine "${made.name}" that starts a new task ${every}, while the app is open.` : `the routine "${made.name}" for it already exists, so no second one was made; it now runs ${every}.`} It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
+      return { note: `The person typed "${content.trim()}", ${about}\n\nTask: ${looped.prompt}`, undo: () => made?.undo?.() }
+    },
     openSession: runtime.openSession,
     restore: runtime.restore,
     fork: runtime.fork,
@@ -199,7 +241,7 @@ export function start(port = 0, deps: Deps = {}) {
   // A routine starts a normal task through the same routes the page uses, always in Co-pilot (ADR-144).
   const ask = async (method: string, path: string, body: unknown) => {
     const res = (await agent(new Request(`http://127.0.0.1${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })))!
-    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as { id?: string; error?: string; code?: string } }
+    return { ok: res.ok, body: (await res.json().catch(() => ({}))) as SentTurn }
   }
   // Babysit PRs (ADR-156) checks on the routines timer, under its process lock, and starts its fix turns through the same routes.
   const taskOf = async (id: string) => ((await ask('GET', '/api/tasks')).body as { tasks?: { id: string; canStop?: boolean; pullRequests?: PullRequest[] }[] }).tasks?.find((t) => t.id === id)
@@ -215,14 +257,39 @@ export function start(port = 0, deps: Deps = {}) {
       if ((await taskOf(w.task))?.canStop) return { retry: true }
       // The task's own mode decides: Autopilot if the owner chose it in this launch, else every change waits for a card.
       // The turn can run for a long time; its end is the watch's next check, not a wait here.
-      const busy = (code?: string) => code === 'busy' || code === 'no-key'
-      return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then((sent) => (sent.ok ? {} : busy(sent.body.code) ? { retry: true } : { error: sent.body.error ?? 'The message was not sent.' })) }
+      return { done: ask('POST', `/api/tasks/${w.task}/messages`, { content: message }).then(turnEnd) }
     },
   })
+  // Factory (ADR-158) runs on the same timer. Its turns are read with turnEnd, like every turn the server starts.
+  const factory = createFactory({
+    dataDir,
+    projectRoot: deps.projectRoot ?? process.cwd(),
+    exec,
+    approve: approval,
+    notify: deps.keepThreads ? notify : undefined,
+    env: process.env,
+    autoStart: () => settings.factoryAutoStart !== false,
+    defaultMode: () => (settings.factoryMode === 'co' ? 'co' : 'auto'),
+    tasks: factoryTasks(ask, async (task, content, images) => {
+      if ((await taskOf(task))?.canStop) return { retry: true, error: 'the task is busy' }
+      return ask('POST', `/api/tasks/${task}/messages`, images?.length ? { content, images } : { content }).then(turnEnd)
+    }),
+  })
+  // Self-update: with nothing working, rebuild from a newer main and ask the Mac app (which reads this line) to relaunch.
+  const selfRoot = join(import.meta.dir, '..', '..')
+  const selfUpdate = createSelfUpdate({
+    exec,
+    repo: selfRoot,
+    enabled: () => settings.autoUpdate !== false,
+    runs: async () => (((await ask('GET', '/api/factory', undefined)).body as { runs?: { state: string }[] }).runs ?? []),
+    working: async () => (((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { canStop?: boolean }[] }).tasks ?? []).some((t) => t.canStop),
+    announce: (line) => console.log(line),
+  })
+  let updateTicks = 0
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
-    onTick: () => void babysit.tick(),
+    onTick: () => { void babysit.tick(); void factory.tick(); if (deps.keepThreads && updateTicks++ % 10 === 0) void selfUpdate.tick().catch(() => {}) },
     projectRoot: deps.projectRoot ?? process.cwd(),
     fire: async (r) => {
       const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
@@ -230,12 +297,12 @@ export function start(port = 0, deps: Deps = {}) {
       const id = made.body.id
       await ask('POST', `/api/tasks/${id}`, { title: `${r.name} (scheduled)`.slice(0, 200) })
       // The turn can run for a long time and wait for approvals; its end is not this routine's business.
-      const done = ask('POST', `/api/tasks/${id}/messages`, { content: r.prompt }).then((sent) => {
-        if (sent.ok) return {}
-        const m = `scheduled routine ${r.id}: its task did not run: ${sent.body.error ?? 'failed'}`
+      const done = ask('POST', `/api/tasks/${id}/messages`, { content: r.prompt }).then(turnEnd).then((end) => {
+        if (!end.error) return {}
+        const m = `scheduled routine ${r.id}: its task did not run: ${end.error}`
         console.error(m)
         filelog.write(m)
-        return { error: sent.body.error ?? 'The task was made but its message was not sent.' }
+        return { error: end.error }
       })
       return { task: id, done }
     },
@@ -260,27 +327,22 @@ export function start(port = 0, deps: Deps = {}) {
       if (driven instanceof Response) return driven
       const denied = driven ? null : guard(req, opts)
       if (denied) return denied
-      if (driven && pathname === '/api/tasks' && req.method === 'POST') req = await api!.copilot(req)
+      if (driven && req.method === 'POST') req = await api!.copilot(req)
+      // While a Factory run works with a task, only the app writes to it (ADR-158).
+      const to = req.method === 'POST' ? /^\/api\/tasks\/([\w-]+)\/messages$/.exec(pathname)?.[1] : undefined
+      const gone = req.method === 'POST' ? factory.ended(/^\/api\/tasks\/([\w-]+)\/(?:messages|mode)$/.exec(pathname)?.[1] ?? '') : null
+      if (gone) return json({ error: gone }, 409)
+      if (to && factory.holds(to, !!driven)) return json({ error: factory.refusal(to, !!driven) ?? 'This task belongs to a running Factory run. Pause or stop the run first.' }, 409)
       // A turn waits for approval cards and a long run: Bun would close the quiet request after seconds.
       if (req.method === 'POST' && pathname.endsWith('/messages')) {
         srv.timeout(req, 0)
         // A remote skill has to be in memory before the message is appended (ADR-129).
         const sent = await req.clone().json().catch(() => null) as { content?: unknown } | null
-        // /loop <interval> <task> makes a routine on the Scheduled page; the model is then told, and does the task once.
-        const looped = typeof sent?.content === 'string' ? parseLoop(sent.content, Date.now()) : null
-        if (sent && looped) {
-          const made = await routines.handle(new Request('http://127.0.0.1/api/routines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: looped.prompt, schedule: looped.schedule }) }))
-          const routine = (await made?.json().catch(() => null)) as { name?: string; error?: string } | null
-          const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
-          const note = made?.ok
-            ? `The person typed "${sent.content.trim()}". Flisk Code made a routine "${routine?.name}" that starts a new task ${every}, while the app is open. It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
-            : `The person typed "${sent.content.trim()}", but Flisk Code could not make the routine: ${routine?.error ?? 'unknown error'}. Say so in one line, then do the task once.`
-          req = new Request(req.url, { method: req.method, headers: req.headers, body: JSON.stringify({ ...sent, content: `${note}\n\nTask: ${looped.prompt}` }) })
-        } else if (typeof sent?.content === 'string' && wantsRemote(sent.content, skillsDir)) await loadRemote(deps.fetch)
+        if (typeof sent?.content === 'string' && wantsRemote(sent.content, skillsDir)) await loadRemote(deps.fetch)
       }
       const routed = await agent(req)
       if (routed) return routed
-      const scheduled = (await routines.handle(req)) ?? (await babysit.handle(req))
+      const scheduled = (await routines.handle(req)) ?? (await babysit.handle(req)) ?? (await factory.handle(req))
       if (scheduled) return scheduled
       if (pathname === '/api/usage/refresh' && req.method === 'POST') {
         // Only when the person turned Claude (this computer) on; at most one a minute: each starts claude twice, none a turn.
@@ -308,7 +370,7 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -342,7 +404,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

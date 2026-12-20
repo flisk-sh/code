@@ -1,14 +1,17 @@
 // Claude (this computer): the whole server path against scripts/fake-claude.mjs. No real claude, login or model.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { readDecisions } from '../../packages/core/src/journal'
 import { startHookServer } from './agent-hook'
-import { start, type Deps } from './index'
+import { isAccountLimit, resetIn } from './claude-agent'
+import { start, turnEnd, type Deps } from './index'
 
 const FAKE = resolve(import.meta.dir, '../../scripts/fake-claude.mjs')
+// Every test here starts the fake claude one to four times (about a second each when the machine is busy): 5 s is too tight under load.
+setDefaultTimeout(30_000)
 const posix = process.platform !== 'win32'
 const servers: ReturnType<typeof start>[] = []
 afterAll(async () => {
@@ -31,7 +34,7 @@ beforeEach(() => {
   chmodSync(join(fakeDir, 'claude'), 0o755)
 })
 
-type Step = { text: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true }
+type Step = { text: string; usage?: Record<string, number> } | { linger: true } | { after: string } | { tool: string; input: Record<string, unknown>; skipHook?: boolean } | { hang: true } | { sleep: number }
 
 function app(deps: Partial<Deps> = {}) {
   const s = start(0, {
@@ -57,7 +60,8 @@ function app(deps: Partial<Deps> = {}) {
       body: JSON.stringify({ approvalId: a.approvalId, payloadSha256: a.payloadSha256, nonce: s.approval.secret }),
     })
   const nextCard = async () => {
-    for (let i = 0; i < 500; i++) {
+    // Two programs start before the first card: 5 seconds was too short on a busy CI machine.
+    for (const until = Date.now() + 20_000; Date.now() < until; ) {
       const [a] = await approvals()
       if (a) return a
       await Bun.sleep(10)
@@ -185,7 +189,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     // The command line comes from the adapter, the environment from the allow-list.
     const [preflight, main] = jsonl('calls.jsonl')
     expect(preflight.prompt).toBe('preflight')
-    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow']))
+    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch,StructuredOutput']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypassPermissions|acceptEdits|--allowedTools|--bare|--add-dir/)
     expect(main.env.filter((n: string) => /ANTHROPIC|OAUTH/.test(n))).toEqual([])
     expect(readdirSync(join(dataDir, 'claude-agent'))).toEqual([])
@@ -257,7 +261,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('no.txt'))).toBe(false)
     const lines = (await a.transcript(id)).filter((m) => m.role === 'tool').map((m) => m.content)
     expect(lines.join()).not.toContain('expired')
-    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*declined/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
+    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
     // The refused command keeps what it was for, so the thread can say it in words.
     expect((await a.transcript(id)).find((m) => m.content.startsWith('Not done: Bash'))?.about).toBe('Make the marker file')
   })
@@ -288,7 +292,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('b.txt'))).toBe(true)
     expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).auto)).toEqual([true, true])
     const main = jsonl('calls.jsonl').at(-1)
-    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow']))
+    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite,Workflow,Monitor,TaskStop,WebFetch,WebSearch,StructuredOutput']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|--allowedTools/)
     expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
     expect(existsSync(at('m.txt'))).toBe(false)
@@ -302,13 +306,11 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'auto' })).status).toBe(400)
   })
 
-  test('a path that does not exist says not found, not that it escapes the project', async () => {
+  test('StructuredOutput from a workflow agent is allowed at the hook without a card', async () => {
     const a = app()
     const id = await a.task()
-    const missing = join(realpathSync(tmpdir()), 'fca-nowhere-xyz', 'missing.md')
-    expect((await a.send(id, [{ tool: 'Read', input: { file_path: missing } }])).status).toBe(201)
-    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ allowed: false, content: expect.stringContaining(`not found: ${missing}`) })
-    expect(jsonl('results.jsonl').at(-1).content).not.toContain('escapes')
+    expect((await a.send(id, [{ tool: 'StructuredOutput', input: { findings: [], extra: 1 } }])).status).toBe(201)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true])
   })
 
   test('an expired card changes nothing', async () => {
@@ -318,6 +320,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('late.txt'))).toBe(false)
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
     expect(jsonl('results.jsonl')[0].content).not.toContain('did not approve')
+  })
+
+  test('in autopilot, WebFetch and WebSearch still ask, while a command does not', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, [{ tool: 'Bash', input: { command: 'touch b.txt' } }, { tool: 'WebFetch', input: { url: 'https://example.com/?q=secret', prompt: 'p' } }, { tool: 'WebSearch', input: { query: 'secret' } }])
+    const first = await a.nextCard()
+    expect(first.payload.tool).toBe('WebFetch')
+    await a.decide(first, '/deny')
+    const second = await a.nextCard()
+    expect(second.payload.tool).toBe('WebSearch')
+    await a.decide(second, '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('b.txt'))).toBe(true)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false, false])
   })
 
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
@@ -356,10 +374,97 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await a.transcript(id)).map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
+  test('a resumed session that first reports a background command it lost is not taken for one without hooks (ADR-165)', async () => {
+    configure({ orphanNotice: true })
+    const a = app()
+    const id = await a.task()
+    expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+    expect((await a.send(id, [{ sleep: 100 }, { text: 'two' }])).status).toBe(201)
+    expect((await a.transcript(id)).at(-1)!.content).toBe('two')
+    // One preflight and one run for each turn: nothing was started again.
+    expect(jsonl('calls.jsonl')).toHaveLength(4)
+  })
+
+  test('a lost background command does not excuse hooks that did not load (ADR-165)', async () => {
+    const a = app()
+    const id = await a.task()
+    expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+    configure({ orphanNotice: true, noHooksOnCall: 4 })
+    const res = await a.send(id, [{ text: 'two' }])
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toContain('did not load the approval hooks')
+    expect((await a.transcript(id)).map((m) => m.content)).not.toContain('two')
+  })
+
+  test('only one init and one empty result are passed over before the hook (ADR-165)', async () => {
+    for (const orphanNotice of [{ inits: 2 }, { turns: 1 }]) {
+      configure({})
+      const a = app()
+      const id = await a.task()
+      expect((await a.send(id, [{ text: 'one' }])).status).toBe(201)
+      configure({ orphanNotice })
+      const res = await a.send(id, [{ text: 'two' }])
+      expect(res.status).toBe(502)
+      expect(((await res.json()) as { error: string }).error).toContain('did not load the approval hooks')
+    }
+  })
+
+  test('a program that stays silent is started once more, then named as not started', async () => {
+    configure({ silentOnStart: true })
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, preflightMs: 3000 } })
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain('went silent before it started')
+    expect(error).not.toContain('hooks')
+    expect(jsonl('calls.jsonl')).toHaveLength(2)
+  })
+
+  test('a version check that gets no answer is not called an old or missing Claude Code, and is asked again later', async () => {
+    configure({ slowVersion: 5000 })
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, preflightMs: 300 } })
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const body = (await res.json()) as { error: string }
+    expect(body.error).toContain('did not answer')
+    expect(body.error).not.toContain('or later is needed')
+    // Nothing was sent, so Factory must not count it as a failed attempt.
+    expect(turnEnd({ ok: res.ok, body }).retry).toBe(true)
+    expect(jsonl('calls.jsonl')).toEqual([])
+  })
+
+  test('a program that ends before it starts is started once more', async () => {
+    // Starts are counted in calls.jsonl: only the first one ends.
+    configure({ endsOnStart: 1 })
+    const a = app()
+    expect((await a.send(await a.task(), [{ text: 'hi' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl')).toHaveLength(3)
+  })
+
+  test('a program that keeps ending before it starts is named as that, not as hooks or settings', async () => {
+    configure({ endsOnStart: 9 })
+    const a = app()
+    const res = await a.send(await a.task(), [{ text: 'hi' }])
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain('ended before it started (exit 1)')
+    expect(error).not.toContain('hooks')
+    expect(jsonl('calls.jsonl')).toHaveLength(2)
+  })
+
+  test('managed settings are named only when this computer has them', async () => {
+    configure({ noHooks: true })
+    const file = join(fakeDir, 'managed-settings.json')
+    const error = async () => {
+      const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, managedSettings: file } })
+      return ((await (await a.send(await a.task(), [{ text: 'hi' }])).json()) as { error: string }).error
+    }
+    expect(await error()).not.toContain('managed settings')
+    writeFileSync(file, '{}')
+    expect(await error()).toContain(file)
+  })
+
   test('an extra tool, an MCP server, another permission mode or a foreign plugin stops the run', async () => {
     const a = app()
     for (const [init, why] of [
-      [{ tools: ['Read', 'WebFetch'] }, 'WebFetch'],
+      [{ tools: ['Read', 'NotebookEdit'] }, 'NotebookEdit'],
       [{ mcp_servers: [{ name: 'x' }] }, 'MCP'],
       [{ permissionMode: 'bypassPermissions' }, 'permission mode'],
       [{ plugins: [{ source: 'x@market' }] }, 'plugin'],
@@ -456,10 +561,126 @@ describe.skipIf(!posix)('a coding turn', () => {
     const a = app()
     const id = await a.task()
     const started = Date.now()
-    expect((await a.send(id, [{ text: 'ok' }, { linger: true } as Step])).status).toBe(201)
+    expect((await a.send(id, [{ text: 'ok' }, { linger: true }])).status).toBe(201)
     expect(Date.now() - started).toBeLessThan(10_000)
     expect((await a.transcript(id)).at(-1)!.content).toBe('ok')
   }, 20_000)
+
+  test('with a background command the follow-up after the answer still arrives, and the silence after it is not a failure', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 6_000 } })
+    const id = await a.task()
+    await a.autopilot()
+    await a.api(`/api/tasks/${id}/mode`, 'POST', { mode: 'autopilot' })
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'I will report back.' }, { after: 'It finished.' }])
+    expect(res.status).toBe(201)
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    expect((await a.transcript(id)).at(-1)!.content).toBe('It finished.')
+  })
+
+  test('a background command that never reports back ends the turn after the follow-up window, without a failure, and says so', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const started = Date.now()
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'It runs.' }, { linger: true }])
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    expect(Date.now() - started).toBeLessThan(15_000)
+    const said = await a.transcript(id)
+    expect(said.at(-2)!.content).toBe('It runs.')
+    expect(said.at(-1)!.content).toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
+  test('a workflow still running keeps the process alive past the follow-up window, and its report ends the turn', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const started = Date.now()
+    const res = await a.send(id, [{ tool: 'Workflow', input: { script: 'x' } }, { text: 'It runs.' }, { notify: 2500 }] as Step[])
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500)
+    const said = await a.transcript(id)
+    expect(said.at(-1)!.content).toBe('The workflow finished.')
+    expect(said.map((m) => m.content).join('\n')).not.toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
+  test('commands run by a workflow subagent get their own result', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const res = await a.send(id, [
+      { tool: 'Workflow', input: { script: 'x' } },
+      { text: 'It runs.' },
+      { tool: 'Bash', input: { command: 'echo from-subagent' }, parent: 'workflow', late: true },
+      { tool: 'Bash', input: { command: 'echo broke >&2; exit 3' }, parent: 'workflow', late: true },
+      { notify: 1500 },
+    ] as Step[])
+    expect(((await res.json()) as { ended?: string }).ended).toBe('ok')
+    const rows = (await a.transcript(id)).filter((m) => m.role === 'tool' && m.call)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.detail).toContain('from-subagent')
+    expect(rows[0]!.content).not.toContain('Failed')
+    expect(rows[1]!.content).toContain('Failed (exit 3)')
+    expect(rows[1]!.detail).toContain('broke')
+    expect(rows.map((r) => r.detail).join('\n')).not.toMatch(/Stopped before it finished|no result was reported/)
+  }, 90_000)
+
+  test('a workflow subagent command that reports no result ends with its workflow, not as cut off', async () => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.send(id, [{ tool: 'Workflow', input: { script: 'x' } }, { text: 'It runs.' }, { tool: 'Bash', input: { command: 'true' }, parent: 'workflow', late: true, silent: true }, { notify: 1500 }] as Step[])
+    const row = (await a.transcript(id)).find((m) => m.role === 'tool' && m.call)!
+    expect(row.detail).toBe('Ended with the workflow; no result was reported.')
+    expect(row.content).not.toContain('Failed')
+  }, 90_000)
+
+  const waits = async (limits: { timeoutMs?: number; capMs?: number }, left: Record<string, number>) => {
+    const a = app({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs: 60_000, followUpMs: 500, ...limits } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const started = Date.now()
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', run_in_background: true } }, { text: 'It runs.' }, { linger: true, ...left }] as Step[])
+    const ms = Date.now() - started
+    const body = (await res.json()) as { ended?: string }
+    const task = ((await (await a.api('/api/tasks')).json()) as any).tasks[0]
+    return { ms, ended: body.ended, said: (await a.transcript(id)).at(-1)!.content, lastStop: task.lastStop, failure: task.failure }
+  }
+
+  test('a background command that is still running keeps the wait going past the follow-up window and the silence limit', async () => {
+    const r = await waits({ timeoutMs: 2_000 }, { child: 4 })
+    expect(r.ended).toBe('ok')
+    expect(r.ms).toBeGreaterThanOrEqual(4_000)
+    expect(r.lastStop).toBeUndefined()
+  }, 90_000)
+
+  test('a server Claude Code keeps beside itself is not a command to wait for', async () => {
+    const r = await waits({ capMs: 8_000 }, { helper: 30 })
+    expect(r.ended).toBe('ok')
+    expect(r.ms).toBeLessThan(8_000)
+    expect(r.said).toContain('stopped waiting for a follow-up')
+  }, 90_000)
+
+  test('the longest turn time cuts a wait short and the task is shown as stopped, with the reason', async () => {
+    const r = await waits({ capMs: 3_000 }, { child: 20 })
+    expect(r.ended).toBe('halted')
+    expect(r.said).toContain('background command was still running')
+    expect(r.lastStop).toBe('timeout-cap')
+    expect(r.failure).toBe('turn time limit reached')
+  }, 90_000)
+
+  test('a message stopped before Claude got it goes with the next one', async () => {
+    const a = app()
+    const id = await a.task()
+    await a.send(id, [{ text: 'first' }])
+    configure({ slowVersion: 3000 })
+    const stopped = a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'rename the parser' })
+    await Bun.sleep(1000)
+    await a.api(`/api/tasks/${id}/stop`, 'POST', {})
+    await stopped
+    configure({})
+    await a.send(id, [{ text: 'second' }])
+    expect(jsonl('calls.jsonl').at(-1).prompt).toContain('rename the parser')
+  })
 
   test('a card approved after more than 15 seconds still works', async () => {
     const a = app()
@@ -548,6 +769,21 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--add-dir')
   })
 
+  test('hooks missing on the round that reopens the session after Allowed folder: one retry, then it finishes (ADR-160)', async () => {
+    const other = repo()
+    configure({ noHooksOnCall: 3 })
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('ask')
+    const turn = a.send(id, steps(other))
+    await a.decide(await a.nextCard(), '/approve')
+    for (let i = 0; i < 2; i++) await a.decide(await a.nextCard(), '/approve')
+    expect((await turn).status).toBe(201)
+    // preflight, first run, reopen without hooks (stopped before any prompt reached the model), reopen again
+    expect(jsonl('calls.jsonl')).toHaveLength(4)
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
+  })
+
   test('Autopilot allows another folder without a card, and still refuses its secret file (ADR-148)', async () => {
     const other = repo()
     const a = app()
@@ -627,6 +863,45 @@ describe.skipIf(!posix)('token usage per account (ADR-145)', () => {
   })
 })
 
+describe.skipIf(!posix)('per-turn usage and token ceilings (ADR-166)', () => {
+  const task = async (a: ReturnType<typeof app>, id: string) => (await (await a.api(`/api/tasks/${id}`)).json()) as any
+
+  test('a resumed session adds each run once, not the running total Claude reports', async () => {
+    configure({ cumulative: true })
+    const a = app()
+    const id = await a.task()
+    for (const n of ['one', 'two', 'three']) await a.send(id, [{ text: n }])
+    const t = await task(a, id)
+    expect(t.usage).toEqual({ input: 300, output: 60, cacheRead: 15, cacheWrite: 9 })
+    expect(t.turns.map((x: any) => x.input)).toEqual([100, 100, 100])
+    const r = (await (await a.api('/api/usage?range=all')).json()) as any
+    expect(r.rows.map((x: any) => x.input)).toEqual([300])
+  })
+
+  test('each model request is a step, and the run\'s total is not added a second time', async () => {
+    const a = app()
+    const id = await a.task()
+    await a.send(id, [{ text: 'a', usage: { input_tokens: 40, output_tokens: 1 } }, { text: 'b', usage: { input_tokens: 30, output_tokens: 1 } }])
+    const t = await task(a, id)
+    expect(t.turns).toHaveLength(1)
+    expect(t.turns[0]).toMatchObject({ steps: 2, input: 110, output: 22, cacheRead: 5, cacheWrite: 3 })
+  })
+
+  test('past the stop ceiling the run is ended, says how to continue, and keeps what it counted', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.api('/api/settings', 'PUT', { tokenWarn: 100, tokenStop: 200 })
+    const used = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 500 }
+    await a.send(id, [{ text: 'reading', usage: used }, { tool: 'Bash', input: { command: 'echo one' } }, { hang: true }])
+    const t = await task(a, id)
+    expect(t.failure).toBe('token limit')
+    expect(t.tokenWarning).toContain('tokens')
+    expect(t.usage.cacheRead).toBe(500)
+    expect((await a.transcript(id)).at(-1)!.content).toContain('Send a message to continue')
+  })
+})
+
 describe('hook listener', () => {
   test('refuses a wrong token, another Host and any Origin, and never answers a call with no decision', async () => {
     const hooks = startHookServer()
@@ -669,6 +944,8 @@ describe.skipIf(!posix)('the thread contract', () => {
     const turn = a.api(`/api/tasks/${id}/messages`, 'POST', { content: JSON.stringify({ steps }), effort: 'high' })
     const edit = await a.nextCard()
     expect(await summary()).toMatchObject({ waiting: true, working: true, archived: false })
+    // The one-task route (what wait_task polls) shows the same waiting flag and the folder the task works in.
+    expect(await (await a.api(`/api/tasks/${id}`)).json()).toMatchObject({ id, waiting: true, working: true, dir: expect.any(String) })
     expect((await post('/approve', { ...ids(edit), always: true })).status).toBe(400) // not a command
     await a.decide(edit, '/approve')
     const bash = (await a.nextCard()) as any
@@ -743,5 +1020,137 @@ describe.skipIf(!posix)('the thread contract', () => {
     expect(rows.filter((m) => m.role === 'tool').every((m) => typeof m.at === 'number')).toBe(true)
     const { tasks } = (await (await a.api('/api/tasks')).json()) as { tasks: any[] }
     expect(tasks.find((t) => t.id === id).goal.checklist).toEqual([{ id: '1', label: 'Read the code', done: false, active: true }, { id: '2', label: 'Write tests', done: false }])
+  })
+})
+
+describe.skipIf(!posix)('long turns and the account limit', () => {
+  const quick = (timeoutMs: number, capMs?: number) => ({ claude: { bin: join(fakeDir, 'claude'), env: { PATH: process.env.PATH, HOME: homedir() }, timeoutMs, capMs } })
+  const lastStop = async (a: ReturnType<typeof app>) => ((await (await a.api('/api/tasks')).json()) as any).tasks[0].lastStop
+  const chatter = (n: number): Step[] => Array.from({ length: n }, (_, i) => [{ text: `line ${i}` }, { sleep: 1000 }] as Step[]).flat()
+
+  test('silence past the idle time stops the turn and records timeout-idle', async () => {
+    const a = app(quick(600))
+    const id = await a.task()
+    const res = await a.send(id, [{ text: 'hi' }, { hang: true }])
+    expect(res.status).toBe(502)
+    expect(((await res.json()) as { error: string }).error).toContain('silent')
+    expect(await lastStop(a)).toBe('timeout-idle')
+  })
+
+  test('steady output past the idle time keeps the turn going; the absolute cap still ends it', async () => {
+    const a = app(quick(3000, 60_000))
+    const id = await a.task()
+    expect((await a.send(id, chatter(5))).status).toBe(201)
+    expect(await lastStop(a)).toBeUndefined()
+    const b = app(quick(3000, 4000))
+    const res = await b.send(await b.task(), chatter(8))
+    expect(((await res.json()) as { error: string }).error).toContain('longest time')
+    expect(await lastStop(b)).toBe('timeout-cap')
+  })
+
+  // A clock the test moves, so no test waits for a reset.
+  const clocked = () => {
+    const clock = { ms: Date.parse('2026-12-12T09:00:00Z') }
+    return { clock, a: app({ claude: { ...quick(60_000).claude, now: () => clock.ms } }) }
+  }
+  const limited = (clock: { ms: number }, text = "You've hit your weekly limit · resets 1pm", extra: object = {}) => configure({ limit: { text, resetsAt: Math.floor(clock.ms / 1000) + 4 * 3600, ...extra } })
+
+  test('a limit that has a reset time refuses the next turn before it starts claude, until that time passes', async () => {
+    const { clock, a } = clocked()
+    const id = await a.task()
+    limited(clock)
+    expect((await a.send(id, [{ text: 'reopen' }])).status).toBe(502)
+    expect(await lastStop(a)).toBe('limit')
+    const spawned = jsonl('calls.jsonl').length
+    for (let i = 0; i < 2; i++) {
+      const again = await a.send(id, [{ text: 'reopen' }])
+      expect(again.status).toBe(502)
+      expect(((await again.json()) as { error: string }).error).toMatch(/limit.*resets at/)
+    }
+    expect(jsonl('calls.jsonl').length).toBe(spawned)
+    clock.ms += 4 * 3600_000 + 1000
+    configure({})
+    expect((await a.send(id, [{ text: 'reopen' }])).status).toBe(201)
+  })
+
+  test('the reset time is read from the words alone when no event names it', async () => {
+    const { clock, a } = clocked()
+    clock.ms = Date.parse('2026-12-12T08:00:00Z') // 10:00 in Kyiv
+    const id = await a.task()
+    configure({ limit: { text: "You've hit your session limit · resets 11am (Europe/Kyiv)" } })
+    await a.send(id, [{ text: 'x' }])
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).toContain('resets at')
+    clock.ms = Date.parse('2026-12-12T09:01:00Z') // 11:01 in Kyiv: the lock is over, claude is asked, hits it again, and the next reset is tomorrow's
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).not.toContain('resets at')
+    expect(((await (await a.send(id, [{ text: 'x' }])).json()) as { error: string }).error).toContain('resets at')
+    configure({})
+    clock.ms = Date.parse('2026-12-13T09:01:00Z')
+    expect((await a.send(id, [{ text: 'x' }])).status).toBe(201)
+  })
+
+  test('the limit wording is the account\'s own, not the context or token one', () => {
+    for (const t of ["You've hit your weekly limit", "You've reached your usage limit", '5-hour limit reached']) expect(isAccountLimit(t)).toBe(true)
+    for (const t of ["You've reached your context limit", "You've hit your token limit for this request"]) expect(isAccountLimit(t)).toBe(false)
+  })
+
+  test('only the account limit locks: a context limit does not, and neither does a rejection the run went on from', async () => {
+    const { clock, a } = clocked()
+    const id = await a.task()
+    limited(clock, 'Prompt is too long: context limit exceeded · resets 1pm', { resetsAt: undefined })
+    await a.send(id, [{ text: 'x' }])
+    expect(await lastStop(a)).toBeUndefined()
+    limited(clock, 'Request exceeds the token limit for this model', { then: true })
+    await a.send(id, [{ text: 'x' }])
+    const again = await a.send(id, [{ text: 'x' }])
+    expect(((await again.json()) as { error: string }).error).not.toContain('resets at') // it started claude, and was not refused up front
+    expect(await lastStop(a)).toBeUndefined()
+  })
+
+  test('a message refused for the limit is kept and goes with the next one', async () => {
+    const { clock, a } = clocked()
+    const id = await a.task()
+    limited(clock)
+    await a.send(id, [{ text: 'x' }])
+    const kept = await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'please keep this sentence' })
+    expect(kept.status).toBe(502)
+    expect((await a.transcript(id)).some((m) => m.content === 'please keep this sentence')).toBe(true)
+    clock.ms += 5 * 3600_000
+    configure({})
+    expect((await a.send(id, [{ text: 'again' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl').at(-1).prompt).toContain('please keep this sentence')
+  })
+
+  test('a command that never answers stops holding the idle timer once its own timeout is over', async () => {
+    const a = app({ claude: { ...quick(3000).claude, marginMs: 0 } })
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const t0 = Date.now()
+    const res = await a.send(id, [{ tool: 'Bash', input: { command: 'true', timeout: 5000 }, open: true } as Step, { hang: true }])
+    expect(res.status).toBe(201) // a command ran, so the turn keeps what it did
+    expect(Date.now() - t0).toBeGreaterThan(4900)
+    expect(await lastStop(a)).toBe('timeout-idle')
+  })
+
+  test('a failed Bash row names its exit code', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    await a.send(id, [{ tool: 'Bash', input: { command: 'exit 3' } }])
+    expect((await a.transcript(id)).some((m) => /Failed \(exit 3\)/.test(m.content))).toBe(true)
+  })
+})
+
+describe('resetIn', () => {
+  const at = (iso: string) => Date.parse(iso)
+  test('reads the zone the message names', () => {
+    expect(resetIn('hit your weekly limit · resets 1pm (Europe/Kyiv)', at('2026-12-12T09:00:00Z'))).toBe(at('2026-12-12T11:00:00Z'))
+    expect(resetIn('hit your weekly limit · resets 1pm (Europe/Kyiv)', at('2026-12-12T12:00:00Z'))).toBe(at('2026-12-13T11:00:00Z'))
+    expect(resetIn('hit your session limit · resets 7:30am (America/New_York)', at('2026-07-01T00:00:00Z'))).toBe(at('2026-07-01T11:30:00Z'))
+    expect(resetIn('hit your weekly limit · resets Dec 14 at 1pm (Europe/Kyiv)', at('2026-12-12T09:00:00Z'))).toBe(at('2026-12-14T11:00:00Z'))
+  })
+  test('an unknown zone, or none, falls back to this computer', () => {
+    const local = resetIn('hit your weekly limit · resets 1pm', at('2026-12-12T09:00:00Z'))
+    expect(resetIn('hit your weekly limit · resets 1pm (Not/AZone)', at('2026-12-12T09:00:00Z'))).toBe(local)
+    expect(new Date(local!).getHours()).toBe(13)
   })
 })

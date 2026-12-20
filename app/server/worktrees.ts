@@ -48,7 +48,7 @@ async function baseOf(repo: string): Promise<string> {
 
 /** True when git could not fetch the files of the base because it has no credentials: a blobless or other partial clone
  *  reads them from origin on demand, and the hardened environment below has no credential helper. */
-export const needsCredentials = (reason: string): boolean => /promisor|could not read (Username|Password)|terminal prompts are disabled|Authentication failed/i.test(reason)
+export const needsCredentials = (reason: string): boolean => /promisor|could not read (Username|Password)|terminal prompts (are )?disabled|Authentication failed|Access to this repository|error: 40[134]|unable to access/i.test(reason)
 
 // The person's own credential helpers (`credential.helper` and the per-host `credential.<url>.helper`), from their global
 // git config only: never a repository's config, which a clone can set. An empty value resets the list, so order is kept.
@@ -71,24 +71,41 @@ async function addWorktree(repo: string, branch: string, path: string, base: str
 
 /** Makes the worktree and its branch. Throws an Error with git's own reason when it cannot. */
 export async function createWorktree(repo: string, dataDir: string, title: string): Promise<Worktree> {
-  const id = randomBytes(3).toString('hex')
-  const name = `${slug(title)}-${id}`
+  const name = `${slug(title)}-${randomBytes(3).toString('hex')}`
   const branch = `claude/${name}`
   if (!BRANCH.test(branch)) throw new Error('could not make a safe branch name')
   const h = homes(repo, dataDir)
   const parent = existsSync(h.own) ? h.own : h.data
   mkdirSync(parent, { recursive: true, mode: 0o700 })
-  const base = await baseOf(repo)
-  const path = join(parent, name)
+  const [base, path] = [await baseOf(repo), join(parent, name)]
   const r = await addWorktree(repo, branch, path, base)
   if (r.ok) return { path: realpathSync(path), branch, base }
-  // A partial clone whose origin cannot be reached lacks the base branch's files. Its committed HEAD is on disk: a worktree
-  // cut from that still leaves the person's checkout, branch and unsaved changes alone, which the project folder does not.
-  if (base !== 'HEAD' && needsCredentials(r.reason + (/Access to this repository|error: 40[134]|unable to access/i.test(r.reason) ? ' promisor' : ''))) {
-    const again = await git(repo, 'worktree', 'add', '--no-track', '-B', branch, path, 'HEAD')
-    if (again.ok) return { path: realpathSync(path), branch, base: 'HEAD', note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the checkout's HEAD. Your checkout and its changes are not touched.` }
+  // A partial clone whose origin cannot be reached lacks the base branch's files. The local default branch, then HEAD, are on
+  // disk: a worktree cut from one still leaves the person's checkout, branch and unsaved changes alone, which the project
+  // folder does not. Lazy fetch is off so a missing file fails at once instead of asking origin again.
+  if (needsCredentials(r.reason)) {
+    for (const from of new Set([base.replace(/^origin\//, ''), 'HEAD'])) {
+      if (from === base) continue // the first try already cut from it
+      const again = await runGit(repo, [...GUARD, 'worktree', 'add', '--no-track', '-B', branch, path, from], 20_000, { GIT_NO_LAZY_FETCH: '1' })
+      if (!again.ok) continue
+      // How far the local copy is behind what this machine last saw of origin: local refs only, no fetch.
+      const behind = from === 'HEAD' ? '' : await git(repo, 'rev-list', '--count', `${from}..origin/${from}`).then((c) => (c.ok ? c.stdout.trim() : ''))
+      const age = behind && behind !== '0' ? `${behind} commit${behind === '1' ? '' : 's'} behind origin/${from}` : 'possibly out of date'
+      return { path: realpathSync(path), branch, base: from, note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.` }
+    }
   }
-  throw new Error(r.reason)
+  throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
+}
+
+/** Brings back the folder of a worktree that is gone, on its own branch (ADR-160). Null: it is back. Else why not:
+ *  'branch-gone' when the branch is gone too, or git's own reason. The branch name is checked as in `createWorktree`. */
+export async function restoreWorktree(repo: string, wt: Worktree): Promise<null | { gone: boolean; reason: string }> {
+  if (!BRANCH.test(wt.branch)) return { gone: false, reason: 'its branch name is not one Flisk Code makes' }
+  // The record of the vanished folder would make git refuse the same branch.
+  await git(repo, 'worktree', 'prune')
+  if (!(await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}^{commit}`)).ok) return { gone: true, reason: 'the branch is not in the repository' }
+  const r = await git(repo, 'worktree', 'add', '--', wt.path, wt.branch)
+  return r.ok ? null : { gone: false, reason: r.reason.slice(0, 300) }
 }
 
 /** The worktree as a saved thread names it, or null when it is not one this app could have made for THIS project (its
@@ -132,12 +149,27 @@ export function view(wt: Worktree) {
 const REBUILDABLE = new Set(['node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.cache'])
 const rebuildable = (entry: string) => entry.split('/').slice(0, entry.endsWith('/') ? undefined : -1).some((d) => REBUILDABLE.has(d))
 
+// How many commits of the folder's HEAD and the task's branch no remote branch has. 0 when the repository has no remote
+// (there is nowhere to push, and the branch stays). Undefined when git cannot say: the folder is then kept.
+async function unpushed(repo: string, t: Worktree): Promise<number | undefined> {
+  const remotes = await git(repo, 'remote')
+  if (!remotes.ok) return undefined
+  if (!remotes.stdout.trim()) return 0
+  const branch = (await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}^{commit}`)).ok ? [`refs/heads/${t.branch}`] : []
+  const r = await git(t.path, 'rev-list', '--count', 'HEAD', ...branch, '--not', '--remotes')
+  return r.ok ? Number(r.stdout.trim()) : undefined
+}
+
 /** Takes the worktree away: null when it is gone, else why not. A folder with uncommitted work, or with ignored files
  *  that are not plainly rebuildable (`ignored`: a few names), is kept unless `force`. The branch stays in the repository. */
 export async function removeWorktree(repo: string, dataDir: string, wt: Worktree, force: boolean): Promise<null | { dirty: number; ignored?: string[] } | { error: string }> {
   const t = trusted(repo, dataDir, wt)
   if (!t || t.path === realpathOfExisting(repo)) return { error: 'This is not a worktree Flisk Code made, so it is not removed.' }
   if (existsSync(t.path)) {
+    // Even forced (ADR-162): a folder with commits that only this computer has is kept.
+    const n = await unpushed(repo, t)
+    if (n === undefined) return { error: 'Could not check the worktree for commits that are not on a remote, so it is kept.' }
+    if (n) return { error: `Its branch has ${n} commit${n === 1 ? '' : 's'} that ${n === 1 ? 'is' : 'are'} not on any remote. Push ${n === 1 ? 'it' : 'them'} first; the worktree is kept.` }
     if (!force) {
       const s = await git(t.path, 'status', '--porcelain', '--ignored=matching', '--untracked-files=all')
       if (!s.ok) return { error: `Could not check the worktree for uncommitted changes: ${s.reason}` }

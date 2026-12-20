@@ -425,7 +425,7 @@ describe('astryx details panel', () => {
   // agent.ts reads window and location when it loads, as it does in a browser; stand in for them before the import.
   // The fake DOM above is for the classic panels and React's browser entry misreads it, so hide it while the panel
   // renders to markup (the approval-card test renders Astryx markup the same way, with no document at all).
-  const render = async (agent: Record<string, unknown>) => {
+  const renderOf = async (module: string, name: string, props: Record<string, unknown>) => {
     const g = globalThis as any
     const fake = { document: g.document, Node: g.Node, requestAnimationFrame: g.requestAnimationFrame }
     g.document = undefined
@@ -435,18 +435,19 @@ describe('astryx details panel', () => {
     // With a `window`, Astryx's entry animation asks for a frame; nothing paints here, so a timer stands in.
     g.requestAnimationFrame ??= (fn: () => void) => setTimeout(fn, 0)
     try {
-      const [{ Details }, { createElement }, { renderToStaticMarkup }] = await Promise.all([
-        import('../astryx/App'),
+      const [mod, { createElement }, { renderToStaticMarkup }] = await Promise.all([
+        module === 'Factory' ? import('../astryx/Factory') : module === 'Changes' ? import('../astryx/Changes') : import('../astryx/App'),
         import('react'),
         import('react-dom/server'),
       ])
-      return renderToStaticMarkup(createElement(Details, { agent, onOpen: () => {} }))
+      return renderToStaticMarkup(createElement((mod as any)[name], props))
     } finally {
       g.document = fake.document
       g.Node = fake.Node
       g.requestAnimationFrame = fake.requestAnimationFrame
     }
   }
+  const render = (agent: Record<string, unknown>) => renderOf('App', 'Details', { agent, onOpen: () => {} })
   // The words a person reads: the markup without its tags, entities decoded.
   const words = (html: string) => html.replace(/<[^>]*>/g, '\n').replace(/&#x27;/g, "'").replace(/&amp;/g, '&')
   const git = { branchLabel: 'main', rows: [{ key: 'README.md', path: 'README.md', statusLabel: 'M', conflicted: false }] }
@@ -459,11 +460,101 @@ describe('astryx details panel', () => {
     expect(text).not.toMatch(/this task|"Goal"|Goal\n|Progress\n|No goal for this task|Nothing to show yet/)
   })
 
+  test('Rail Open Workspace opens the Mac folder chooser', async () => {
+    const props = { agent: { demo: false, status: {}, tasks: [] }, planning: null, handleRef: null, routineCount: 0 }
+    const rail = (extra: Record<string, unknown>) => renderOf('App', 'Rail', { ...props, ...extra }).catch((e) => `ERR ${e}`)
+    const withRow = words(await rail({ onChooseFolder: () => {} }))
+    const without = words(await rail({}))
+    expect(withRow).not.toContain('ERR ')
+    expect(withRow).toContain('Open Workspace')
+    expect(without).not.toContain('Open Workspace')
+  })
+
   test('a selected task keeps the Goal and Progress cards and the Changes label', async () => {
     const text = words(await render({ ...base, active: { id: '1' }, activeId: '1' }))
     expect(text).toContain('Changes')
     expect(text).not.toContain('Working tree changes')
     expect(text).toContain('No goal for this task.')
     expect(text).toContain('Nothing to show yet.')
+  })
+
+  test('Details and the Changes failure pane say Flisk Code refuses because of a setting, in the same words', async () => {
+    const { friendlyGitError } = await import('./git-panel-view.js')
+    for (const reason of ['refused: repo config sets filter.lfs', 'refused: repo config sets [include]', 'status: refused: repo config sets core.sshcommand, filter.lfs']) {
+      const { error, hint } = friendlyGitError(reason)
+      const details = words(await render({ ...base, git: { error, hint, rows: [] } }))
+      const pane = words(await renderOf('Changes', 'ChangesFailure', { reason, actions: null }))
+      for (const t of [details, pane]) {
+        expect(t).toContain(error)
+        expect(t).toContain(hint)
+        expect(t).not.toContain('Git refused')
+        expect(t).not.toContain('status:')
+      }
+    }
+    const lfs = words(await renderOf('Changes', 'ChangesFailure', { reason: 'refused: repo config sets filter.lfs', actions: null }))
+    expect(lfs).toContain('Git LFS filters run a program, so Flisk Code does not read git here. Git in a terminal still works.')
+    const raw = words(await renderOf('Changes', 'ChangesFailure', { reason: 'fatal: refused in /home/core.fsmonitor/x', actions: null }))
+    expect(raw).toContain('Git status is unavailable')
+    expect(raw).not.toContain('/home')
+    expect(raw).not.toContain('core.fsmonitor')
+  })
+
+  // The Factory question card (ADR-158): drawn from the run the way the app draws it.
+  test('the question card names itself, lists each question with its options as buttons, and offers typing', async () => {
+    const { cardOf } = await import('../astryx/factory-steps')
+    const run = { id: 'r', state: 'asking', questions: ['Which branch?', 'Add tests?'], choices: [['main', 'develop'], []] }
+    const factory = { card: cardOf(run), run, picks: {}, error: '', pick: () => {}, answer: async () => true, answerWith: async () => true }
+    const html = await renderOf('Factory', 'QuestionCard', { factory, value: '', onType: () => {}, onSent: () => {} })
+    expect(html).toContain('aria-label="Factory question"')
+    const text = words(html)
+    expect(text).toContain('Which branch?')
+    expect(text).toContain('Add tests?')
+    expect(html.match(/<button[^>]*>[\s\S]*?<\/button>/g)!.map((b) => words(b).trim()).filter(Boolean)).toContain('develop')
+    expect(text).toContain('or type your own answer below')
+    // Two questions: the card sends once, with a button that waits for a pick of each.
+    expect(text).toContain('Answer Factory')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Answer Factory/)
+  })
+  // The chat task's card (ADR-168): the same component, drawn from an ask block of the latest message.
+  test('the chat question card draws the ask block as buttons and plain text, and is not the Factory card', async () => {
+    const { askCardOf } = await import('../astryx/factory-steps')
+    const evil = '<img src=x onerror=alert(1)>'
+    const body = JSON.stringify({ questions: [{ q: 'Which?', options: ['main', evil] }, { q: 'Tests?', options: ['yes', 'no'] }] })
+    const rows = [{ kind: 'message', role: 'assistant', text: `Need a call.\n\`\`\`ask\n${body}\n\`\`\`` }]
+    const factory = { card: askCardOf(rows), recard: (typed: string) => askCardOf(rows, {}, {}, typed), error: '', pick: () => {}, answer: async () => true, answerWith: async () => true }
+    const html = await renderOf('Factory', 'QuestionCard', { factory, value: '', onType: () => {}, onSent: () => {} })
+    expect(html).toContain('aria-label="Question"')
+    expect(html).not.toContain('Factory question')
+    const text = words(html)
+    expect(text).toContain('Which?')
+    expect(text).toContain('Send answer')
+    expect(text).not.toContain('Answer Factory')
+    expect(text).toContain('or type your own answer below')
+    // Hostile text is a button's words, never a tag.
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    // Several questions: sending waits for a pick of each.
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Send answer/)
+    expect(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf([{ kind: 'message', role: 'user', text: 'x' }]) }, value: '', onType: () => {}, onSent: () => {} })).toBe('')
+  })
+  test('QuestionCard offers Stop with a run, and none for a chat question', async () => {
+    const { cardOf, askCardOf } = await import('../astryx/factory-steps')
+    const run = { id: 'r', state: 'asking', questions: ['What next?'] }
+    const stops = (h: string) => (h.match(/<button[^>]*>[\s\S]*?<\/button>/g) || []).filter((b) => words(b).trim() === 'Stop').length
+    const props = { value: '', onType: () => {}, onSent: () => {} }
+    expect(stops(await renderOf('Factory', 'QuestionCard', { factory: { card: cardOf(run), run, picks: {}, act: () => {} }, ...props }))).toBe(1)
+    const rows = [{ kind: 'message', role: 'assistant', text: 'Need.\n```ask\n{"questions":[{"q":"Which?","options":["a"]}]}\n```' }]
+    expect(stops(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf(rows), recard: (t: string) => askCardOf(rows, {}, {}, t) }, ...props }))).toBe(0)
+  })
+  test('a question without options still shows, with only the typing line; no card when nothing is asked', async () => {
+    const { cardOf } = await import('../astryx/factory-steps')
+    const run = { id: 'r', state: 'asking', questions: ['What next?'] }
+    const html = await renderOf('Factory', 'QuestionCard', { factory: { card: cardOf(run), run, picks: {}, error: 'The server said no.' }, value: '', onType: () => {}, onSent: () => {} })
+    const text = words(html)
+    expect(text).toContain('What next?')
+    expect(text).toContain('or type your own answer below')
+    expect(text).toContain('The server said no.')
+    expect(text).not.toContain('Answer Factory')
+    expect(await renderOf('Factory', 'QuestionCard', { factory: { card: null }, value: '', onType: () => {}, onSent: () => {} })).toBe('')
   })
 })

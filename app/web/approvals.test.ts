@@ -36,7 +36,7 @@ describe('approval card', () => {
     for (const shown of ['"-a"', '"--all"', 'second text', 'flags (4 lines)', 'extra', 'retries', '3']) expect(t).toContain(shown)
     expect(words(bash({ command: 'ls', timeout: 500 }))).toContain('Time limit: 500 ms')
     expect(code(bash({ command: 'ls', path: '/a/b' })).length).toBe(1)
-    expect(words(bash({ command: 'ls', path: '/a/b' }))).toContain('path: /a/b')
+    expect(words(bash({ command: 'ls', path: '/a/b' }))).toContain('Path: /a/b')
   })
 
   test('reads as a request: a plain title, the description first, risk hints, the command, where', () => {
@@ -82,15 +82,23 @@ describe('approval card', () => {
   test('the cards for Autopilot, Claude (this computer) and another folder keep their texts and buttons', () => {
     const auto = card('p', { tool: 'Bash', autopilot: true, args: {} })
     expect(words(auto)).toContain('Turn on Autopilot?')
-    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.')
+    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot.')
     expect(view(auto)).toMatchObject({ labels: ['Turn on Autopilot', 'Keep Co-pilot'], note: false })
     const claude = view(card('c', { aiLogin: true, args: {} }))
     expect(claude).toMatchObject({ title: 'Turn on Claude (this computer)?', labels: ['Turn on Claude', 'Keep it off'], note: false })
     expect(claude.lead).toContain('It stays on after restarts until you turn it off in Settings.')
     const folder = view(card('f', { tool: 'add_folder', args: { path: '/Users/me/other' } }))
-    expect(folder).toMatchObject({ title: 'Let this task work in another folder?', labels: ['Allow this folder', 'Do not allow'], note: true })
+    expect(folder).toMatchObject({ title: 'Allow another folder?', labels: ['Allow this folder', 'Do not allow'], note: true })
     expect(folder.lead).toContain('secret files stay refused')
-    expect(folder.blocks).toContainEqual(['muted', 'path: /Users/me/other'])
+    expect(folder.blocks).toContainEqual(['muted', 'Path: /Users/me/other'])
+  })
+
+  test('a card names the asking task and reads field names as words', () => {
+    const f = card('f', { tool: 'add_folder', args: { folder: '/x/other', asked_for: 'Read /x/other/a.txt' } }, { task: 'Fix the build' })
+    const t = words(f)
+    for (const s of ['Asked by the task: Fix the build', 'Folder', 'It wanted to', 'Read /x/other/a.txt']) expect(t).toContain(s)
+    expect(t).not.toContain('asked_for')
+    expect(words(bash({ command: 'ls' }))).not.toContain('Asked by the task')
   })
 
   test('cards on screen are not rebuilt on refresh, so scroll and selection survive', () => {
@@ -111,7 +119,18 @@ describe('approval card', () => {
     expect(loc.hash).toBe('')
   })
 
-  test('no argument box is height-limited, so the buttons come after everything', () => {
+  test('the decision stays in view, and a long card is approved only after its end was on screen', () => {
+    const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
+    expect(own).toMatch(/\.ap-foot \{ position: sticky; bottom: 0;/)
+    const src = readFileSync(new URL('../astryx/approvals.tsx', import.meta.url), 'utf8')
+    // The button and Cmd+Enter share `approve`; the wider "for this task" choice is not offered before the end either.
+    expect(src).toContain("const approve = () => (more ? toEnd() : go('/approve'))")
+    expect(src).toContain('{a.exact && !more && <Button')
+    const out = html(bash({ command: 'ls' }))
+    expect(out.indexOf('ap-foot')).toBeGreaterThan(out.lastIndexOf('ap-code'))
+  })
+
+  test('no argument box is height-limited, so nothing to approve is cut', () => {
     const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
     expect(own).not.toMatch(/max-height|overflow:\s*(auto|hidden|scroll)/)
     expect(html(bash({ command: 'ls\n'.repeat(200) }))).not.toMatch(/max-?height/i)

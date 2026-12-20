@@ -211,9 +211,9 @@ export function scanRepo(repo: string): Scan {
   return { refuse, sensitive }
 }
 
-export function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
+export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
-    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []
     let size = 0
     let err = ''
@@ -235,10 +235,15 @@ export function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<
   })
 }
 
+// core.hooksPath alone is not a refusal for these calls: GUARD forces it to /dev/null, so no repo hook can run.
+function refusals(scan: Scan): string[] {
+  return scan.refuse.filter((r) => r !== 'core.hookspath')
+}
+
 // The name of every tracked file that differs from where the branch left `base`, unlisted ones too, so the page can
 // say how many it left out. Names only, never text, and not reachable from git_read. Null when it cannot be told.
 export async function changedNames(repo: string, base: string): Promise<string[] | null> {
-  if (scanRepo(repo).refuse.length || !REV.test(base) || base.startsWith('-')) return null
+  if (refusals(scanRepo(repo)).length || !REV.test(base) || base.startsWith('-')) return null
   const argv = [...GUARD, 'diff', '--no-ext-diff', '--no-textconv', '--merge-base', '--no-renames', '--name-only', '-z', '--end-of-options', base, '--']
   const r = await runGit(repo, argv, 10_000)
   return r.ok ? r.stdout.split('\0').filter(Boolean) : null
@@ -247,7 +252,8 @@ export async function changedNames(repo: string, base: string): Promise<string[]
 // Runs one read-only git call in repo. Scans the repo config first, every time.
 export async function gitRead(repo: string, call: ReadCall, timeoutMs = 10_000): Promise<GitReadResult> {
   const scan = scanRepo(repo)
-  if (scan.refuse.length) return { ok: false, reason: `refused: repo config sets ${scan.refuse.join(', ')}`, sensitive: scan.sensitive }
+  const refused = refusals(scan)
+  if (refused.length) return { ok: false, reason: `refused: repo config sets ${refused.join(', ')}`, sensitive: scan.sensitive }
   const built = buildArgv(call)
   if (!built.ok) return { ok: false, reason: built.reason, sensitive: scan.sensitive }
   const r = await runGit(repo, built.argv, timeoutMs)

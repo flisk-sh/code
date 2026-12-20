@@ -72,6 +72,8 @@ export interface ChatOpts {
   signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
   random?: () => number
+  /** Called before each wait for a retry, so the page can say why nothing is happening. */
+  onWait?: (ms: number, kind: InferenceError['kind']) => void
 }
 
 /** One sentence that names the cause of a failed model request. Never holds the key or the response body. */
@@ -79,7 +81,7 @@ export function explainInference(e: { kind?: unknown; status?: unknown }): strin
   const s = typeof e.status === 'number' ? ` (${e.status})` : ''
   switch (e.kind) {
     case 'auth': return `The model provider rejected the API key${s}. Check the key in Settings.`
-    case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again.`
+    case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again, or pick another model: this task moves to it.`
     case 'server': return `The model provider had an error on its side${s}. Send again, or pick another model.`
     case 'network': return 'The model provider could not be reached or timed out. Check the connection, then send again.'
     case 'upstream': return 'The model provider answered with an error instead of a reply. Check the model name and your balance, then send again.'
@@ -165,7 +167,9 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
     if (n >= limit || !RETRYABLE.has(err.kind)) throw err
     const backoff = (err.kind === 'rate-limit' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS) * 2 ** (n - 1) * (0.5 + random() / 2)
     if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
-    await sleep(retryAfter === undefined ? backoff : Math.max(backoff, retryAfter))
+    const wait = retryAfter === undefined ? backoff : Math.max(backoff, retryAfter)
+    if (err.kind === 'rate-limit') o.onWait?.(wait, err.kind)
+    await sleep(wait)
   }
 }
 

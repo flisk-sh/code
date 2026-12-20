@@ -1,4 +1,5 @@
-# The Flisk Code website. Deploy: cd website && bunx wrangler@4 deploy
+# The Flisk Code website. A merge to main that changes website/ deploys itself (the deploy-website job in .github/workflows/ci.yml).
+# By hand: cd website && bunx wrangler@4 deploy
 # code.flisk.si belongs to the hosted app; these routes put the website in front of its front page only (worker.js).
 # getcode.flisk.si was the first address and redirects.
 name = "flisk-code-site"

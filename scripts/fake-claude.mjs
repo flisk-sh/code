@@ -1,12 +1,12 @@
 // A stand-in for the `claude` program, for tests only: no network beyond the loopback hooks, no login, no model.
 // It speaks the parts Flisk Code relies on, shaped like recorded 2.1.332 output: --version, auth status, the hook
 // requests named in --settings, and stream-json events. FAKE_CLAUDE_DIR holds fake.json (behaviour) and calls.jsonl.
-// The prompt on stdin is the script: JSON {"steps":[{"text"} | {"tool","input","skipHook"?,"parent"?,"batch"?,"open"?} | {"hang":true}]}.
+// The prompt on stdin is the script: JSON {"steps":[{"text"} | {"tool","input","skipHook"?,"parent"?,"batch"?,"open"?} | {"hang":true} | {"sleep":ms}]}. config.limit {text,resetsAt?,then?} makes the run end as the account limit does.
 // "batch" is the id of the reply that made the call. "open": true leaves the call without a result, still running.
 // Like 2.1.332 under --restricted, file tools work only in the working folder and --add-dir folders, whatever a hook
 // says. When Flisk Code says it is reopening the session, the rest of the script waits for the resumed run.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { dirname, join, sep } from 'node:path'
 
 const dir = process.env.FAKE_CLAUDE_DIR
@@ -20,6 +20,7 @@ const flag = (name) => {
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
 
 if (args[0] === '--version') {
+  if (config.slowVersion) await Bun.sleep(config.slowVersion)
   console.log(`${config.version ?? '2.1.332'} (Claude Code)`)
   process.exit(0)
 }
@@ -54,11 +55,26 @@ async function hook(event, body) {
   }
 }
 
-const submitted = config.noHooks ? {} : await hook('UserPromptSubmit', { prompt })
-emit({
+// noHooksOnCall: n leaves the hooks out of the n-th program start (1-based, the preflight counts) and no other.
+const nth = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').length
+const init = () => emit({
   type: 'system', subtype: 'init', cwd: process.cwd(), session_id: session, tools: flag('--tools').split(','), mcp_servers: [],
   permissionMode: mode, apiKeySource: 'none', plugins: [{ name: 'x', path: 'builtin', source: 'x@builtin' }], ...config.init,
 })
+// endsOnStart: the first n starts after --version and auth end without printing anything.
+if (nth <= (config.endsOnStart ?? 0)) process.exit(1)
+if (config.silentOnStart) await new Promise(() => setInterval(() => undefined, 1000))
+// orphanNotice: recorded 2.1.332. A resumed session whose background commands were ended with it first reports them,
+// as a turn of its own with no model call, before the prompt hook of the new prompt runs.
+// {inits, turns} breaks that order on purpose.
+if (config.orphanNotice && args.includes('--resume')) {
+  emit({ type: 'system', subtype: 'task_notification', session_id: session, status: 'stopped', summary: "Background shell command didn't finish before the previous session ended" })
+  for (let i = 0; i < (config.orphanNotice.inits ?? 1); i++) init()
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: config.orphanNotice.turns ?? 0, result: '' })
+  await Bun.sleep(200)
+}
+const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
+init()
 if (submitted === null || submitted.decision === 'block') {
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: 'UserPromptSubmit operation blocked by hook' })
   process.exit(0)
@@ -90,17 +106,30 @@ const run = (tool, input) => {
 
 let n = 0
 let last = 'done'
-const script = prompt.includes('{') ? JSON.parse(prompt.slice(prompt.indexOf('{'))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
+let replies = 0
+let flow
+const script = prompt.includes('{') ? JSON.parse(prompt.slice(Math.max(prompt.lastIndexOf('{"steps"'), prompt.indexOf('{')))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
 for (const [at, step] of script.entries()) {
-  if (step.linger) continue
+  if (step.linger || step.after || step.child || step.helper || step.notify || step.late) continue
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
-  if (step.text) {
-    last = step.text
-    emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.text }] } })
+  if (step.sleep) {
+    await Bun.sleep(step.sleep)
     continue
   }
+  if (step.text) {
+    last = step.text
+    // "usage": what this reply's request used, as a real assistant event says it, under the reply's own id.
+    const used = step.usage ? { id: `msg_${process.pid}_${++replies}`, usage: step.usage } : {}
+    emit({ type: 'assistant', message: { ...used, content: [{ type: 'text', text: step.text }] } })
+    continue
+  }
+  await tool(step, at)
+}
+// "silent": the call gets no result, as a workflow's subagent may not report one; "late": a step of a workflow's subagent, made after the answer; "parent": "workflow" is the call of the Workflow tool.
+async function tool(step, at) {
   const id = `toolu_${process.pid}_${++n}`
-  const from = step.parent ? { parent_tool_use_id: step.parent } : {}
+  if (step.tool === 'Workflow') flow = id
+  const from = step.parent ? { parent_tool_use_id: step.parent === 'workflow' ? flow : step.parent } : {}
   emit({ type: 'assistant', ...from, message: { ...(step.batch ? { id: step.batch } : {}), content: [{ type: 'tool_use', id, name: step.tool, input: step.input }] } })
   let allowed = step.skipHook === true
   let reason = 'blocked'
@@ -109,21 +138,57 @@ for (const [at, step] of script.entries()) {
     allowed = reply?.hookSpecificOutput?.permissionDecision === 'allow'
     reason = reply?.hookSpecificOutput?.permissionDecisionReason ?? reason
   }
-  if (step.open) continue
+  if (step.open || step.silent) return
   const reopening = reason.includes('is reopening this session')
   if (reopening) writeFileSync(resumeFile, JSON.stringify(script.slice(at)))
+  let failed = false
   let content = `PreToolUse:${step.tool} hook error: ${reason}`
   if (allowed && outside(step.tool, step.input)) {
     allowed = false
     content = `outside ${process.cwd()}; --restricted confines the file tools to the working directory.`
-  } else if (allowed) content = run(step.tool, step.input)
+  } else if (allowed) {
+    try {
+      content = run(step.tool, step.input)
+    } catch (e) {
+      failed = true
+      content = `Exit code ${e.status}\n${e.stderr ?? e.message}`
+    }
+  }
   appendFileSync(join(dir, 'results.jsonl'), `${JSON.stringify({ tool: step.tool, allowed, content })}\n`)
-  emit({ type: 'user', ...from, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(allowed ? {} : { is_error: true }) }] } })
+  emit({ type: 'user', ...from, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(allowed && !failed ? {} : { is_error: true }) }] } })
   // Waiting for the model's next reply, where Flisk Code ends this run.
   if (reopening) await new Promise(() => setInterval(() => undefined, 1000))
 }
 const modelUsage = { 'claude-sonnet-5-5': { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 }, 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } }
+if (config.limit) {
+  if (config.limit.resetsAt) emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: config.limit.resetsAt } })
+  if (config.limit.then) emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'working on it' }] } })
+  emit({ type: 'result', subtype: 'success', is_error: true, num_turns: 1, result: config.limit.text })
+  await Bun.sleep(50)
+  process.exit(1)
+}
 emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
-emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })
-// "linger": a background command keeps the program alive after its answer, as Claude Code can.
-if (script.some((s) => s.linger)) await new Promise(() => setInterval(() => undefined, 1000))
+// config.cumulative: a resumed session's modelUsage adds up every run, as 2.1.332 reports it; `usage` is this run's own.
+const runs = config.cumulative ? readFileSync(join(dir, 'calls.jsonl'), 'utf8').split('\n').filter((l) => l.includes(session) && l.includes('steps')).length : 1
+const own = modelUsage['claude-sonnet-5-5']
+const total = config.cumulative ? { 'claude-sonnet-5-5': Object.fromEntries(Object.entries(own).map(([k, v]) => [k, v * runs])) } : modelUsage
+const usage = config.cumulative ? { input_tokens: own.inputTokens, output_tokens: own.outputTokens, cache_read_input_tokens: own.cacheReadInputTokens, cache_creation_input_tokens: own.cacheCreationInputTokens } : undefined
+emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage: total, ...(usage ? { usage } : {}) })
+// "linger" and "after": a background command keeps the program alive after its answer, as Claude Code can; "after" is what it says later.
+for (const step of script.filter((s) => s.after)) {
+  await Bun.sleep(4000)
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: step.after }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: step.after, modelUsage })
+}
+for (const step of script.filter((s) => s.late)) await tool(step, -1)
+// "notify": a workflow started earlier reports back after this many ms of silence, then the program answers and ends.
+for (const step of script.filter((s) => s.notify)) {
+  await Bun.sleep(step.notify)
+  emit({ type: 'system', subtype: 'task_notification', session_id: session, status: 'completed', summary: 'Workflow finished' })
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'The workflow finished.' }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: 'The workflow finished.', modelUsage })
+}
+// Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
+// Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
+for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
+if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

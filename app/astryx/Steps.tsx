@@ -12,7 +12,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { Timer } from '@astryxdesign/core/Timer'
 import { CheckIcon, ChevronRightIcon, ClipboardDocumentIcon, CommandLineIcon, MinusIcon, XMarkIcon } from '@heroicons/react/24/outline'
-import { agentState, attention, duration, endedOf, commandFailure, groupLine, marks, pasteable, planNow, plural, stepGroups, toolCalls } from '../web/model.js'
+import { agentState, attention, duration, endedOf, commandFailure, groupLine, marks, waitingLine, pasteable, planNow, plural, stepGroups, toolCalls } from '../web/model.js'
 
 const SHORT = 8
 const link = (label, onClick, key) => <Button key={key} label={label} variant="ghost" size="sm" onClick={onClick} />
@@ -205,7 +205,7 @@ function Action({ call, busy, step, plan, ...on }) {
 // count and a chevron. It opens to one row per action (and per batch of subagents), each opening to its own detail.
 // Failed, refused, timed-out and waiting actions put a mark on the line, so they show without opening. One action
 // is its own row, with no line above it. `parts` are calls (toolCalls) and `{ agents }` batches, in the order they began.
-export function Steps({ parts, busy, alive, stepOf, plan, ask, run, ...on }) {
+export function Steps({ parts, busy, alive, stepOf, plan, ask, card = null, run, ...on }) {
   const item = (p) => (p.agents ? <li key={p.key} className="fl-act-item"><Agents agents={p.agents} alive={alive} run={run} {...on} /></li> : <Action key={p.key} call={p} busy={busy} step={stepOf?.(p.key) ?? -1} plan={plan} {...on} />)
   const flat = parts.flatMap((p) => p.agents ?? [p])
   const rows = <ol className="fl-chain" aria-label="Actions, in the order they ran">{parts.map(item)}</ol>
@@ -214,8 +214,8 @@ export function Steps({ parts, busy, alive, stepOf, plan, ask, run, ...on }) {
   return (
     <Collapsible className="fl-step fl-group" defaultIsOpen={false} trigger={
       <span className="fl-line">
-        <Mark state={running ? 'running' : 'done'} />
-        <span className="fl-label">{groupLine(flat, 2, running)}</span>
+        {running && <Mark state="running" />}
+        <span className="fl-label">{ask && card ? waitingLine(card) : groupLine(flat, 2, running)}</span>
         <Marks list={marks(attention(flat, { ask, alive }))} />
       </span>
     }>

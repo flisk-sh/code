@@ -38,16 +38,20 @@ export function visible(raw) {
 
 // The cards that cover future calls (ADR-125, 126, 135) read unlike the card for a single action.
 const SPECIAL = {
-  autopilot: ['Turn on Autopilot?', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.', ['Turn on Autopilot', 'Keep Co-pilot']],
+  autopilot: ['Turn on Autopilot?', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot.', ['Turn on Autopilot', 'Keep Co-pilot']],
   ai: ['Turn on Claude (this computer)?', 'Your own Claude Code, with its own sign-in, works in this project. What it reads goes to Anthropic under your account. It asks before changes and commands, except in Autopilot. Commands are not sandboxed. For the owner of this computer only. It stays on after restarts until you turn it off in Settings.', ['Turn on Claude', 'Keep it off']],
-  folder: ['Let this task work in another folder?', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.', ['Allow this folder', 'Do not allow']],
+  'factory-grant': ['Let this Factory run work on its own?', 'For up to 3 days its tasks edit files and run commands without asking you, and the app pushes and merges pull requests that pass its gate. Commands are not sandboxed. Stop in the task\'s Progress list ends it.', ['Start the run', 'Do not start']],
+  'factory-check': ['Run this new check?', 'The app runs it itself, not inside a task.', ['Run it', 'Do not run it']],
+  'factory-threads': ['Resolve these review threads?', 'Factory does not resolve them without you. The text below was written by reviewers and by its tasks.', ['Resolve them', 'Leave them open']],
+  'factory-merge': ['Merge this pull request?', 'Factory does not merge it without you.', ['Merge', 'Do not merge']],
+  folder: ['Allow another folder?', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.', ['Allow this folder', 'Do not allow']],
 }
 const RISK = [
   [/\brm\b|\brmdir\b|\bunlink\b|\bshred\b|\bpkill\b|\bkill\b|git\s+(clean|reset\s+--hard)|\bdrop\s+(table|database)\b/i, 'Can delete files or stop programs.'],
   [/(^|[^>])>>?\s*[^\s&]|\btee\b|\bmv\b|\bcp\b|\bsed\s+-i|\btouch\b|\bmkdir\b|git\s+(commit|push|checkout|merge|rebase)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i)\b/i, 'Can write or change files.'],
   [/\b(curl|wget|ssh|scp|rsync|nc|ncat)\b|git\s+(push|pull|fetch|clone)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i|publish)\b|https?:\/\//i, 'Can use the network.'],
 ]
-const LABEL = { command: 'Command', cwd: 'Where' }
+const LABEL = { command: 'Command', cwd: 'Where', folder: 'Folder', asked_for: 'It wanted to', file_path: 'File', notebook_path: 'Notebook', url: 'Address', query: 'Search for' }
 const ORDER = ['description', 'command', 'cwd']
 const home = (p) => p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
 // A name a person reads: the tool's own name stays for tools this does not know (an MCP tool shows its server and action).
@@ -63,13 +67,13 @@ const toolTitle = (tool) => {
 export function view(a) {
   const { tool, args, autopilot, aiLogin } = a.payload ?? {}
   const x = args && typeof args === 'object' ? args : {}
-  const special = SPECIAL[autopilot === true ? 'autopilot' : aiLogin ? 'ai' : tool === 'add_folder' ? 'folder' : '']
+  const special = SPECIAL[autopilot === true ? 'autopilot' : aiLogin ? 'ai' : tool === 'add_folder' ? 'folder' : tool]
   const blocks = []
   const noted = (label, v) => (v.notes.length > 0 ? [['warn', `${label}: ${v.notes.join('; ')}`]] : [])
   if (/^(maps|weather)_/.test(tool)) blocks.push(['warn', `Sends the values below over the internet to ${tool.startsWith('maps') ? 'maps.flisk.si' : 'open-meteo.com'}.`])
   if (typeof x.description === 'string') blocks.push(['what', visible(x.description).text], ...noted('Description', visible(x.description)))
   if (typeof x.command === 'string') for (const [re, hint] of RISK) if (re.test(x.command)) blocks.push(['warn', hint])
-  if (typeof x.path === 'string') blocks.push(['muted', `path: ${visible(x.path).text}`])
+  if (typeof x.path === 'string') blocks.push(['muted', `Path: ${visible(x.path).text}`])
   for (const [key, value] of Object.entries(x).sort(([p], [q]) => (ORDER.indexOf(p) + 1 || 9) - (ORDER.indexOf(q) + 1 || 9))) {
     const str = typeof value === 'string'
     if (key === 'description' && str) continue
@@ -80,7 +84,8 @@ export function view(a) {
     else if (/^timeout(_?ms)?$/i.test(key) && typeof value === 'number' && value > 0) blocks.push(['muted', `Time limit: ${value >= 1000 ? `${Math.round(value / 1000)} s` : `${value} ms`}`])
     else if (!(key === 'path' && str)) blocks.push(['code', v.text, v.lines > 1 ? `${label} (${v.lines} lines)` : label])
   }
-  return { title: special?.[0] ?? toolTitle(tool), lead: special?.[1], labels: special?.[2] ?? ['Approve', 'Deny'], note: !special || tool === 'add_folder', blocks }
+  const task = typeof a.task === 'string' && a.task.trim() !== '' ? visible(a.task).text : null
+  return { title: special?.[0] ?? toolTitle(tool), task, lead: special?.[1], labels: special?.[2] ?? ['Approve', 'Deny'], note: !special || tool === 'add_folder', blocks }
 }
 
 // Keys act on the focused card only. Enter alone never approves; while the note is open the same keys confirm.
@@ -99,6 +104,21 @@ export const Approval = memo(function Approval({ a, decide }) {
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState('')
   const box = useRef(null)
+  // The buttons stay in view, but a long card is approved only after its end was on screen: until then the first button goes there.
+  const end = useRef(null)
+  const foot = useRef(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const seen = new IntersectionObserver((all) => {
+      const e = all.at(-1)
+      const unread = !e.isIntersecting && e.boundingClientRect.top > 0
+      setMore(unread)
+      if (!unread) seen.disconnect()
+      // Text behind the buttons is not on screen yet.
+    }, { rootMargin: `0px 0px -${Math.max(0, foot.current.offsetHeight - 12)}px 0px` })
+    seen.observe(end.current)
+    return () => seen.disconnect()
+  }, [])
   const s = Math.ceil((Number(a.expiresAt) - now) / 1000)
   const lapsed = Number(a.expiresAt) > 0 && s <= 0
   const go = async (path, extra) => {
@@ -107,7 +127,8 @@ export const Approval = memo(function Approval({ a, decide }) {
     // The card stays on screen across refreshes, so a failed decision must leave it usable.
     if (await decide(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256, ...extra })) setBusy(false)
   }
-  const approve = () => go('/approve')
+  const toEnd = () => end.current?.scrollIntoView({ block: 'center' })
+  const approve = () => (more ? toEnd() : go('/approve'))
   const deny = () => (v.note && !asking ? setAsking(true) : go('/deny', { note: v.note ? note : undefined }))
   const press = (e) => {
     const k = keyAction(e, asking)
@@ -125,15 +146,19 @@ export const Approval = memo(function Approval({ a, decide }) {
       <Card variant="muted" padding={3}>
         <VStack gap={2} hAlign="stretch">
           {v.lead ? <Banner status="warning" title={v.title} description={v.lead} collapsible={false} /> : <Text display="block" weight="semibold">{v.title}</Text>}
+          {v.task && <Text type="supporting" color="secondary" display="block">Asked by the task: {v.task}</Text>}
           {body}
+          <div ref={end} />
+          <VStack ref={foot} gap={2} hAlign="stretch" className="ap-foot">
           <HStack gap={2} wrap="wrap">
-            <Button label={v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
-            {a.exact && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
+            <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
+            {a.exact && !more && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
             <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />
           </HStack>
           {asking && <TextArea label="Optional: tell it what to do instead" isLabelHidden placeholder="Optional: tell it what to do instead" rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
-          <Text type="supporting" color="secondary">{v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
+          <Text type="supporting" color="secondary">{more ? `${v.labels[0]} comes after the end of the text.` : v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
           <Text type="supporting" color={s <= 60 ? 'inherit' : 'secondary'} className={s <= 60 ? 'ap-late' : undefined}>{clock(s)}</Text>
+          </VStack>
         </VStack>
       </Card>
     </div>
@@ -163,9 +188,9 @@ function App({ secret }) {
   const seen = useRef(new Map())
   const refresh = useCallback(async () => {
     const r = await fetch('/pending', { headers: { 'x-approval-nonce': secret } }).catch(() => null)
-    if (!r || !r.ok) return setStatus('Cannot load approvals. Open the link from the launcher or the app again.')
+    if (!r || !r.ok) return setStatus('Cannot load approvals. This page keeps its key only until it is loaded, so reloading it loses the key. Open the “approvals:” link printed in your terminal again, or use Open approvals (Shift-Cmd-A) in the app.')
     const { approvals } = await r.json()
-    setStatus(approvals.length === 0 ? 'Nothing waiting for approval.' : `${approvals.length} waiting`)
+    setStatus(approvals.length === 0 ? 'Nothing waiting for approval. A task that still says it needs you had a card that expired: send that task a message.' : `${approvals.length} waiting`)
     setShown(keep(seen.current, approvals))
   }, [secret])
   const decide = useCallback(async (path, body) => {

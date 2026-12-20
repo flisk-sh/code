@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { readFileSync } from 'node:fs'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -29,6 +31,12 @@ describe('sidebarTasks', () => {
     expect(rows.map((r) => r.id)).toEqual(['b', 'c', 'a'])
     expect(rows[0]).toMatchObject({ title: 'From goal', state: 'running', stateLabel: 'Running', active: false })
     expect(rows[1]).toMatchObject({ state: 'idle', stateLabel: 'Idle', active: true })
+    expect(sidebarTasks([{ id: 'f', state: 'stopped', failure: 'disk full', updatedAt: 1 }])[0]).toMatchObject({ state: 'stopped', stateLabel: 'Stopped: disk full' })
+    expect(goalCard({ text: 't', state: 'running', checklist: [] }, 'stopped', [], 'disk full')).toMatchObject({ statusLabel: 'Stopped: disk full', tone: 'stopped' })
+    expect(goalCard({ text: 't', state: 'idle', checklist: [] }, 'stopped', [], 'disk full')).toMatchObject({ statusLabel: 'Stopped: disk full', tone: 'stopped' })
+    expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'not done', note: 'tests fail' }, updatedAt: 1 }])[0]).toMatchObject({ state: 'idle', stateLabel: 'Not done: tests fail' })
+    expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'needs owner', note: '' }, updatedAt: 1 }])[0]).toMatchObject({ stateLabel: 'Needs you' })
+    expect(sidebarTasks([{ id: 'o', state: 'idle', outcome: { state: 'done', note: 'merged' }, updatedAt: 1 }])[0]).toMatchObject({ stateLabel: 'Goal done' })
     expect(rows[2]).toMatchObject({ title: 'Old', stateLabel: 'Done' })
   })
 
@@ -582,9 +590,11 @@ test('a diff keeps the line numbers of the file on each side, and plain words st
 
 test('a group line names the first two different things done, "+N" for the rest, and notices are not counted', () => {
   const calls = (lines: string[]) => toolCalls(lines.map((text, i) => ({ key: `m-${i}`, text })))
-  expect(groupLine(calls(['Updated src/calm-working-thread.js +3', 'TaskStop x', 'Updated other.js +1']))).toBe('Edited calm-working-thread.js, stopped task +1')
+  expect(groupLine(calls(['Updated src/calm-working-thread.js +3', 'TaskStop x', 'Updated other.js +1']))).toBe('Edited 2 files, stopped task')
   expect(groupLine(calls(['Ran a', 'Ran b', 'Ran c', 'Read src/a.js']))).toBe('Ran 3 commands, read a.js')
   expect(groupLine(calls(['Read src/a.js']))).toBe('Read a.js')
+  expect(groupLine(calls(['Explored .', 'Read index.html']))).toBe('Explored the project, read index.html')
+  expect(groupLine(calls(['Wrote app.js +9', 'Wrote a.css +2', 'Wrote index.html +1', 'Ran node --check app.js']))).toBe('Wrote 3 files, ran a command')
   expect(groupLine(calls(['Explored foo', 'mcp__docs__search q', 'web_fetch https://x.dev/p', 'Skill pdf loaded']))).toBe('Searched for foo, used docs +2')
   expect(groupLine(calls(['Read a.js', 'Updated b.js +1']), 2, true)).toBe('Reading a.js, editing b.js')
   expect(groupLine(calls(['Read a.js', 'Not saved to disk: full']))).toBe('Read a.js')
@@ -734,5 +744,43 @@ describe('wasInterrupted', () => {
     expect(wasInterrupted([note, { role: 'user', content: 'Continue where you stopped.' }])).toBe(false)
     expect(wasInterrupted([{ role: 'assistant', content: 'Stopped by you.' }])).toBe(false)
     expect(wasInterrupted([])).toBe(false)
+  })
+})
+
+describe('group title names the call waiting for approval', () => {
+  test('group title names the call waiting for approval: tool and target', () => {
+    const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 9 }], 1)
+    expect(waitingLine(card, 'Read a.js')).toBe('write_file NOTES.md')
+    expect(waitingLine(null, 'Read a.js')).toBe('Read a.js')
+    expect(waitingLine({ tool: 'x', summary: 'a\nb' })).toBe('x a')
+  })
+  test('Steps and App pass the waiting card through', () => {
+    const steps = readFileSync(new URL('../astryx/Steps.tsx', import.meta.url), 'utf8')
+    const app = readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')
+    expect(steps).toContain('ask && card ? waitingLine(card)')
+    expect(app).toMatch(/<Steps [^\n]*card=\{ask && r === lastGroup \? waiting : null\}/)
+  })
+})
+
+test('a flisk-code link only brings readable text: no hidden characters, no leading command', () => {
+  expect(fromLink('Fix this\r\n> text ‮ and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
+  expect(fromLink(' /compact')).toBe('compact')
+  expect(fromLink('! rm -rf .')).toBe('rm -rf .')
+  expect(fromLink('a b')).toBe('a\nb')
+  expect(fromLink('x'.repeat(MESSAGE_LIMIT + 50)).length).toBe(MESSAGE_LIMIT)
+  expect(fromLink(undefined)).toBe('')
+})
+
+describe('WorkLine names the call waiting for approval', () => {
+  test('WorkLine names the call waiting for approval: visible and screen reader text', () => {
+    const [card] = approvalCards([{ id: 'a', call: { name: 'write_file', args: { path: 'NOTES.md' } }, expiresAt: 9 }], 1)
+    const text = liveLine([{ role: 'user', content: 'go' }], 1).text
+    expect(text).toMatch(/Thinking/)
+    const w = workText({ busy: true, ask: true, card, text })
+    expect(w.label).toBe('write_file NOTES.md')
+    expect(w.say).toBe('write_file NOTES.md')
+    expect(workText({ busy: true, ask: true, card, text: 'Read a.js' }).label).not.toContain('Read a.js')
+    expect(workText({ busy: true, ask: false, card, text }).label).toBe(text)
+    expect(workText({ busy: true, ask: true, card: null, text }).say).toBe(text)
   })
 })

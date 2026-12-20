@@ -14,7 +14,7 @@ cannot reach it.
 Drag the app to /Applications to keep it. `./mac/build.sh --release` builds a universal app (Apple Silicon and Intel)
 with flisk-code compiled in (no Bun needed) and zips it to `mac/build/Flisk-Code-macOS.zip`.
 
-Menu: Choose Project Folder (remembered), Provider settings (base URL, model, key file; the key file defaults to
+Menu: Choose Project Folder (remembered; the sidebar row Open Workspace opens the same chooser through the chooseProject message), Provider settings (base URL, model, key file; the key file defaults to
 `~/.flisk-code/key`, else `~/.flisk-code/openrouter-key`), Restart, Quit. Quitting stops the server.
 
 Claude (this computer) is off by default. To turn it on (ADR-125), pick one of its models in the model picker and
@@ -27,5 +27,8 @@ The terminal panel and one MCP server are off by default. Turn them on, then Res
 Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Application: ..." identity for
 `build.sh --release`, then run `mac/notarize.sh` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.
+
+Links: `flisk-code://new?q=<text>` opens New Task with the text in the message box. It is never sent by itself, since any
+page or app can open such a link. Flisk Browser uses it for "Fix in Flisk Code".
 
 App switcher: a Code | Browser pill in the title bar (⌘1, ⌘2, View menu). Browser activates or opens Flisk Browser (`si.flisk.browser`); if it is not installed a sheet links to its releases. It sits left, after the back and forward buttons, and drops the shortcut hints, then the labels, when the sidebar is narrow. Code uses the app icon; Browser the Flisk Browser app icon (`mac/resources/browser.svg`, pre-rendered to PNG).

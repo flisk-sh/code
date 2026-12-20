@@ -62,12 +62,42 @@ export function syncText(ahead, behind) {
 export const NOT_REPO_TEXT = 'Not a git repository'
 export const NOT_REPO_HINT = 'Changes are still tracked and can be undone'
 export const GIT_UNAVAILABLE_TEXT = 'Git status is unavailable'
+export const LFS_HINT = 'Git LFS filters run a program, so Flisk Code does not read git here. Git in a terminal still works.'
+export const REMOVE_HINT = 'Remove the setting, or use git in a terminal.'
 
-// Maps raw git stderr to short human text. Never returns the raw reason.
-export function friendlyGitError(reason) {
+export const REQUEST_FAILED_TEXT = 'Could not reach the Flisk Code app. Check that it is running, then press Refresh.'
+export const TOO_LARGE_TEXT = 'There are too many changes to show.'
+// Flisk Code's own sentences (packages/core/src/git-panel.ts), shown word for word. Matched in full, never by part.
+export const OWN_SENTENCES = new Set([
+  'This repository has no commits yet.',
+  'Open the repository root to see changes. This folder has no .git.',
+  'Open the repository root to see changes. git works on another folder here (core.worktree).',
+])
+
+// Maps raw git stderr to short human text. Never returns the raw reason. `kind: 'request'` means the request itself failed.
+export function friendlyGitError(reason, kind = 'git') {
+  if (kind === 'request') return { error: REQUEST_FAILED_TEXT, hint: '' }
+  const whole = text(reason).trim()
+  if (OWN_SENTENCES.has(whole)) return { error: whole, hint: '' }
+  if (/^(?:(?:status|diff|branch): )?output too large$/.test(whole)) return { error: TOO_LARGE_TEXT, hint: '' }
   const r = text(reason).toLowerCase()
   if (r.includes('not a git repository')) return { error: NOT_REPO_TEXT, hint: NOT_REPO_HINT }
   if (r.includes('dubious ownership') || r.includes('permission denied')) return { error: 'Git cannot read this folder', hint: '' }
+  // Flisk Code's own refusal (packages/core/src/git.ts): "refused: repo config sets a, b", maybe after a status:/diff:/branch:
+  // prefix. Keys are read from that sentence only, so a key inside a path is never named. Nothing else of the reason is shown.
+  const m = text(reason).trim().match(/^(?:(?:status|diff|branch): )?refused: repo config sets (.+)$/)
+  const keys = m ? m[1].split(', ') : []
+  if (keys.length && keys.every((k) => /^(?:\[[a-z][a-z0-9-]*\]|[a-z][a-z0-9-]*(?:\.[a-z0-9_-]+)+)$/i.test(k))) {
+    return {
+      error: `Git status is off: this repository sets ${keys.join(', ')}`,
+      hint: keys.some((k) => k.toLowerCase() === 'filter.lfs') ? LFS_HINT : REMOVE_HINT,
+    }
+  }
+  // A refusal naming a key with other characters: still said as a setting, without printing the key.
+  // Each key must still look like section.name (no leading path, one line), so a path is never taken for a key.
+  if (keys.length && keys.every((k) => /^[a-z][a-z0-9-]*\.[^\n\r]+$/i.test(k))) {
+    return { error: 'Git status is off: this repository sets a setting that Flisk Code does not run git with', hint: REMOVE_HINT }
+  }
   return { error: GIT_UNAVAILABLE_TEXT, hint: '' }
 }
 

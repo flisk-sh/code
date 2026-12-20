@@ -77,13 +77,19 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
     .map((t) => {
       const state = TASK_STATES.includes(t.state) ? t.state : 'idle'
       const updatedAt = Number(t.updatedAt) || 0
+      // What the last turn said about the goal (ADR-164), shown while nothing runs.
+      const goalSaid = state === 'idle' ? t.outcome : undefined
+      const saidLabel = goalSaid && { done: 'Goal done', 'not done': 'Not done', 'needs owner': 'Needs you' }[goalSaid.state]
       return {
         id: String(t.id),
         title: readableTitle(t.title || t.goal?.text) || 'Untitled task',
         state,
-        stateLabel: TASK_LABEL[state],
+        stateLabel: state === 'stopped' && t.failure ? `Stopped: ${t.failure}` : t.asked && !t.working ? `Waiting for you: ${t.asked}` : saidLabel ? `${saidLabel}${goalSaid.note && goalSaid.state !== 'done' ? `: ${goalSaid.note}` : ''}` : TASK_LABEL[state],
+        ...(saidLabel ? { outcome: saidLabel } : {}),
         active: t.id === activeId,
         working: t.working === true,
+        ...(t.failure ? { failure: String(t.failure) } : {}),
+        ...(t.asked ? { asked: String(t.asked) } : {}),
         waiting: t.waiting === true,
         archived: t.archived === true,
         pinned: t.pinned === true,
@@ -373,7 +379,7 @@ function tokensLabel(n) {
 // What the person asked after the first message of a task, newest last: the Goal card shows the last three (ADR-149).
 export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/\n*Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
 
-export function goalCard(goal, taskState = null, asks = []) {
+export function goalCard(goal, taskState = null, asks = [], failure = '', asked = '') {
   if (!goal) return null
   const items = goal.checklist ?? []
   const done = items.filter((i) => i.done).length
@@ -383,7 +389,9 @@ export function goalCard(goal, taskState = null, asks = []) {
   // A run that finished leaves the goal 'running'; the task being idle means nothing is working on it any more.
   // With steps still open the turn ended mid-work, mostly to ask the person: "Idle" read as "nothing left" (ADR-149).
   const settled = goal.state === 'running' && taskState === 'idle'
-  const known = settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  // A turn that failed for the machine (disk full, folder gone, limit) is not idle: say why (ADR-160).
+  // A step nobody answered for is waiting, whatever the goal says (ADR-167).
+  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''
@@ -459,7 +467,7 @@ export function stepGroups(calls) {
 const TOOL_NAME = /^(?:[a-z][a-z0-9]*(?:_+[A-Za-z0-9-]+)+|TaskStop|Workflow)$/
 const notice = (c) => c.status === 'complete' && !c.running && (c.name === 'Allowed' || (c.name === 'Skill' && / not loaded: /.test(c.target)) || (c.name === 'Other' && !TOOL_NAME.test(c.target.split(' ')[0])))
 const base = (path) => path.split('/').pop() || path
-const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', stopped: 'stopping', used: 'using' }
+const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', explored: 'exploring', stopped: 'stopping', used: 'using' }
 
 // One call, or one batch of subagents, in words: "edited a.js", and while it runs "editing a.js". Lower case.
 export function say(c, live = false) {
@@ -475,7 +483,7 @@ export function say(c, live = false) {
     : tool === 'Wrote' ? file('wrote')
     : tool === 'Updated' || tool === 'Edited' ? file('edited')
     : tool === 'Ran' ? 'ran a command'
-    : tool === 'Explored' ? `searched for ${truncate(arg, 40)}`
+    : tool === 'Explored' ? (arg === '.' ? 'explored the project' : `searched for ${truncate(arg, 40)}`)
     : tool === 'Skill' ? `loaded the ${arg.split(' ')[0]} skill`
     : tool === 'web_fetch' ? `fetched ${arg.replace(/^\w+:\/\//, '').split('/')[0] || 'a page'}`
     : tool === 'TaskStop' ? `stopped ${a}task`
@@ -488,7 +496,8 @@ export function say(c, live = false) {
 const cap = (t) => t.slice(0, 1).toUpperCase() + t.slice(1)
 
 // The one line a group of actions folds into: the first `limit` different things it did, in the order they began, and
-// "+N" for the rest. A group with an action still running speaks in the present. Notices are not counted.
+// "+N" for the rest. Several files written read as one count ("Wrote 3 files"). A group with an action still running
+// speaks in the present. Notices are not counted.
 export function groupLine(parts, limit = 2, live = false) {
   const said = new Map()
   let total = 0
@@ -496,12 +505,34 @@ export function groupLine(parts, limit = 2, live = false) {
     if (notice(p)) continue
     total++
     const t = say(p, live)
-    said.set(t, (said.get(t) ?? 0) + 1)
+    const verb = t.match(/^(wrote|edited|writing|editing) /)?.[1]
+    const e = said.get(verb ?? t) ?? { t, verb, n: 0, files: new Set() }
+    said.set(verb ?? t, e)
+    e.n++
+    if (verb) for (const f of String(p.target).split(', ')) e.files.add(f)
   }
-  const shown = [...said].slice(0, limit)
-  const rest = total - shown.reduce((n, [, k]) => n + k, 0)
-  const text = shown.map(([t, k]) => (k > 1 && /^(ran|running) a command$/.test(t) ? t.replace('a command', `${k} commands`) : t)).join(', ')
+  const shown = [...said.values()].slice(0, limit)
+  const rest = total - shown.reduce((n, e) => n + e.n, 0)
+  const text = shown.map((e) => (e.files.size > 1 ? `${e.verb} ${e.files.size} files` : e.n > 1 && /^(ran|running) a command$/.test(e.t) ? e.t.replace('a command', `${e.n} commands`) : e.t)).join(', ')
   return (text ? cap(text) : plural(parts.length, 'notice')) + (rest ? ` +${rest}` : '')
+}
+
+// The title of a group while a call waits for approval: the tool and its target, "write_file NOTES.md". Without a
+// waiting card, or one with nothing to name, the group keeps its usual line.
+export function waitingLine(card, fallback = '') {
+  if (!card?.tool) return fallback
+  const target = truncate(String(card.summary ?? '').split('\n')[0].trim(), 60)
+  return target ? `${card.tool} ${target}` : card.tool
+}
+
+// The two phrases of a turn's header line: `label` is drawn, `say` is read by a screen reader. While a call waits for
+// approval (`ask` and its `card`) both name that call, never Thinking or a finished step; else the live line `text`.
+export function workText({ busy = false, ask = false, card = null, text = '' } = {}) {
+  if (busy && ask && card?.tool) {
+    const line = waitingLine(card)
+    return { label: line, say: line }
+  }
+  return { label: text, say: text }
 }
 
 // What needs the person, counted from calls (toolCalls output) and subagent rows. Header, group lines and the
@@ -752,3 +783,6 @@ export const resetsLong = (sec) => {
   const text = new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US' ? `${t.toLocaleDateString([], day)}, ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : t.toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' })
   return `Resets ${text.replace(/[\u202f\u00a0]/g, ' ')}`
 }
+
+// A closed sidebar is still a 48px strip, so its right edge is about 55, not 0; the open one is at least 220 wide.
+export const sidebarClosed = (right) => right < 120

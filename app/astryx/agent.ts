@@ -2,13 +2,14 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
+import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
 import { describeError } from '../web/dom.js'
 import { startNewTask } from '../web/task-start.js'
+import { startMode } from './default-mode'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue } from './queue'
 
 const REFRESH_MS = 3000
@@ -21,7 +22,38 @@ const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-o
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
 // Its web view shows no leave-page prompt, so the app is told while messages wait, and asks itself (ADR-142).
+const nativeChooser = (window as any).webkit?.messageHandlers?.chooseProject
+// Only the Mac app has a folder chooser (its menu's Choose Project Folder); a plain browser tab gets no row.
+export const chooseFolder = nativeChooser ? () => nativeChooser.postMessage('') : null
 const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
+// The Mac app fits its Code | Browser switch before the sidebar's right edge, so it is told where that is (0: no sidebar).
+const nativeSidebar = (window as any).webkit?.messageHandlers?.sidebar
+if (nativeSidebar) {
+  // fl-native marks the Mac app; fl-native-closed adds the title's offset past the native switcher while the sidebar is closed.
+  document.documentElement.classList.add('fl-native')
+  let sent = -1
+  let queued = false
+  const report = () => {
+    queued = false
+    const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1
+    const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
+    const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
+    document.documentElement.classList.toggle('fl-native-closed', sidebarClosed(right))
+    if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
+  }
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(report) } }
+  const resizes = new ResizeObserver(soon)
+  resizes.observe(document.documentElement)
+  // A resize or a toggle moves the sidebar without moving the page: watch its own box and the page's markup.
+  new MutationObserver(() => {
+    const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
+    if (side) resizes.observe(side)
+    soon()
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-collapsed', 'aria-expanded'] })
+  window.addEventListener('resize', soon)
+  window.addEventListener('load', soon)
+  soon()
+}
 
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
 export async function exchangeLaunchToken() {
@@ -94,6 +126,19 @@ export function useAgent() {
   const pickWorkIn = useCallback((v) => { setWorkIn(v); try { localStorage.setItem('fl-work-in', v) } catch { /* not remembered */ } }, [])
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
   const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
+  // The saved default mode (Settings). A new task starts on it; a pick in the menu changes only that task.
+  const [defaultMode, setDefaultMode] = useState('ask')
+  const defaultRef = useRef('ask')
+  // Set while the saved default is Autopilot or Babysit and its confirmation is still owed: asked before the first task is made.
+  const owedRef = useRef(false)
+  const pickedRef = useRef(false)
+  const startOn = useCallback((saved, on) => {
+    const start = startMode(saved, on)
+    defaultRef.current = start.value
+    owedRef.current = start.confirm
+    pickedRef.current = false
+    setNewMode(start.mode)
+  }, [])
   // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
   const [confirming, setConfirming] = useState(null)
   const confirmRef = useRef(null)
@@ -186,7 +231,7 @@ export function useAgent() {
     } catch (err) {
       if (!lostServer(err)) return setNotice(describeError(err))
       setLost(lostServerMessage(err, !!openApprovals))
-      setNewMode('ask')
+      startOn(defaultRef.current, false)
       confirmRef.current = null
       setConfirming(null)
     } finally {
@@ -203,12 +248,18 @@ export function useAgent() {
       refresh()
       return undefined
     }
-    // A failure here shows on the refresh that follows, with the mode the server really holds.
-    resetModes(fetchImpl).catch(() => null).then(refresh)
+    refresh()
     ;(async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
-        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
+        if (r?.ok) {
+          setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
+          const saved = startMode(r.body?.defaultMode, false).value
+          const on = await autopilotState(fetchImpl).then((v) => v === 'on', () => false)
+          setDefaultMode(saved)
+          if (!pickedRef.current) startOn(saved, on)
+          else defaultRef.current = saved
+        }
       } catch {
         /* keep defaults */
       }
@@ -241,11 +292,15 @@ export function useAgent() {
     }
   }, [])
 
+  // A person who leaves for a mode that does not use Autopilot stops waiting for its confirmation.
+  const dropConfirm = useCallback(() => { confirmRef.current = null; setConfirming(null) }, [])
+
   // Co-pilot applies at once, to a running turn too. Autopilot waits for one confirmation per launch (ADR-126).
   const setMode = useCallback(
     async (value) => {
       const id = activeRef.current
       if (DEMO) return setNewMode(value)
+      if (!id) { pickedRef.current = true; owedRef.current = false }
       try {
         setNotice('')
         confirmRef.current = null
@@ -302,12 +357,21 @@ export function useAgent() {
     (text, images) => {
       if (DEMO) return Promise.resolve(false)
       let made = null
+      return (async () => {
+      let use = newMode
+      // A saved Autopilot or Babysit default still needs its one confirmation per launch: ask it before the task is made.
+      if (owedRef.current && !pickedRef.current && text.trim() !== '') {
+        await setMode('autopilot')
+        // setMode keeps a failed request to itself, so the confirmation is read again: nothing but "on" goes on.
+        if (confirmRef.current || (await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false
+        use = 'autopilot'
+      }
       return startNewTask(text, {
         // Autopilot is picked per task, never carried to the next one.
-        create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
+        create: (goal) => createTask(fetchImpl, { text: goal, mode: use, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
           made = String(t.id)
           setMade(made)
-          setNewMode('ask')
+          autopilotState(fetchImpl).then((v) => v === 'on', () => false).then((on) => startOn(defaultRef.current, on))
           setNotice('', null)
           return t
         }),
@@ -321,8 +385,9 @@ export function useAgent() {
         onDone: refresh,
         onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
       })
+      })()
     },
-    [effort, newMode, refresh, select, postToTask, workIn, status.gitRepo],
+    [effort, newMode, setMode, startOn, refresh, select, postToTask, workIn, status.gitRepo],
   )
 
   // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.
@@ -542,7 +607,7 @@ export function useAgent() {
     // The goal's own token count is never set; the task's reported usage is the real number (ADR-145).
     const u = active?.usage
     const total = u ? u.input + u.output : 0
-    return goalCard(active?.goal && total > 0 ? { ...active.goal, tokens: total } : active?.goal, active?.state, followUps(said))
+    return goalCard(active?.goal && total > 0 ? { ...active.goal, tokens: total } : active?.goal, active?.state, followUps(said), active?.failure, active?.asked)
   }, [active?.goal, active?.state, active?.usage, said])
   const doc = useMemo(
     () => (DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, said)),
@@ -588,7 +653,9 @@ export function useAgent() {
       removeQueued,
       mode,
       setMode,
+      dropConfirm,
       confirming: confirming !== null,
+      defaultMode,
       refreshStatus,
       effort,
       setEffort,
@@ -612,6 +679,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

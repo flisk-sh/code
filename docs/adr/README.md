@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0156
+# ADR index: ADR-0101 to ADR-0169
 
 Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-12. The ADR files themselves are not edited by this index.
 
@@ -60,3 +60,16 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0154 | Claude acts on short replies and reads its own saved output | Accepted | [0154-claude-acts-on-short-replies-and-reads-its-saved-output.md](0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) |
 | 0155 | The production line cap goes from 16500 to 17000 | Accepted | [0155-prod-loc-cap-17000.md](0155-prod-loc-cap-17000.md) |
 | 0156 | Babysit PRs watches a task's own pull requests and starts fix turns until they are green | Accepted | [0156-babysit-prs.md](0156-babysit-prs.md) |
+| 0157 | The production line cap goes from 17000 to 17250 | Accepted | [0157-prod-loc-cap-17250.md](0157-prod-loc-cap-17250.md) |
+| 0158 | Factory takes a goal to merged pull requests behind gates the app checks, and the line cap goes to 19500 | Accepted | [0158-factory.md](0158-factory.md) |
+| 0159 | The workflow cap goes from 1 to 2 | Accepted | [0159-workflow-cap-2.md](0159-workflow-cap-2.md) |
+| 0160 | A turn that failed for the machine is "stopped", not "idle", and a gone worktree folder comes back | Proposed | [0160-a-failed-turn-is-stopped-not-idle.md](0160-a-failed-turn-is-stopped-not-idle.md) |
+| 0161 | A task whose own background command is still running is not ended after the follow-up window | Proposed | [0161-a-task-with-its-own-background-command-is-not-ended.md](0161-a-task-with-its-own-background-command-is-not-ended.md) |
+| 0162 | A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk | Proposed | [0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md](0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) |
+| 0163 | Autopilot and each task's mode survive a restart or crash | Accepted | [0163-autopilot-survives-restart.md](0163-autopilot-survives-restart.md) |
+| 0164 | A turn ends with a GOAL line, saved as the task outcome | Proposed | [0164-a-turn-says-whether-the-goal-was-reached.md](0164-a-turn-says-whether-the-goal-was-reached.md) |
+| 0165 | A resumed session may report a lost background command before its prompt hook | Proposed | [0165-a-resumed-session-may-report-before-its-hook.md](0165-a-resumed-session-may-report-before-its-hook.md) |
+| 0166 | Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once | Proposed | [0166-per-turn-usage-and-token-ceilings.md](0166-per-turn-usage-and-token-ceilings.md) |
+| 0167 | A task whose approval card expired is waiting for you, and the next message asks that step again | Proposed | [0167-an-expired-approval-card-waits-for-the-person.md](0167-an-expired-approval-card-waits-for-the-person.md) |
+| 0168 | A chat task can ask with options: an `ask` block at the end of a message becomes a card | Proposed | [0168-chat-ask-block-becomes-a-question-card.md](0168-chat-ask-block-becomes-a-question-card.md) |
+| 0169 | The production line cap goes from 19500 to 21000 | Accepted by the owner | [0169-prod-loc-cap-21000.md](0169-prod-loc-cap-21000.md) |

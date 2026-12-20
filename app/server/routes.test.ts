@@ -3,12 +3,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
+// @ts-ignore plain JavaScript
+import { readableTitle } from '../web/model.js'
 import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -22,9 +24,16 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, project: expect.any(String), gitRepo: expect.any(Boolean) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
+test('default mode: PUT saves it, status serves it, an unknown value is 400', async () => {
+  expect((await call('/api/settings', 'PUT', { defaultMode: 'yolo' })).status).toBe(400)
+  expect((await call('/api/settings', 'PUT', { defaultMode: 'factory-co' })).status).toBe(200)
+  expect(((await (await call('/api/status', 'GET')).json()) as { defaultMode: string }).defaultMode).toBe('factory-co')
+  await call('/api/settings', 'PUT', { defaultMode: 'ask' })
+})
+
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
   const put = await call('/api/key', 'PUT', { key: 'fi-secret123456' })
   expect(await put.text()).not.toContain('secret')
@@ -584,6 +593,22 @@ test('the file log redacts secrets, is private, and rotates at the limit', async
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('a message or a mode change to a task of an ended Factory run is refused with 409 (#537)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-ended-'))
+  mkdirSync(join(dir, 'factory'))
+  writeFileSync(join(dir, 'factory', 'r1.json'), JSON.stringify({ id: 'r1', state: 'done', goal: 'g', planTask: 'plan-1', items: [{ id: 'i1', task: 'item-1', state: 'done', deps: [], files: [], predicates: [] }], journal: [] }))
+  const e = start(0, { keyPath, fetch: fakeFetch, dataDir: dir })
+  try {
+    const say = 'This Factory run has ended, so its task takes no more messages. Start a new goal to do more.'
+    for (const task of ['plan-1', 'item-1']) {
+      const m = await fetch(`${e.url}/api/tasks/${task}/messages`, { method: 'POST', headers: { authorization: `Bearer ${e.token}`, 'content-type': 'application/json', origin: e.url }, body: JSON.stringify({ content: 'hi' }) })
+      expect([m.status, ((await m.json()) as any).error]).toEqual([409, say])
+      const c = await fetch(`${e.url}/api/tasks/${task}/mode`, { method: 'POST', headers: { authorization: `Bearer ${e.token}`, 'content-type': 'application/json', origin: e.url }, body: JSON.stringify({ mode: 'autopilot' }) })
+      expect([c.status, ((await c.json()) as any).error]).toEqual([409, say])
+    }
+  } finally { e.server.stop(true) }
+})
+
 describe('the agent key (ADR-153)', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'fcr-api-'))
   const a = start(0, { keyPath, fetch: fakeFetch, dataDir, agentApi: true })
@@ -599,7 +624,9 @@ describe('the agent key (ADR-153)', () => {
     expect(made.mode).toBe('ask')
     expect(((await (await drive('/api/tasks')).json()) as any).tasks.map((t: any) => t.id)).toContain(made.id)
     expect((await drive(`/api/tasks/${made.id}/messages`)).status).toBe(200)
-    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST']]) {
+    expect(((await (await drive(`/api/tasks/${made.id}`)).json()) as any).id).toBe(made.id)
+    expect((await drive('/api/tasks/nope')).status).toBe(404)
+    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
       expect([path, (await drive(path, method, method === 'GET' ? undefined : {})).status]).toEqual([path, 403])
     }
     // A page cannot use it: it would send an Origin.
@@ -612,8 +639,26 @@ describe('the agent key (ADR-153)', () => {
     const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
     const ask = async (id: number, method: string, params = {}) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); return (await lines.next()).value }
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
-    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'list_tasks', 'stop_task', 'babysit_add', 'babysit_list', 'babysit_status'])
+    expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task', 'factory_propose', 'factory_status', 'babysit_add', 'babysit_list', 'babysit_status'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
+    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
+    const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
+    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'x'.repeat(3000) })
+    let waited = ''
+    const tool = async (id: number, name: string, args: object) => (await ask(id, 'tools/call', { name, arguments: { id: made.id, ...args } })).result.content[0].text as string
+    expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false, dir: expect.any(String) })
+    expect((await tool(5, 'read_task', {})).match(/x+/)![0]).toHaveLength(2000)
+    expect((await tool(6, 'read_task', { full: true })).match(/x+/)![0]).toHaveLength(3000)
+    expect(await tool(7, 'wait_task', { timeoutSec: 0.2 })).toContain('timed out')
+    // A task that changes while wait_task waits (a new message, then working to idle) ends the wait before its timeout.
+    const t0 = Date.now()
+    ask(9, 'tools/call', { name: 'wait_task', arguments: { id: made.id, timeoutSec: 30 } }).then((r: any) => { waited = r.result.content[0].text })
+    await Bun.sleep(300)
+    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'again' })
+    for (let i = 0; i < 100 && !waited; i++) await Bun.sleep(100)
+    expect(waited).toContain('changed')
+    expect(Date.now() - t0).toBeLessThan(10_000)
+    expect(await tool(10, 'task_status', { id: 'nope' })).toContain('no task nope')
     mcp.kill()
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)
@@ -625,6 +670,12 @@ test('list_tasks and read_task show the pull requests Flisk Code linked to a tas
   const t = { id: 't1', title: 'fix the badge', pullRequests: [{ url: 'https://github.com/o/r/pull/860', number: 860, state: 'open' }, { url: 'https://github.com/o/r/pull/9' }] }
   expect(mcpPrs(t)).toBe('https://github.com/o/r/pull/860 (open) https://github.com/o/r/pull/9')
   expect(mcpLine(t)).toBe('t1  idle  fix the badge  PR https://github.com/o/r/pull/860 (open) https://github.com/o/r/pull/9')
+})
+
+test('list_tasks and read_task say whether the task reached its goal (ADR-164)', () => {
+  expect(mcpLine({ id: 't3', title: 'x', outcome: { state: 'needs owner', note: 'approve the merge' } })).toBe('t3  idle, goal needs owner: approve the merge  x')
+  expect(mcpLine({ id: 't3', title: 'x', outcome: { state: 'done', note: '' } })).toBe('t3  idle, goal done  x')
+  expect(mcpLine({ id: 't3', title: 'x', working: true, outcome: { state: 'done', note: '' } })).toBe('t3  working  x')
 })
 
 test('a task without pull requests, or with junk in the list, adds nothing', () => {
@@ -660,4 +711,92 @@ test('a planned or fixing watch is not called ended; status prefers the live, ne
   expect(() => mcpBabysitBody({ task: 't9', days: '3' })).toThrow('days must be 1, 3 or 7')
   expect(() => mcpBabysitBody({ task: 't9', urls: w.url })).toThrow('urls must be a non-empty list of pull request links')
   expect(() => mcpBabysitBody({ task: 't9', urls: [] })).toThrow('urls must be a non-empty list')
+})
+
+test('list_tasks names a task as the sidebar does and says when its turn did not finish', () => {
+  const text = 'https://github.com/flisk-sh/code/actions/runs/123456789012/job/98765432101234567890 failed again, find out why it did'
+  expect(mcpLine({ id: 't', goal: { text }, ended: 'halted' })).toBe(`t  halted  ${readableTitle(text)}`)
+  // A turn that failed for the machine is not idle: the agent API says why (ADR-160).
+  expect(mcpLine({ id: 't', goal: { text }, ended: 'halted', failure: 'disk full' })).toBe(`t  stopped: disk full  ${readableTitle(text)}`)
+})
+
+test('/loop makes one routine per prompt, only once a message was accepted, and the thread shows what was typed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-loop-'))
+  const sent: string[] = []
+  const model = (async (_u: any, init: any) => { sent.push(init.body); return Response.json({ model: 'm', choices: [{ message: { content: 'ok' } }] }) }) as unknown as typeof fetch
+  const file = join(dir, 'key')
+  const app = start(0, { keyPath: file, fetch: model, dataDir: join(dir, 'data'), projectRoot: dir })
+  const api = async (path: string, method = 'GET', body?: unknown) => (await (await fetch(app.url + path, { method, headers: { authorization: `Bearer ${app.token}`, 'content-type': 'application/json', origin: app.url }, body: body ? JSON.stringify(body) : undefined })).json()) as any
+  const { id } = await api('/api/tasks', 'POST', { goal: { text: 'loop', budget: { unit: 'steps', ceiling: 5 } } })
+  const typed = '/loop 10m check the build'
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  expect((await api('/api/routines')).routines).toHaveLength(0) // no key: nothing was sent
+  saveKey(file, 'fi-secret123456')
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: typed })
+  expect((await api('/api/routines')).routines).toHaveLength(1)
+  expect((await api(`/api/tasks/${id}/messages`)).messages.filter((m: any) => m.role === 'user').map((m: any) => m.content)).toEqual([typed, typed])
+  expect(sent[0]).toContain('made a routine')
+  // A typed /loop for the same task takes the new interval and turns a paused routine on; no key takes that back.
+  const [made] = (await api('/api/routines')).routines
+  await api(`/api/routines/${made.id}`, 'POST', { enabled: false })
+  await api(`/api/tasks/${id}/messages`, 'POST', { content: '/loop 5m check the build' })
+  const after = (await api('/api/routines')).routines
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ enabled: true, schedule: { every: 'minutes', interval: 5 } })
+  expect(sent.at(-1)).toContain('it now runs every 5 minutes')
+  app.server.stop(true)
+  app.approval.server.stop(true)
+  await app.shutdown()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('send_message throws when the server refuses the message (a working task), and says Sent only when it was taken (#207)', async () => {
+  const busy = (async () => { throw new Error('POST /api/tasks/t1/messages: 409 {"error":"This task is still working. Wait for it, or press Stop.","code":"busy"}') }) as any
+  await expect(mcpSendMessage('t1', 'hi', busy, 50)).rejects.toThrow(/Not sent: task t1 is still working/)
+  const gone = (async () => { throw new Error('POST /api/tasks/nope/messages: 404 {"error":"unknown task"}') }) as any
+  await expect(mcpSendMessage('nope', 'hi', gone, 50)).rejects.toThrow(/Not sent: .*404/)
+  // The turn runs long: the POST is still open after the grace, which is a message taken.
+  const running = (() => new Promise(() => {})) as any
+  expect(await mcpSendMessage('t1', 'hi', running, 50)).toStartWith('Sent.')
+})
+
+// End to end for #207: a real server with a turn in flight, and the real MCP code path (no mocked POST).
+test('send_message to a task whose turn is running throws "Not sent" and the message is not in the transcript (#207)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-e2e-'))
+  saveKey(join(dir, 'key'), 'fi-secret123456')
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const slowFetch = (async () => { await gate; return Response.json({ model: 'm', choices: [{ message: { content: 'done' } }] }) }) as unknown as typeof fetch
+  const p = start(0, { keyPath: join(dir, 'key'), fetch: slowFetch, dataDir: dir, agentApi: true })
+  const key = JSON.parse(readFileSync(join(dir, 'agent-api.json'), 'utf8')) as { url: string; token: string }
+  const api = (path: string, method = 'GET', body?: unknown) => fetch(p.url + path, { method, headers: { authorization: `Bearer ${key.token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  try {
+    const made = await (await api('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
+    const first = api(`/api/tasks/${made.id}/messages`, 'POST', { content: 'first' })
+    for (let i = 0; i < 50 && !((await (await api(`/api/tasks/${made.id}`)).json()) as any).working; i++) await Bun.sleep(50)
+    expect(((await (await api(`/api/tasks/${made.id}`)).json()) as any).working).toBe(true)
+    // The MCP's own `call` reads the key file named at import time (the person's real one), so the POST goes to this server by hand.
+    const post = (async (method: string, path: string, body?: unknown) => {
+      const res = await api(path, method, body)
+      const text = await res.text()
+      if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 300)}`)
+      return text ? JSON.parse(text) : {}
+    }) as any
+    await expect(mcpSendMessage(made.id, 'second', post)).rejects.toThrow(/Not sent: task .* is still working/)
+    const rows = ((await (await api(`/api/tasks/${made.id}/messages`)).json()) as any).messages.map((m: any) => m.content)
+    expect(rows).toContain('first')
+    expect(rows).not.toContain('second')
+    release()
+    await first
+  } finally {
+    release()
+    await p.shutdown()
+  }
+}, 20_000)
+
+test('read_task says what each turn used, and passes on the warning (ADR-166)', () => {
+  const turns = [{ steps: 3, input: 1000, output: 200, cacheRead: 2_000_000, cacheWrite: 0 }]
+  expect(mcpUsage({ usage: turns[0], turns, tokenWarning: 'This task passed 1M tokens.' })).toBe('usage: 2.0M tokens in all\n  turn: 3 steps, 2.0M tokens (input 1.0K, output 200, cache read 2.0M, cache write 0)\nWARNING: This task passed 1M tokens.')
+  expect(mcpUsage({})).toBe('')
 })

@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { line as mcpLine } from '../../bin/flisk-code-mcp.ts'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload } from './agent-runtime'
@@ -7,6 +8,9 @@ import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
+import { toolLine } from '../../packages/core/src/claude-code'
+import { turnEnd } from './index'
+import { taskGit } from '../../packages/core/src/task-git'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
@@ -235,6 +239,49 @@ describe('/api/tasks/:id/messages', () => {
     fail = false
     await call('/api/tasks/task-1/messages', 'POST', { content: 'go on' })
     expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(2)
+  })
+
+  test('a turn refused for a nearly full disk is stopped with the free space (ADR-162)', async () => {
+    const err = Object.assign(new Error('claude-local: x'), { name: 'AgentError', hint: 'The disk is almost full (122 MB free), so this turn did not start. Free some space, then send your message again.' })
+    const { call } = setup({ runTurn: async () => { throw err } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(await res.json()).toMatchObject({ code: 'disk-full', error: expect.stringContaining('almost full (122 MB free)') })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ working: false, failure: 'disk almost full, 122 MB free', ended: 'halted' })
+  })
+
+  test('a turn that failed for the machine says why in the task summary, until the next turn starts (ADR-160)', async () => {
+    let err: unknown = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    let ok = false
+    const { call } = setup({ runTurn: async () => { if (!ok) throw err } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(res.status).toBe(502)
+    expect(await res.json()).toMatchObject({ code: 'disk-full', error: expect.stringContaining('disk is full') })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ working: false, failure: 'disk full', ended: 'halted' })
+    expect((await (await call('/api/tasks')).json()).tasks[0]).toMatchObject({ failure: 'disk full' })
+    const hint = (hint: string) => Object.assign(new Error(`claude-local: ${hint}`), { name: 'AgentError', hint })
+    err = hint('The worktree folder of this task is gone (/x/y) and its branch claude/a-b-123456 is gone too, so there is nothing to restore. Delete this task.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('worktree folder gone')
+    err = hint('Your Claude limit is used up. It resets at Sat 1:00 PM. Nothing was started. Your message is kept and goes with the next one you send.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('Claude limit used up, resets Sat 1:00 PM')
+    err = hint('Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off.')
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBe('approval hooks not loaded')
+    ok = true
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'fine' })
+    expect((await (await call('/api/tasks/task-1')).json()).failure).toBeUndefined()
+  })
+
+  test('the failure comes from the session, so a task restored after a restart is stopped, not idle (ADR-160)', async () => {
+    const saved: (string | undefined)[] = []
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { meta: () => ({ archived: false, failure: 'disk full' }), setFailure: (f?: string) => { saved.push(f) } }), runTurn: async () => { throw new Error('x') } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ failure: 'disk full' })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect(saved).toEqual([undefined, 'turn failed'])
   })
 
   test('POST rejects empty or non-string content', async () => {
@@ -718,13 +765,13 @@ describe('babysit (ADR-156)', () => {
       expect(assess(pr(), []).verdict).toBe('green')
       expect(assess(pr({ checks: [run('a', 'SUCCESS'), run('b', 'SKIPPED'), run('c', 'NEUTRAL'), { name: 's', state: 'SUCCESS' }] }), [])).toMatchObject({ verdict: 'green', problems: [] })
     })
-    test('FAILURE, TIMED_OUT, STARTUP_FAILURE and ERROR fail; CANCELLED does not', () => {
+    test('FAILURE, TIMED_OUT, STARTUP_FAILURE and ERROR fail; CANCELLED waits and is never green', () => {
       for (const c of ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR']) {
         const a = assess(pr({ checks: [run('build', c)] }), [])
         expect(a.verdict).toBe('fix')
         expect(a.problems.join()).toContain('build')
       }
-      expect(assess(pr({ checks: [run('build', 'CANCELLED')] }), []).verdict).toBe('green')
+      expect(assess(pr({ checks: [run('build', 'CANCELLED')] }), []).verdict).toBe('pending')
       expect(assess(pr({ checks: [{ name: 'ci/x', state: 'FAILURE' }] }), []).verdict).toBe('fix')
       expect(assess(pr({ checks: [{ name: 'ci/x', state: 'ERROR' }] }), []).verdict).toBe('fix')
     })
@@ -949,6 +996,17 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
+  test('a fix turn cut off by a rate limit is not counted as a fix', async () => {
+    const t = babysit({ [URL1]: pr({ checks: [{ name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }] }), [URL2]: null })
+    t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
+    const [id] = await t.started()
+    t.state.fix = { done: Promise.resolve({ error: 'The model provider is rate limiting this key', retry: true }) }
+    await t.tick()
+    await Bun.sleep(0)
+    expect(await t.get(id!)).toMatchObject({ state: 'waiting', fixes: 0, seen: [] })
+    t.done()
+  })
+
   test('a fix turn the task did not accept (busy, no key) is retried, not counted or marked as handed over', async () => {
     const t = babysit({ [URL1]: pr({ mergeable: 'CONFLICTING' }) })
     t.state.open.t1 = [{ url: URL1, state: 'open' as const }]
@@ -1003,14 +1061,13 @@ describe('babysit (ADR-156)', () => {
     t.done()
   })
 
-  test('green and done watches do not count or block; proposing again replaces them', async () => {
+  test('a green watch is still watched, so proposing again returns it; a done one is replaced', async () => {
     const t = babysit()
     const [a] = await t.started()
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'green' })
     const again = await t.propose({ task: 't1', urls: [URL1] })
-    expect(again.body.watches[0]).toMatchObject({ state: 'planned' })
-    expect(again.body.watches[0].id).not.toBe(a)
+    expect(again.body.watches[0]).toMatchObject({ id: a, state: 'green' })
     expect((await t.call('/api/babysit')).body.watches.filter((w: any) => w.url === URL1)).toHaveLength(1)
     t.done()
   })
@@ -1064,6 +1121,16 @@ describe('babysit (ADR-156)', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  test('the agent key never sets a mode: not when it creates a task, nor with a message (ADR-153)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentapi-'))
+    const api = agentApi(dir, 7777, { token: 'tok' })
+    for (const path of ['/api/tasks', '/api/tasks/abc/messages']) {
+      const sent = await api.copilot(new Request(`http://127.0.0.1:7777${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'go', mode: 'autopilot' }) }))
+      expect(await sent.json()).toEqual(path === '/api/tasks' ? { content: 'go', mode: 'ask' } : { content: 'go' })
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test('parseView reads check runs and status contexts, a missing author or line, and a next page', () => {
     const data = { data: { repository: { pullRequest: { state: 'OPEN', headRefOid: 'h', headRefName: 'b', baseRefName: 'main', mergeable: 'MERGEABLE', createdAt: '2026-12-12T08:00:00Z', title: 'T',
       commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }, { __typename: 'StatusContext', context: 'ci/x', state: 'PENDING' }] } } } }] },
@@ -1075,17 +1142,23 @@ describe('babysit (ADR-156)', () => {
     expect(parseView(null)).toBeNull()
   })
 
-  test('merged and closed end the watch, green stops it, a time limit ends it', async () => {
+  test('merged and closed end the watch, green is watched again later, a time limit ends it', async () => {
     const t = babysit()
     const [a, b] = await t.started()
     t.prs[URL1] = pr({ state: 'MERGED' })
     await t.tick()
     expect(await t.get(a)).toMatchObject({ state: 'done', why: 'merged', next: null })
-    expect(await t.get(b)).toMatchObject({ state: 'green', next: null })
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    expect((await t.get(b)).next).not.toBeNull()
     t.views.length = 0
     t.clock.t += 600 * MIN
     await t.tick()
-    expect(t.views).toEqual([])
+    expect(t.views).toHaveLength(1)
+    expect(await t.get(b)).toMatchObject({ state: 'green' })
+    t.prs[URL2] = pr({ state: 'MERGED' })
+    t.clock.t += 61 * MIN
+    await t.tick()
+    expect(await t.get(b)).toMatchObject({ state: 'done', why: 'merged', next: null })
     const c = babysit({ [URL1]: pr({ checks: [{ name: 'a', status: 'QUEUED' }] }) })
     c.state.open.t1 = [{ url: URL1, state: 'open' as const }]
     const [id] = await c.started()
@@ -1160,7 +1233,11 @@ describe('task worktrees in the routes', () => {
     expect((await call('/api/tasks', 'POST', { goal: goalBody, workIn: 'elsewhere' })).status).toBe(400)
     const failing = setup({ newWorktree: async () => { throw new Error('fatal: not a git repository') }, openSession: (id, _m, _g, wt, note) => { opened.push([wt, note]); return fakeSession(id) } })
     expect((await failing.call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })).status).toBe(201)
-    expect(String(opened.at(-1)![1])).toContain('works in the project folder')
+    expect(String(opened.at(-1)![1])).toContain('SHARED project folder')
+    const named = setup({ newWorktree: async () => { throw Object.assign(new Error('fatal: could not fetch'), { branch: 'feat/x' }) }, openSession: (id) => fakeSession(id) })
+    const res = await (await named.call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })).json()
+    expect(res.worktreeError).toContain('fatal: could not fetch')
+    expect(res.worktreeError).toContain('feat/x')
   })
 
   test('deleting a task asks before it removes a worktree with uncommitted files, and then removes it', async () => {
@@ -1184,6 +1261,14 @@ describe('task worktrees in the routes', () => {
     expect((await call('/api/tasks/task-2/open-folder', 'POST', {})).status).toBe(200)
     expect(opened).toEqual([tmpdir()])
   })
+
+  test('the summary shows the folder, the last stop and the worktree error, and one task can be read alone', async () => {
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { workRoot: () => (id === 'task-2' ? tmpdir() : undefined), stopReason: () => 'stopped', worktreeError: () => 'gone' }) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(await (await call('/api/tasks/task-2')).json()).toMatchObject({ id: 'task-2', dir: tmpdir(), lastStop: 'stopped', worktreeError: 'gone' })
+    expect((await call('/api/tasks/nope')).status).toBe(404)
+  })
 })
 
 describe('pull requests in the task summary', () => {
@@ -1201,11 +1286,12 @@ describe('pull requests in the task summary', () => {
   const list = async (call: ReturnType<typeof setup>['call']) => ((await (await call('/api/tasks')).json()) as { tasks: { pullRequests?: { url: string; state?: string }[] }[] }).tasks[0]
   afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
-  test('finds the pull requests of the branch and of links the task printed, with their state', async () => {
-    const { dir, bin } = repo('feat', `case "$2" in list) [ "$4" = feat ] && echo '[{"url":"https://github.com/o/r/pull/5","number":5,"state":"OPEN","title":"T"}]' ;; view) echo '{"url":"'$3'","number":9,"state":"MERGED","title":"U"}' ;; esac`)
+  test('finds the pull requests of a branch the task made and of the ones it opened, with their state', async () => {
+    const { dir, bin } = repo('main', `case "$2" in list) [ "$4" = feat ] && echo '[{"url":"https://github.com/o/r/pull/5","number":5,"state":"OPEN","title":"T"}]' ;; view) echo '{"url":"'$3'","number":9,"state":"MERGED","title":"U"}' ;; esac`)
     const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
     const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
-    sessions.get(made.id)!.append({ role: 'tool', content: 'created https://github.com/o/r/pull/9 and see https://github.com/o/r/pull/9.' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran git switch -c feat' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran gh pr create --fill', detail: 'https://github.com/o/r/pull/9' })
     await call('/api/tasks')
     await settle()
     await call('/api/tasks') // the page asks again every few seconds: the branch is known now
@@ -1213,6 +1299,37 @@ describe('pull requests in the task summary', () => {
     const t = await list(call)
     expect(t.pullRequests?.map((p) => [p.url, p.state])).toEqual([['https://github.com/o/r/pull/5', 'open'], ['https://github.com/o/r/pull/9', 'merged']])
     expect(t.pullRequests?.map((p) => (p as { branch?: string }).branch)).toEqual(['feat', undefined]) // says which branch it looked up
+  })
+
+  // The incident: a task read an ADR full of PR links while the shared checkout sat on another task's branch.
+  test('ratchet: links the task only read or mentioned, and the shared checkout\'s branch, are not the task\'s pull requests', async () => {
+    const { dir, bin } = repo('fix/someone-else', `case "$2" in list) echo '[{"url":"https://github.com/o/r/pull/1","state":"OPEN"}]' ;; esac`)
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    const url = (n: number) => `https://github.com/o/r/pull/${n}`
+    for (const row of [
+      { role: 'tool' as const, content: 'Ran cat docs/adr.md', detail: `[#165](${url(165)}) [#2840](${url(2840)})` },
+      { role: 'tool' as const, content: 'Ran gh pr list', detail: url(2) },
+      { role: 'tool' as const, content: 'Ran grep -r "gh pr create" docs', detail: url(3) },
+      { role: 'tool' as const, content: 'Not done: Bash gh pr create (denied)', detail: url(4) },
+      { role: 'assistant' as const, content: `Related: ${url(5)}` },
+    ]) sessions.get(made.id)!.append(row)
+    for (let i = 0; i < 2; i++) { await call('/api/tasks'); await settle() }
+    const t = (await list(call)) as { pullRequests?: unknown; madeBranch?: string }
+    expect([t.pullRequests, t.madeBranch]).toEqual([undefined, undefined])
+  })
+
+  test('the branch a task made is found, also past the 200 characters a command line is cut to', async () => {
+    const { dir, bin } = repo('main', 'true')
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    const command = `echo ${'x'.repeat(300)}\ngit worktree add -b claude/mine /tmp/pr origin/main\ngit push -u origin claude/mine && gh pr create --fill`
+    const row = toolLine('Bash', { command }, dir)
+    expect(row).toContain('gh pr create')
+    sessions.get(made.id)!.append({ role: 'tool', content: row, detail: 'https://github.com/o/r/pull/8' })
+    await call('/api/tasks')
+    const t = (await list(call)) as { pullRequests?: { url: string }[]; madeBranch?: string }
+    expect([t.madeBranch, t.pullRequests?.map((p) => p.url)]).toEqual(['claude/mine', ['https://github.com/o/r/pull/8']])
   })
 
   test('a task with its own worktree is looked up by that folder\'s branch, not the checkout\'s', async () => {
@@ -1225,14 +1342,29 @@ describe('pull requests in the task summary', () => {
     await call('/api/tasks')
     await settle()
     const t = await list(call)
-    expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch, (p as { own?: boolean }).own])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine', true]])
+    expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine']])
   })
 
-  test('without gh the printed links still show, with no state, and nothing fails', async () => {
+  test('flags before -b, and a gh pr create whose line break an older row lost, still count', () => {
+    const url = 'https://github.com/o/r/pull/203'
+    expect(taskGit([
+      { role: 'tool', content: 'Ran cd /w && git checkout -q -b claude/a origin/main' },
+      { role: 'tool', content: 'Ran git switch --quiet -c claude/b' },
+      { role: 'tool', content: 'Ran git push -q -u origin HEAD 2>&1 | tail -3 gh pr create --repo o/r --fill', detail: `${url}\n` },
+      { role: 'tool', content: 'Ran grep -r "gh pr create" docs', detail: 'https://github.com/o/r/pull/3' },
+    ])).toEqual({ branches: ['claude/a', 'claude/b'], urls: [url] })
+  })
+
+  test('a branch name cut in half by the row\'s 200 characters is not a branch', () => {
+    const content = `Ran ${`echo ${'x'.repeat(160)} && git checkout -b claude/code-fix-the-thing`.slice(0, 200)}`
+    expect(taskGit([{ role: 'tool', content }]).branches).toEqual([])
+  })
+
+  test('without gh an opened pull request still shows, with no state, and nothing fails', async () => {
     const { dir } = repo('feat', 'true')
     const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: join(dir, 'no-such-gh') }).for })
     const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
-    sessions.get(made.id)!.append({ role: 'assistant', content: 'PR: https://github.com/o/r/pull/3' })
+    sessions.get(made.id)!.append({ role: 'tool', content: 'Ran gh pr create', detail: 'https://github.com/o/r/pull/3' })
     await call('/api/tasks')
     await settle()
     expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/3', number: 3 }])
@@ -1321,6 +1453,71 @@ describe('/loop and the suggested session title', () => {
     await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
     expect(title).toBe('My own name')
   })
+
+  test('a Factory task named by its marker takes the suggested title; a name the person gave it stays', async () => {
+    let title: string | undefined
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Plan ready.\n\nSuggested session title: 🏗️ Factory: write truthful pull request bodies' }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    const goal = '[factory:1645d433:plan] Make the pull requests say what they do'
+    await call('/api/tasks', 'POST', { goal: { ...goalBody, text: goal } })
+    await call('/api/tasks/task-1', 'POST', { title: goal })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'plan' })
+    expect(title).toBe('🏗️ Factory: write truthful pull request bodies')
+    // Factory finds its task by the goal text, which a rename leaves alone.
+    expect((await (await call('/api/tasks/task-1')).json()).goal.text.startsWith('[factory:1645d433:plan]')).toBe(true)
+    await call('/api/tasks/task-1', 'POST', { title: 'Truthful PR bodies' })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect(title).toBe('Truthful PR bodies')
+  })
+
+  test('a task the person named with a Factory-looking title is not renamed when it is not a Factory task', async () => {
+    let title: string | undefined = '[factory:x] my notes'
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: 'Suggested session title: Other' }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+    expect(title).toBe('[factory:x] my notes')
+  })
+})
+
+describe('the GOAL line a turn ends with is the task outcome (ADR-164)', () => {
+  test('is kept from the reply, shown in the task summary, and replaced or cleared by the next turn', async () => {
+    let outcome: unknown
+    let reply = 'Fixed two files.\n\nGOAL: not done - the parser test still fails'
+    const { call, sessions } = setup({
+      runTurn: async (id) => { sessions.get(id)!.append({ role: 'assistant', content: reply }) },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ archived: false, ...(outcome ? { outcome } : {}) }), setMeta: (m: { outcome?: unknown }) => { if ('outcome' in m) outcome = m.outcome ?? undefined } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    expect((await (await call('/api/tasks')).json()).tasks[0].outcome).toEqual({ state: 'not done', note: 'the parser test still fails' })
+    reply = 'Done.\n**GOAL: needs owner** - approve the merge'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'next' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'needs owner', note: 'approve the merge' })
+    reply = 'GOAL: done'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toEqual({ state: 'done', note: '' })
+    reply = 'No outcome line, and goal: maybe is not one.\nGOAL: maybe'
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'last' })
+    expect((await (await call('/api/tasks/task-1')).json()).outcome).toBeUndefined()
+  })
 })
 
 describe('what a skill repeats lands on Scheduled', () => {
@@ -1337,11 +1534,96 @@ describe('what a skill repeats lands on Scheduled', () => {
 
     const dir = mkdtempSync(join(tmpdir(), 'routines-ensure-'))
     const r = createRoutines({ dataDir: dir, fire: async () => ({}) })
-    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: true })
+    expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toMatchObject({ name: 'check the PR', created: true })
     expect(r.ensure('check the PR', { every: 'minutes', interval: 10 })).toEqual({ name: 'check the PR', created: false })
-    const list = await (await r.handle(new Request('http://x/api/routines')))!.json() as { routines: unknown[] }
-    expect(list.routines).toHaveLength(1)
+    const all = async () => ((await (await r.handle(new Request('http://x/api/routines')))!.json()) as { routines: { id: string }[] }).routines
+    expect(await all()).toHaveLength(1)
+    // A line in a reply leaves a paused routine paused. A typed /loop changes it, and its undo puts it back.
+    await r.handle(new Request(`http://x/api/routines/${(await all())[0]!.id}`, { method: 'POST', body: JSON.stringify({ enabled: false }) }))
+    r.ensure('check the PR', { every: 'minutes', interval: 5 })
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
+    const typed = r.ensure('check the PR', { every: 'minutes', interval: 5 }, true)!
+    expect((await all())[0]).toMatchObject({ enabled: true, schedule: { interval: 5 } })
+    typed.undo!()
+    expect((await all())[0]).toMatchObject({ enabled: false, schedule: { interval: 10 } })
     r.stop()
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('the reply that names a task or schedules it can be any reply of the turn', () => {
+  const early = 'Suggested session title: Fix the parser → PARSER_FIX\nSchedule: every 10 minutes: check the PR'
+  const run = async (fail: boolean) => {
+    let title: string | undefined
+    const seen: string[] = []
+    const { call, sessions } = setup({
+      schedule: (t) => { seen.push(t) },
+      runTurn: async (id) => {
+        for (const content of [early, 'Done.']) sessions.get(id)!.append({ role: 'assistant', content })
+        if (fail) throw new Error('429')
+      },
+      openSession: (taskId) => {
+        const s = { ...fakeSession(taskId), meta: () => ({ title, archived: false }), setMeta: (m: { title?: string }) => { title = m.title } }
+        sessions.set(taskId, s)
+        return s
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    return { title, seen }
+  }
+
+  test.each([false, true])('failed turn: %s', async (fail) => {
+    expect(await run(fail)).toEqual({ title: 'Fix the parser', seen: ['every 10 minutes: check the PR'] })
+  })
+})
+
+describe('how a turn the server started really ended', () => {
+  test('a limit or a refusal is asked again; a stop or a failure is not success', () => {
+    expect(turnEnd({ ok: true, body: { ended: 'ok' } })).toEqual({})
+    expect(turnEnd({ ok: false, body: { error: 'limited', code: 'turn-failed', detail: { kind: 'rate-limit' } } })).toEqual({ error: 'limited', retry: true })
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'busy' } }).retry).toBe(true)
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'agent-failed', detail: { kind: 'not-started' } } }).retry).toBe(true)
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'turn-failed' } }).retry).toBe(false)
+    expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'limit' } }).retry).toBe(true)
+    expect(turnEnd({ ok: true, body: { ended: 'halted', cancelled: true } })).toEqual({ error: 'You stopped the turn.' })
+    expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'timeout-idle' } }).error).toContain('timeout-idle')
+  })
+})
+
+test('a task whose approval card expired is "waiting for you" and says what was asked, in the summary and list_tasks (ADR-167)', async () => {
+  const { call, sessions } = setup()
+  await call('/api/tasks', 'POST', { goal: goalBody })
+  Object.assign(sessions.get('task-1')!, { expiredAsk: () => 'Bash: git push origin main' })
+  expect(await (await call('/api/tasks/task-1')).json()).toMatchObject({ waiting: true, asked: 'Bash: git push origin main' })
+  expect(mcpLine({ id: 't', goal: { text: 'x' }, waiting: true, asked: 'Bash: git push origin main' })).toContain('waiting for you: an approval card expired, not run: Bash: git push origin main')
+})
+
+describe('task draft', () => {
+  test('task draft survives restart, and is gone after send or task delete', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'drafts-'))
+    try {
+      const first = setup({ journalDir: dir })
+      await first.call('/api/tasks', 'POST', { goal: goalBody })
+      await first.call('/api/tasks', 'POST', { goal: goalBody })
+      expect((await first.call('/api/drafts', 'PUT', { key: 'task-1', text: 'half a thought', files: 2 })).status).toBe(200)
+      await first.call('/api/drafts', 'PUT', { key: 'task-2', text: 'other' })
+      await first.call('/api/drafts', 'PUT', { key: 'new', text: 'fresh' })
+      expect((await first.call('/api/drafts', 'PUT', { key: 'task-2', text: 'many files', files: 7 })).status).toBe(200)
+      expect((await (await first.call('/api/drafts')).json()).drafts['task-2']).toEqual({ text: 'many files', files: 7 })
+      await first.call('/api/drafts', 'PUT', { key: 'task-2', text: 'other' })
+      expect((await first.call('/api/drafts', 'PUT', { key: 'nope', text: 'x' })).status).toBe(400)
+      // A new server on the same data, with the same tasks restored.
+      const again = setup({ journalDir: dir, restore: () => ['task-1', 'task-2'].map((id) => ({ id, goal: createGoal(goalBody), session: fakeSession(id) })) })
+      const got = await (await again.call('/api/drafts')).json()
+      expect(got.drafts).toEqual({ 'task-1': { text: 'half a thought', files: 2 }, 'task-2': { text: 'other', files: 0 }, new: { text: 'fresh', files: 0 } })
+      await again.call('/api/tasks/task-1/messages', 'POST', { content: 'sent' })
+      expect(Object.keys((await (await again.call('/api/drafts')).json()).drafts).sort()).toEqual(['new', 'task-2'])
+      expect((await again.call('/api/tasks/task-2', 'DELETE')).status).toBe(200)
+      expect(Object.keys((await (await again.call('/api/drafts')).json()).drafts)).toEqual(['new'])
+      expect(JSON.parse(readFileSync(join(dir, 'drafts.json'), 'utf8')).new.text).toBe('fresh')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

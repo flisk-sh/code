@@ -10,7 +10,7 @@ import { Card } from '@astryxdesign/core/Card'
 import { Token } from '@astryxdesign/core/Token'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { ComposerQueueButton } from './ComposerQueue'
-import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
+import { ChatComposer, ChatSendButton, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -31,6 +31,7 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { Banner } from '@astryxdesign/core/Banner'
 import { Find } from './Find'
 import { searchTasks } from '../web/api.js'
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
@@ -69,6 +70,7 @@ import {
   PuzzlePieceIcon,
   PencilIcon,
   CalendarIcon,
+  RocketLaunchIcon,
   ScissorsIcon,
   CheckIcon,
   ViewColumnsIcon as PanelIcon,
@@ -95,9 +97,7 @@ import {
   PlusCircleIcon,
   PlusIcon,
   MicrophoneIcon,
-  ShareIcon,
   BugAntIcon,
-  LinkIcon,
   SparklesIcon,
   UserCircleIcon,
   ArrowUturnLeftIcon,
@@ -106,13 +106,15 @@ import {
   XMarkIcon,
   ChartBarIcon,
   StopCircleIcon,
+  WrenchScrewdriverIcon,
+  BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
-import { useAgent, openApprovals, DEMO } from './agent'
+import { useAgent, openApprovals, chooseFolder, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, imagesOf, overLimit, withFiles, MESSAGE_LIMIT } from './attach'
+import { addFiles, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -123,6 +125,8 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
+import { FactoryProgress, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
+import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -152,6 +156,8 @@ const MODES = [
   { value: 'ask', label: 'Co-pilot', sub: 'Asks before every change and command', icon: HandRaisedIcon },
   { value: 'autopilot', label: 'Autopilot', sub: 'Runs changes and commands without asking', icon: RocketLaunchIcon },
   { value: 'babysit', label: 'Babysit PRs', sub: "Watches this task's PRs and fixes CI, conflicts and review comments until green", icon: CalendarIcon },
+  { value: 'factory-co', label: 'Co-Factory', sub: 'Your message is a goal: it plans, then asks you at each merge', icon: WrenchScrewdriverIcon },
+  { value: 'factory-auto', label: 'Auto-Factory', sub: 'Your message is a goal: it asks once, then merges what passes', icon: BuildingOffice2Icon },
 ]
 const EFFORTS = [
   { value: 'low', label: 'Low' },
@@ -193,13 +199,13 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{!task.waiting && task.outcome && <span title={task.stateLabel}><Text type="supporting" color={task.outcome === 'Goal done' ? 'secondary' : 'primary'}>{task.outcome}</Text></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
@@ -250,7 +256,7 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usa
     <SideNav
       handleRef={handleRef}
       collapsible
-      resizable={{ defaultWidth: 320, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-5' }}
+      resizable={{ defaultWidth: 220, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-6' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
           <HStack gap={2} vAlign="center" className="fl-lights">
@@ -270,14 +276,15 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usa
       }>
       <SideNavSection title="Menu" isHeaderHidden>
         <SideNavItem label="New Task" icon={PlusCircleIcon} href="#" endContent={<Text type="supporting" color="secondary">⌘N</Text>} onClick={(e) => { e.preventDefault(); onNewTask() }} />
-        <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
+        {onChooseFolder && <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); onChooseFolder() }} />}
         <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); onSkills() }} />
         <SideNavItem label="Scheduled" icon={CalendarIcon} href="#" isSelected={scheduled} endContent={routineCount > 0 ? <Text type="supporting" color="secondary">{routineCount}</Text> : undefined} onClick={(e) => { e.preventDefault(); onScheduled() }} />
         <SideNavItem label="Usage" icon={ChartBarIcon} href="#" isSelected={usagePage} onClick={(e) => { e.preventDefault(); onUsage() }} />
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
-        {groups.length === 0 && !asking && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
+        {planning && !archived && !query.trim() && <><SideNavItem label={planning.label} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} /><Text type="supporting" color="secondary" className="fl-time">{planning.detail}</Text></>}
+        {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
         {groups.map(([name, items]) => (
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
             <VStack gap={0.5}>
@@ -370,13 +377,29 @@ function PlusMenu({ onAttach, extra = [] }) {
 // Co-pilot or Autopilot (ADR-126). Both chips are drawn neutral; the mode is named on the chip.
 function ModePicker({ value, onChange, days, onDays }) {
   const [open, setOpen] = useState(false)
+  const menu = useRef(null)
   const mode = MODES.find((m) => m.value === value) ?? MODES[0]
+  const rows = () => [...(menu.current?.querySelectorAll('[role="menuitemradio"]') ?? [])]
+  // The chosen row takes the focus when the list opens, and the arrows move it (Tab leaves the list).
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => (rows().find((b) => b.getAttribute('aria-checked') === 'true') ?? rows()[0])?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); return }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const all = rows()
+    const at = all.indexOf(document.activeElement)
+    all[rovingNext(e.key, at < 0 ? 0 : at, all.length)]?.focus()
+  }
   return (
     <span className="fl-mode-wrap">
     <Popover placement="top" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
-      <VStack gap={0} className="fl-mode-menu">
+      <VStack gap={0} className="fl-mode-menu" ref={menu} role="menu" aria-label="Mode" onKeyDown={onKeyDown}>
         {MODES.map((m) => (
-          <button key={m.value} type="button" className={`fl-mode-row fl-mode-${m.value}`} aria-pressed={m.value === mode.value} onClick={() => { setOpen(false); onChange(m.value) }}>
+          <button key={m.value} type="button" role="menuitemradio" aria-checked={m.value === mode.value} tabIndex={m.value === mode.value ? 0 : -1} className={`fl-mode-row fl-mode-${m.value}`} onClick={() => { setOpen(false); onChange(m.value) }}>
             <Icon icon={m.icon} size="sm" />
             <span className="fl-mode-text"><span>{m.label}</span><span className="fl-mode-sub">{m.sub}</span></span>
             {m.value === mode.value && <Icon icon={CheckIcon} size="sm" />}
@@ -386,7 +409,7 @@ function ModePicker({ value, onChange, days, onDays }) {
     }>
       {(trigger) => <Button label={`Mode: ${mode.label}`} title={`Mode: ${mode.label}`} variant="ghost" size="sm" className={`fl-mode-btn fl-mode-${mode.value}`} icon={<Icon icon={mode.icon} size="sm" />} {...trigger}>{mode.label}</Button>}
     </Popover>
-    {onDays && <span className={value === 'babysit' ? 'fl-days is-shown' : 'fl-days'}><Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} /></span>}
+    {onDays && daysShown(value) && <span className="fl-days is-shown"><Selector label="Watch length" isLabelHidden value={days} onChange={onDays} options={DAYS} width={110} /></span>}
     </span>
   )
 }
@@ -552,6 +575,17 @@ function useSeen(id, n) {
 
 const NewLine = () => <div className="fl-new" role="separator" aria-label="New messages"><span>New</span></div>
 
+// A Factory task's thread: the plan data block is not for reading, a stopped run says what to do next.
+const factoryRows = (agent, run) => {
+  if (!run) {
+    // A chat task: the ask block of a message is for the question card (ADR-168), not for reading.
+    const rows = hideAsk(agent.rows)
+    return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
+  }
+  const rows = restateStopped(hideFactoryData(agent.rows, run.planTask != null && String(run.planTask) === String(agent.activeId)), run)
+  return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
+}
+
 function Thread({ agent, onOpen, onPaste }) {
   const { reading, toggle } = useReadAloud(agent.activeId)
   const since = useSeen(agent.activeId, agent.demo ? 0 : agent.rows.length)
@@ -583,7 +617,7 @@ function Thread({ agent, onOpen, onPaste }) {
     )
   }
   // `foot` is the row of actions under a reply; the person's own message always carries one, shown on hover.
-  const show = (row, { running = false, foot } = {}) => {
+  const show = (row, { running = false, foot, latest = false } = {}) => {
     if (row.role === 'notice') return <ChatSystemMessage key={row.key}>{row.text}</ChatSystemMessage>
     if (row.role === 'assistant' && /^Interrupted: /.test(row.text)) {
       // A closed-app notice is a system line, not the assistant's words; once the task runs again it no longer holds.
@@ -599,7 +633,7 @@ function Thread({ agent, onOpen, onPaste }) {
       )
     }
     return (
-      <ChatMessage key={row.key} sender="assistant" className={foot ? 's20-message-has-row' : undefined} data-call={row.key} metadata={foot ?? (row.pinned ? actions(row, row.text) : undefined)}>
+      <ChatMessage key={row.key} sender="assistant" className={foot ? (latest ? 's20-message-has-row is-latest' : 's20-message-has-row') : undefined} data-call={row.key} metadata={foot ?? (row.pinned ? actions(row, row.text) : undefined)}>
         <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
           <Markdown density="compact">{row.text}</Markdown>
           {onPaste && shellLines(row.text).map((line, i) => (
@@ -629,65 +663,63 @@ function Thread({ agent, onOpen, onPaste }) {
               const live = isLast && busy
               const inside = rows.filter((r) => r.kind === 'tools' || (r.role === 'assistant' && !/^Interrupted: /.test(r.text)))
               const calls = inside.flatMap((r) => (r.parts ?? []).flatMap((p) => p.agents ?? [p]))
-              const plan = isLast && live ? agent.goal?.checklist ?? [] : []
+              const plan = isLast ? agent.goal?.checklist ?? [] : []
               const files = isLast && agent.changes && !agent.changes.empty ? agent.changes : null
-              const lead = rows.filter((r) => !inside.includes(r)).map((r) => show(r))
-              if (!calls.length && !live && !files && !plan.length) return <>{lead}{inside.map((r) => show(r))}</>
-              const key = `work:${turn.key}`
               const ask = live && !!waiting
               const alive = isLast && agent.working
-              const lastGroup = inside.findLast((r) => r.kind === 'tools')
-              // Undo sits after the closed header; an open turn has it once, in its changed-files row.
-              const undo = files && !live ? <Button label="Undo" variant="ghost" size="sm" className="fl-undo" onClick={agent.onUndo} /> : null
-              const open = opened[key] === true
+              // Only a group that nothing was said after may carry the waiting label: above newer words it reads out of order.
+              const lastGroup = inside.at(-1)?.kind === 'tools' ? inside.at(-1) : undefined
               return (
-                <>{lead}<div className={`fl-turnwrap${undo && !open ? ' has-undo' : ''}`} key={key}>
-                  <Collapsible className="fl-turn" isOpen={open} onOpenChange={() => flip(key)} onKeyDown={escapeRow} trigger={
-                    <WorkLine rows={agent.rows} parts={calls} ask={ask} alive={alive} lost={isLast && agent.lost} busy={live} ms={turn.ms} />
-                  }>
-                    {inside.map((r) => r.kind === 'tools'
-                      ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} run={turn.key} {...on} />
-                      : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
-                    {plan.length > 0 && (
-                      <Collapsible className="fl-step" isOpen={opened.plan === true} onOpenChange={() => flip('plan')} trigger={
-                        <span className="fl-line"><Mark state={plan.every((i) => i.done) ? 'done' : 'todo'} /><span className="fl-label">Plan</span><span className="fl-time">{plan.filter((i) => i.done).length} of {plan.length} done</span></span>
-                      }>
-                        <div className="fl-detail"><Checklist items={plan} busy={busy} counts={links.counts} /></div>
-                      </Collapsible>
-                    )}
-                    {files && (
-                      <Collapsible className="fl-step" isOpen={opened[''] === true} onOpenChange={() => flip('')} trigger={
-                        <span className="fl-line"><Icon icon={DocumentTextIcon} size="sm" /><span className="fl-label">{files.title}</span><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span></span>
-                      }>
-                        <div className="fl-detail"><Button label="Undo" variant="ghost" size="sm" icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} /></div>
+                <>
+                  {rows.filter((r) => !inside.includes(r)).map((r) => show(r))}
+                  {inside.length > 0 && (
+                    <div className="fl-turn" onKeyDown={escapeRow}>
+                      {inside.map((r) => r.kind === 'tools'
+                        ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
+                        : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
+                    </div>
+                  )}
+                  {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined, latest: isLast })}</Fragment>)}
+                  {files && (
+                    <Card variant="muted" padding={0} width="100%" className="fl-changes">
+                      <div className="fl-turn" onKeyDown={escapeRow}>
+                        <div className="fl-changes-head">
+                          <b>{files.title}</b><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span>
+                          <Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} />
+                        </div>
                         {files.files.map((f) => (
-                          <Collapsible key={f.path} className="fl-step fl-in" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
+                          <Collapsible key={f.path} className="fl-step" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
                             <span className="fl-line">
-                              <Icon icon={DocumentTextIcon} size="sm" />
+                              <FileMark path={f.path} />
                               <span className="fl-label">{f.path.startsWith('/') ? `…/${f.path.split('/').slice(-3).join('/')}` : f.path}</span>
-                              <span className="fl-pos">+{f.added}</span><span className="fl-neg">-{f.removed}</span>
+                              <span className="fl-time"><span className="fl-pos">+{f.added}</span> <span className="fl-neg">-{f.removed}</span></span>
                             </span>
                           }>
                             {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /></div>}
                           </Collapsible>
                         ))}
-                      </Collapsible>
-                    )}
-                  </Collapsible>
-                  {!open && undo}
-                  {isLast && <WorkSay rows={agent.rows} busy={live} />}
-                </div></>
+                      </div>
+                    </Card>
+                  )}
+                  {plan.length > 0 && (
+                    <div className="fl-plan">
+                      <div className="fl-plan-head"><b>Plan</b><span>{plan.filter((i) => i.done).length} of {plan.length}</span></div>
+                      <Checklist items={plan} busy={busy} counts={links.counts} />
+                    </div>
+                  )}
+                  {live && !waiting && <div className="fl-turn fl-working"><WorkLine rows={agent.rows} parts={calls} alive={alive} lost={agent.lost} /></div>}
+                  {isLast && <WorkSay rows={agent.rows} busy={live} ask={ask} card={ask ? waiting : null} />}
+                </>
               )
             })()}
-            {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined })}</Fragment>)}
           </Fragment>
         )
       })}
-      {/* Thread tail: the undo notice, then what waits for the person. The plan and the changed files are rows of the last turn. */}
+      {/* Thread tail: the undo notice, then what waits for the person. */}
       {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">
-          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(link in your terminal).'}</span></span></span>
+          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(the “approvals:” line printed in your terminal).'}</span></span></span>
           <div className="s20-waiting-cmd"><CodeBlock code={waiting.summary} isWrapped maxHeight={160} size="sm" width="100%" /></div>
           {openApprovals && <HStack><Button label="Open approvals" variant="secondary" size="sm" onClick={openApprovals} /></HStack>}
           {/* The Mac app draws the card in a native view over the bottom of the thread (ADR-105): keep room under the last row so nothing stays covered. */}
@@ -780,17 +812,20 @@ function usePrettify({ value, setValue, disabled }) {
   return { status, busy, canUndo, run, undo, forget }
 }
 
-function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
+function Composer({ agent, babysit, factory, value, setValue, files, setFiles, lostImages, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
   const pickMode = (v) => {
     babysit.choose(v === 'babysit')
+    // 'chat' is a person's own pick of a normal mode: it overrides a run still being planned, which would keep Factory picked.
+    factory.choose(v.startsWith('factory-') ? v.slice(8) : 'chat')
+    if (v.startsWith('factory-')) return agent.dropConfirm()
     agent.setMode(v === 'babysit' ? 'autopilot' : v)
   }
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   // The follow-up suggestion shown as the placeholder: Tab fills the empty box with it (filled), Escape or typing clears it.
-  const suggestion = agent.activeId && !agent.willQueue ? followUps(agent.rows)[0] : undefined
+  const suggestion = agent.activeId && !agent.willQueue && !stoppedNote(factory.run) ? followUps(agent.rows)[0] : undefined
   const [filled, setFilled] = useState(null)
   const onComposerKey = (e) => {
     const act = composerKey(e.key, value, suggestion, filled, e.shiftKey, e.metaKey || e.ctrlKey)
@@ -801,7 +836,6 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     else { setValue(e.key); setFilled(null) }
   }
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
-  const [files, setFiles] = useState([])
   const [refused, setRefused] = useState([])
   const [openModel, setOpenModel] = useState(0)
   const picker = useRef(null)
@@ -851,8 +885,9 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     }
   }
   const attach = async (picked) => {
+    const at = draftKey(agent.activeId)
     const got = await addFiles(files, picked)
-    setFiles(got.files)
+    setFiles(got.files, at)
     setRefused(got.refused)
   }
   // The size gate (attach.ts): a paste, a drop or a key that would take the message past MESSAGE_LIMIT is refused with a
@@ -879,6 +914,8 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     document.addEventListener('beforeinput', onBefore, true)
     return () => document.removeEventListener('beforeinput', onBefore, true)
   }, [])
+  const [blank, setBlank] = useState(false)
+  const hint = goalHint(factory.route, value, withFiles(value, files).length, blank && value === '')
   const pictures = files.filter((f) => f.image).map((f) => f.image)
   const blind = pictures.length ? visionNote(agent.status.provider, agent.status.model) : undefined
   const notes = [...refused, ...(blind ? [blind] : [])]
@@ -893,8 +930,8 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
-      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onPaste={(_e, text) => tooBig(text.length)} />}
-      drawer={files.length || agent.queue || refused.length || agent.interrupted ? (
+      input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
+      drawer={files.length || lostImages || agent.queue || refused.length || agent.interrupted ? (
         <ChatComposerDrawer>
           {agent.queue && <Queue agent={agent} />}
           {agent.interrupted && (
@@ -907,14 +944,17 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
           <HStack gap={1} wrap="wrap">
             {files.filter((f) => !f.image).map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </HStack>
+          {filesNotice(files.length, lostImages) && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{filesNotice(files.length, lostImages)}</Text>}
           {notes.length > 0 && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{notes.join(' ')}</Text>}
         </ChatComposerDrawer>
       ) : undefined}
-      sendButton={agent.willQueue ? <ComposerQueueButton /> : undefined}
+      sendButton={sendLabelFor(factory.route) ? <ChatSendButton label={sendLabelFor(factory.route)} title={sendLabelFor(factory.route)} /> : agent.willQueue ? <ComposerQueueButton /> : undefined}
       value={value}
-      onChange={setValue}
+      onChange={(v) => setValue(v)}
       onSubmit={async (text) => {
         if (agent.demo) return
+        // The slot this message was written in: a task opened while it sends must not receive its leftovers.
+        const at = draftKey(agent.activeId)
         const command = modelCommand(text)
         if (command) return switchModel(command.target)
         const hadTask = agent.activeId != null
@@ -922,22 +962,29 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
         if (message.length > MESSAGE_LIMIT) {
           // After the composer has emptied itself, or the emptying would take the text back out.
           await null
-          setValue((v) => mergeDraft(v, text))
+          setValue((v) => mergeDraft(v, text), at)
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
-        setFiles([])
+        if (factory.cannot(message)) {
+          await null
+          return setValue((v) => mergeDraft(v, text), at)
+        }
+        setFiles([], at)
         setRefused([])
         prettify.forget()
-        const ok = await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
+        // In a Factory mode the message is the run's goal (or the answer to its question), not a chat turn.
+        const taken = await factory.take(message, imagesOf(files))
+        if (taken === true) return
+        const ok = taken === null && await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
-        if (!ok && !hadTask && text.trim() !== '') {
-          setValue((v) => mergeDraft(v, text))
-          setFiles(files)
+        if (!ok && (!hadTask || taken === false) && text.trim() !== '') {
+          setValue((v) => mergeDraft(v, text), at)
+          setFiles(files, at)
         }
       }}
-      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (followUps(agent.rows)[0] ?? 'Ask for follow-up changes') : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
+      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -953,11 +1000,13 @@ function Composer({ agent, babysit, value, setValue, onOpenSettings, skillsOpen,
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
-          <ModePicker value={chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
+          <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
+          {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
+          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
-          {agent.confirming && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
+          {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
         </>
       }
     />
@@ -1138,7 +1187,7 @@ function EnvironmentPopover({ agent }) {
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
     ...(agent.active?.worktree ? [{ icon: FolderIcon, label: `Worktree: ${agent.active.worktree.name}` }] : []),
-    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
+    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.active?.madeBranch ? agent.active.madeBranch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
@@ -1170,6 +1219,9 @@ function EnvironmentPopover({ agent }) {
           ) : (
             <Text color="secondary">{used ? `This task: ${fmtTokens(used.input)} in / ${fmtTokens(used.output)} out, as the provider reported.` : tokens ? `${fmtK(tokens)} tokens used by this goal.` : 'No token usage reported for this task yet.'}</Text>
           )}
+          {(agent.active?.turns ?? []).slice(-5).map((t) => (
+            <Text key={t.at} type="supporting" color="secondary">{`Turn: ${t.steps} steps · ${fmtTokens(t.input + t.output + t.cacheRead + t.cacheWrite)} tokens`}</Text>
+          ))}
         </VStack>
       }>
         {(trigger) => <Button label="Environment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} {...trigger} />}
@@ -1192,7 +1244,6 @@ function DocumentView({ doc }) {
         </VStack>
         <HStack gap={1}>
           <IconButton label="Copy" variant="ghost" size="sm" icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
-          <IconButton label="Share" variant="ghost" size="sm" isDisabled tooltip="Sharing is not available yet" icon={<Icon icon={ShareIcon} size="sm" />} />
         </HStack>
       </HStack>
       <Markdown>{doc.markdown}</Markdown>
@@ -1200,8 +1251,8 @@ function DocumentView({ doc }) {
   )
 }
 
-function Preview({ agent, view, focus, sub, files, changed, onOpen, onPaste, onReveal }) {
-  if (view === 'details') return <Details agent={agent} onOpen={onOpen} />
+function Preview({ agent, factory, view, focus, sub, files, changed, onOpen, onPaste, onReveal }) {
+  if (view === 'details') return <Details agent={agent} factory={factory} onOpen={onOpen} />
   if (view === 'parallel') return <ParallelView agent={agent} onOpen={onOpen} onReveal={onReveal} />
   if (view === 'changes') return <ChangesView agent={agent} {...changed} />
   if (view === 'files') return <FilesView agent={agent} {...files} />
@@ -1212,7 +1263,7 @@ function Preview({ agent, view, focus, sub, files, changed, onOpen, onPaste, onR
 }
 
 // Exported for the render test (app/web/render.test.ts): the panel with no task selected is project-level only.
-export function Details({ agent, onOpen }) {
+export function Details({ agent, factory, onOpen }) {
   const { git, goal, approvals } = agent
   const [opened, flip] = useOpen(agent.activeId, 'details')
   const open = opened[''] === true
@@ -1228,9 +1279,11 @@ export function Details({ agent, onOpen }) {
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
         <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
-        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
+        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? 'Git' : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
+        {git?.error && <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.error}</Text>}
+        {git?.error && git.hint ? <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.hint}</Text> : null}
         {prs.map((pr) => (
-          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? (pr.own ? `Found by this task's own branch ${pr.branch}. ${pr.title}` : `Found by the checkout's branch ${pr.branch}, not necessarily this task's. ${pr.title}`) : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
+          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
         {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
@@ -1245,7 +1298,7 @@ export function Details({ agent, onOpen }) {
           </Fragment>
         ))}
         {approvals.map((a) => (
-          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(link in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
+          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(the “approvals:” line printed in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
         ))}
       </VStack>
       {hasTask && (
@@ -1259,7 +1312,7 @@ export function Details({ agent, onOpen }) {
           <Divider />
           <VStack gap={1} className="fl-card">
             <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
-            {goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
+            {factory?.run ? <FactoryProgress factory={factory} busy={!agent.lost} /> : goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
             {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
           </VStack>
         </>
@@ -1425,6 +1478,41 @@ function ProfilePanel({ status, setStatus }) {
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
+  // The token ceilings of a task (ADR-166), shown and typed in millions.
+  const [draft, setDraft] = useState({})
+  const saveCeiling = async (key, value) => {
+    setDraft((d) => ({ ...d, [key]: value }))
+    const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
+    if (!Number.isSafeInteger(tokens) || tokens < 0) return
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
+    if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
+  }
+  const autoStart = status?.factoryAutoStart !== false
+  const changeAutoStart = async (value) => {
+    setStatus((s) => ({ ...s, factoryAutoStart: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
+  }
+  const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
+  const changeFactoryMode = async (value) => {
+    const before = factoryMode
+    setStatus((s) => ({ ...s, factoryMode: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
+  }
+  const autoUpdate = status?.autoUpdate !== false
+  const changeAutoUpdate = async (value) => {
+    setStatus((s) => ({ ...s, autoUpdate: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ autoUpdate: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, autoUpdate: !value }))
+  }
+  const [defaultNote, setDefaultNote] = useState('')
+  const saveDefault = async (value) => {
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
+    if (!r?.ok) return setDefaultNote('Not saved')
+    setStatus((s) => ({ ...s, defaultMode: value }))
+    setDefaultNote('Saved. New tasks start on it after the app is opened again.')
+  }
   const savePre = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ prePrompt: value }) }).catch(() => null)
     if (!r?.ok) return setPreNote('Not saved')
@@ -1456,6 +1544,37 @@ function ProfilePanel({ status, setStatus }) {
           </VStack>
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
         </HStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={2}>
+          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
+          <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+            <VStack gap={1}>
+              <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
+              <Text type="supporting" color="secondary">When on, an Auto-Factory run goes to work as soon as its plan has no question. Co-Factory still shows the plan card.</Text>
+            </VStack>
+            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
+          </HStack>
+          <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
+          <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+          <VStack gap={1}>
+            <Text type="label" weight="semibold">Update itself</Text>
+            <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+          </VStack>
+          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={changeAutoUpdate} />
+        </HStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={2}>
+          {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
+            <TextInput key={key} label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => saveCeiling(key, v)} />
+          ))}
+        </VStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
@@ -1512,12 +1631,48 @@ export function App() {
   const agent = useAgent()
   const toast = useToast()
   // Every write to the box goes through clampDraft, so nothing the app puts back can grow it past DRAFT_CEILING.
-  const [value, setBox] = useState('')
-  const setValue = useCallback((next) => setBox((v) => clampDraft(typeof next === 'function' ? next(v) : next)), [])
+  // Each task keeps its own draft (text and files); New Task has its own slot (attach.ts, issue 271).
+  const [drafts, setDrafts] = useState({})
+  const draftAt = draftKey(agent.activeId)
+  const atNow = useRef(draftAt)
+  atNow.current = draftAt
+  const value = readDraft(drafts, draftAt).text
+  const files = readDraft(drafts, draftAt).files
+  const setValue = useCallback((next, at = atNow.current) => setDrafts((all) => writeDraft(all, at, { text: clampDraft(typeof next === 'function' ? next(readDraft(all, at).text) : next) })), [])
+  const setFiles = useCallback((next, at = atNow.current) => setDrafts((all) => writeDraft(all, at, { files: typeof next === 'function' ? next(readDraft(all, at).files) : next })), [])
+  // Drafts are also kept on the server (/api/drafts), so they survive a reload and an app restart. Pictures are not kept.
+  const synced = useRef(false)
+  useEffect(() => {
+    let live = true
+    keyFetch('/api/drafts').then((r) => (r.ok ? r.json() : null)).then((body) => {
+      if (!live) return
+      const stored = body?.drafts ?? {}
+      synced.current = true
+      known.current = stored
+      setDrafts((all) => withStored(all, stored))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
+  const known = useRef({})
+  useEffect(() => {
+    if (!synced.current) return
+    const now = draftsToStore(drafts)
+    const timer = setTimeout(() => {
+      const old = known.current
+      for (const id of new Set([...Object.keys(now), ...Object.keys(old)])) {
+        const next = now[id] ?? { text: '', files: 0 }
+        const was = old[id] ?? { text: '', files: 0 }
+        if (next.text === was.text && next.files === was.files) continue
+        keyFetch('/api/drafts', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: id, ...next }) }).catch(() => {})
+      }
+      known.current = now
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [drafts])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
-  const [previewOpen, setPreviewOpen] = useState(true)
+  const [previewOpen, setPreviewOpen] = useState(() => panelStartsOpen(window.innerWidth))
   const railRef = useRef(null)
   const panel = usePanelTabs()
   const { view } = panel
@@ -1538,9 +1693,10 @@ export function App() {
   const [page, setPage] = useState(null)
   const babysit = useBabysit(agent, page === 'scheduled')
   const limits = useLimits()
+  const factory = useFactory(agent.activeId, agent.select, agent.defaultMode)
+  const ask = useAsk(agent, !!factory.run)
   const fit = useTopbarFit(page)
   const reportBug = () => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')
-  const shareTask = () => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })
   const [converting, setConverting] = useState(null)
   const routines = useRoutines()
   const repeat = useRepeat(agent.rawTasks, routines.routines, routines.dismissed)
@@ -1642,6 +1798,20 @@ export function App() {
     requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
   }
   useEffect(() => wireZoom(document), [])
+  // A flisk-code:// link (mac/FliskCode.swift) opens New Task with its text in the box. Nothing is sent.
+  const openLink = useRef(null)
+  openLink.current = (raw) => {
+    const text = fromLink(raw)
+    if (!text) return
+    newTask()
+    // What is already in the box stays; the link's text goes under it.
+    setValue((v) => (v.trim() ? `${v.trimEnd()}\n\n${text}` : text), draftKey(null))
+  }
+  useEffect(() => {
+    window.fliskPrefill = (text) => openLink.current(text)
+    window.webkit?.messageHandlers?.prefillReady?.postMessage(true)
+    return () => { delete window.fliskPrefill }
+  }, [])
   useEffect(() => {
     const onKey = (e) => {
       // Esc stops the running turn, but not while typing; a run that changed files asks first.
@@ -1662,7 +1832,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
@@ -1681,30 +1851,30 @@ export function App() {
                   { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: !agent.active || agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
                 ]}
               />
-              {fit < 4 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
+              {fit < 3 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
               {!agent.lost && agent.active?.canStop && <Tooltip content="Stop this task (Esc)"><Button label="Stop" variant="ghost" size="sm" isIconOnly className="s20-topbar-stop" icon={<Icon icon={StopCircleIcon} size="sm" />} onClick={agent.stop} /></Tooltip>}
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
-              {fit < 5 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { share: shareTask, report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
+              {fit < 4 && <BranchChip agent={agent} />}
+              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
           endContent={
             <HStack gap={1} vAlign="center">
               <Pinned rows={agent.rows} onShow={showInThread} />
-              {fit < 3 && <DropdownMenu
+              {fit < 2 && <DropdownMenu
                 button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <Icon icon={FolderOpenIcon} size="sm" />, isIconOnly: true }}
                 items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
               />}
-              {fit < 2 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
-              {fit < 1 && <Button label="Share" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={LinkIcon} size="sm" />} onClick={shareTask} />}
+              {fit < 1 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
               <EnvironmentPopover agent={agent} />
               <Button label={previewOpen ? 'Hide panel' : 'Show panel'} className={previewOpen ? 'fl-panel-toggle is-open' : 'fl-panel-toggle'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
             </HStack>
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><Composer agent={agent} babysit={babysit} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(v) => setValue(v)} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>
@@ -1718,6 +1888,7 @@ export function App() {
                 {agent.status.terminal && shellUsed && <iframe ref={shell} title="Your terminal" src={agent.status.terminal} className="fl-shell" hidden={view !== 'terminal'} />}
                 <Preview
                   agent={agent}
+                  factory={factory}
                   view={view}
                   focus={focus}
                   sub={sub}

@@ -728,7 +728,7 @@ export function createFactory(deps: FactoryDeps) {
       const head = /^diff --git a\/.+ b\/(.+)$/.exec(l)
       if (l.startsWith('diff --git ')) { at = { removed: 0, skips: 0, weak: 0 }; body = false; if (head) count.set(head[1]!, at) }
       else if (l.startsWith('@@')) body = true
-      else if (body && l.startsWith('-')) { at!.removed++; if (/^-\s*(?:(?:test|it|describe)\b|expect\b|assert|XCTAssert|#expect|\.to[A-Z]\w*\()/.test(l)) at!.weak++ }
+      else if (body && l.startsWith('-')) { at!.removed++; if (/^-\s*(?:(?:test|it|describe)\b|(?:[\w$.]+\s*=\s*|(?:return|await|void)\s+)*(?:expect|assert)\b)|\b(?:expect|assert\w*|XCTAssert\w*)\s*[.(]|#expect|^-\s*\.(?:not\.)?to[A-Z]\w*\(/.test(l)) at!.weak++ }
       else if (body && /^\+.*(\b(test|it|describe)\.(skip|skipIf|todo|only)\b|XCTSkip)/.test(l)) at!.skips++
     }
     const parts = names.out.split('\0').filter(Boolean)

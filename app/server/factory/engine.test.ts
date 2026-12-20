@@ -277,6 +277,15 @@ describe('factory runs (ADR-158)', () => {
       expect(merges(t.w.log)).toBe(0)
       expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
     })
+    for (const line of ['-  await expect(run()).resolves.toBe(1)', '-  return expect(a).toBe(1)', '-  expect.assertions(2)', '-  assert.equal(a, 1)']) {
+      test(`a removed "${line.trim()}" goes to the person`, async () => {
+        const t = world({ ...edit, gel: 'SUCCESS', minus: `${line}\n` })
+        await t.started()
+        await t.tick(6)
+        expect(merges(t.w.log)).toBe(0)
+        expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
+      })
+    }
     test('no GEL check goes to the person', async () => {
       const t = world(edit)
       await t.started()

@@ -978,8 +978,8 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   // Every page of the merge commit's check runs and commit statuses. Throws a plain sentence when GitHub's answer is not what was asked for.
-  async function readBase(r: Run, sha: string): Promise<{ red: string[]; notRun: string[]; running: string[]; any: boolean; cut: boolean }> {
-    const out = { red: [] as string[], notRun: [] as string[], running: [] as string[], any: false, cut: false }
+  async function readBase(r: Run, sha: string): Promise<{ red: string[]; settled: string[]; notRun: string[]; running: string[]; any: boolean; cut: boolean }> {
+    const out = { red: [] as string[], settled: [] as string[], notRun: [] as string[], running: [] as string[], any: false, cut: false }
     const ask = async (path: string, key: string): Promise<{ total_count?: number; list: any[] }> => {
       const got = await gh<any>(r, ['api', `repos/${r.repo}/commits/${sha}${path}`], 'reading the merge commit')
       if (!got || typeof got !== 'object' || Array.isArray(got) || !Array.isArray(got[key])) {
@@ -994,9 +994,10 @@ export function createFactory(deps: FactoryDeps) {
       const got = await ask(`/check-runs?per_page=100&page=${page}`, 'check_runs')
       for (const c of got.list as { name: string; status: string; conclusion: string | null }[]) {
         out.any = true
-        if (RED_MAIN.has(c.conclusion ?? '')) out.red.push(c.name)
+        if (RED_MAIN.has(c.conclusion ?? '')) { out.red.push(c.name); out.settled.push(c.name) }
         else if (c.conclusion === 'cancelled') out.notRun.push(c.name)
         else if (c.status !== 'completed') out.running.push(c.name)
+        else out.settled.push(c.name)
       }
       if (got.list.length < 100 || page * 100 >= (got.total_count ?? 0)) break
     }
@@ -1005,8 +1006,9 @@ export function createFactory(deps: FactoryDeps) {
       const got = await ask(`/status?per_page=100&page=${page}`, 'statuses')
       for (const c of got.list as { context: string; state: string }[]) {
         out.any = true
-        if (c.state === 'failure' || c.state === 'error') out.red.push(c.context)
+        if (c.state === 'failure' || c.state === 'error') { out.red.push(c.context); out.settled.push(c.context) }
         else if (c.state === 'pending') out.running.push(c.context)
+        else out.settled.push(c.context)
       }
       if (got.list.length < 100) break
     }
@@ -1027,14 +1029,31 @@ export function createFactory(deps: FactoryDeps) {
     }
     i.failures = i.failures.filter((f) => !f.startsWith(MARK))
     const age = now() - i.mergedAt!
-    // A check that was already red on the first parent of the merge commit did not turn red with this merge. A parent that is missing or unreadable counts as not red.
+    // A check that was already red before the merge did not turn red with it. Look at the first parent; where its check was cancelled or did not run, at the commit before it, up to five back.
+    // A commit that cannot be read is waited out and read again, never taken for green.
+    const WAIT = 'GitHub did not return the parent of the merge commit'
     let before = new Set<string>()
     if (got.red.length && !i.fix) {
       try {
-        const c = await gh<any>(r, ['api', `repos/${r.repo}/commits/${i.mergeSha}`], 'reading the merge commit')
-        const parent = c && typeof c === 'object' && !Array.isArray(c) && Array.isArray(c.parents) ? c.parents[0]?.sha : undefined
-        if (typeof parent === 'string' && parent) before = new Set((await readBase(r, parent)).red)
-      } catch { before = new Set() }
+        const pending = new Set(got.red)
+        let cur = i.mergeSha!
+        for (let back = 0; back < 5 && pending.size; back++) {
+          const c = await gh<any>(r, ['api', `repos/${r.repo}/commits/${cur}`], 'reading the merge commit')
+          if (!c || typeof c !== 'object' || Array.isArray(c) || !Array.isArray(c.parents)) throw new Error('the commit has no parents list')
+          const parent = c.parents[0]?.sha
+          if (typeof parent !== 'string' || !parent) break
+          const p = await readBase(r, parent)
+          for (const n of p.settled) pending.delete(n)
+          for (const n of p.red) if (got.red.includes(n)) before.add(n)
+          cur = parent
+        }
+      } catch (e) {
+        const why = `${WAIT} of ${i.title}: ${(e as Error).message.slice(0, 200)}`
+        i.failures.push(why)
+        if (i.failures.slice(-3).length === 3 && i.failures.slice(-3).every((f) => f.startsWith(WAIT))) return toPerson(r, i, why)
+        return
+      }
+      i.failures = i.failures.filter((f) => !f.startsWith(WAIT))
     }
     const already = got.red.filter((n) => before.has(n))
     const bad = i.fix ? got.red[0] : got.red.find((n) => !before.has(n))

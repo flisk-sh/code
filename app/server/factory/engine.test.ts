@@ -20,12 +20,12 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
-  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
+  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: false, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
     if (argv[0] === 'check') return (argv[1] === 'goal' ? (++w.goalCalls > 1 || w.early) && w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
     if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
@@ -44,7 +44,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         return ok(`diff --git a/${path} b/${path}\n@@ -1 +1 @@\n+x${w.huge ? 'x'.repeat(1_950_000) : ''}`)
       }
       if (a[0] === 'diff' && w.cutFull && !a.includes('--name-status')) return { code: 0, out: '', err: '', cut: true }
-      if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n+x`).join('\n'))
+      if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n${/\.test\./.test(f) ? w.minus : ''}+x`).join('\n'))
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
@@ -61,6 +61,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr edit')) { w.edits.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
     if (line.startsWith('pr create')) { w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
     if (line.startsWith('pr close')) { w.log.push(line); w.pr!.state = 'CLOSED'; return ok() }
+    if (line.startsWith('pr comment')) { w.log.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
     if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
@@ -257,6 +258,41 @@ describe('factory runs (ADR-158)', () => {
     await finish(t)
     expect(merges(t.w.log)).toBe(1)
     expect((await t.get()).scorecard.withoutYou).toBe(0)
+  })
+
+  describe('GEL proof replaces the person for test edits', () => {
+    const edit = { changed: ['src/a.ts', 'app/server/factory/gates.test.ts'] }
+    test('green GEL and a passing verdict merge it and comment', async () => {
+      const t = world({ ...edit, gel: 'SUCCESS' })
+      await t.started()
+      await t.tick(6)
+      expect(merges(t.w.log)).toBe(1)
+      expect(t.w.cards.filter((c: any) => c.tool === 'factory-merge')).toHaveLength(0)
+      expect(t.w.log.some((l) => l.startsWith('pr comment') && l.includes('GEL proved the change is tested'))).toBe(true)
+    })
+    test('a removed expect goes to the person', async () => {
+      const t = world({ ...edit, gel: 'SUCCESS', minus: '-  expect(a).toBe(1)\n' })
+      await t.started()
+      await t.tick(6)
+      expect(merges(t.w.log)).toBe(0)
+      expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
+    })
+    for (const line of ['-  await expect(run()).resolves.toBe(1)', '-  return expect(a).toBe(1)', '-  expect.assertions(2)', '-  assert.equal(a, 1)']) {
+      test(`a removed "${line.trim()}" goes to the person`, async () => {
+        const t = world({ ...edit, gel: 'SUCCESS', minus: `${line}\n` })
+        await t.started()
+        await t.tick(6)
+        expect(merges(t.w.log)).toBe(0)
+        expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
+      })
+    }
+    test('no GEL check goes to the person', async () => {
+      const t = world(edit)
+      await t.started()
+      await t.tick(6)
+      expect(merges(t.w.log)).toBe(0)
+      expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
+    })
   })
 
   test('Co-Factory asks before each merge', async () => {

@@ -90,26 +90,28 @@ describe('the merge gate (ADR-158)', () => {
 })
 
 describe('GEL proof replaces the person for test edits', () => {
+  const PROOF = 'GEL proved the change is tested'
+  const HELD = 'person'
   const edit = (weak?: number) => [{ status: 'M', path: 'src/a.test.ts', removed: 2, skips: 0, ...(weak === undefined ? {} : { weak }) }]
   test('a test edit with green GEL and a passing verdict merges', () => {
-    expect(mergeGate(facts({ changed: edit(0), gel: true }))).toEqual({ do: 'merge', why: 'GEL proved the change is tested' })
+    expect(mergeGate(facts({ changed: edit(0), gel: true }))).toEqual({ do: 'merge', why: PROOF })
   })
   test('a protected file under app/server/factory merges too', () => {
     const changed = [{ status: 'M', path: 'app/server/factory/budget/x.ts', removed: 1, skips: 0, weak: 0 }]
-    expect(mergeGate(facts({ changed, files: ['app/server/factory/'], gel: true })).why).toBe('GEL proved the change is tested')
+    expect(mergeGate(facts({ changed, files: ['app/server/factory/'], gel: true })).why).toBe(PROOF)
   })
   test('a removed test or expect goes to the person', () => {
-    expect(mergeGate(facts({ changed: edit(1), gel: true })).do).toBe('person')
-    expect(mergeGate(facts({ changed: edit(), gel: true })).do).toBe('person')
+    expect(mergeGate(facts({ changed: edit(1), gel: true })).do).toBe(HELD)
+    expect(mergeGate(facts({ changed: edit(), gel: true })).do).toBe(HELD)
   })
   test('no or red GEL check goes to the person', () => {
-    expect(mergeGate(facts({ changed: edit(0) })).do).toBe('person')
-    expect(mergeGate(facts({ changed: edit(0), gel: false })).do).toBe('person')
+    expect(mergeGate(facts({ changed: edit(0) })).do).toBe(HELD)
+    expect(mergeGate(facts({ changed: edit(0), gel: false })).do).toBe(HELD)
   })
   test('another reason, Co-Factory or a failed verdict still holds', () => {
     const wf = [...edit(0), { status: 'M', path: '.github/workflows/ci.yml', removed: 1, skips: 0, weak: 0 }]
-    expect(mergeGate(facts({ changed: wf, files: ['src/', '.github/'], gel: true })).do).toBe('person')
-    expect(mergeGate(facts({ changed: edit(0), gel: true, co: true })).do).toBe('person')
+    expect(mergeGate(facts({ changed: wf, files: ['src/', '.github/'], gel: true })).do).toBe(HELD)
+    expect(mergeGate(facts({ changed: edit(0), gel: true, co: true })).do).toBe(HELD)
     expect(mergeGate(facts({ changed: edit(0), gel: true, verdict: { head: 'h1', patchId: 'x', pass: false, why: 'no' } })).do).toBe('fix')
   })
 })

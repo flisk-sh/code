@@ -111,17 +111,21 @@ const PROTECTED: readonly [RegExp, string][] = [
 export const GEL_PROOF = 'GEL proved the change is tested'
 const FACTORY_DIR = 'app/server/factory/'
 
+const EDITED_TEST = 'removes or changes existing test lines'
+
+/** Whether one change's only reasons for the person are ones GEL's proof answers. */
+function gelAnswers(c: Change, files: readonly string[], predicates: readonly Predicate[]): boolean {
+  const why = needsPerson([c], files, predicates)
+  if (!why.length) return true
+  if (c.unread || why.length > 1) return false
+  if (PROTECTED.some(([re]) => re.test(c.path))) return c.path.startsWith(FACTORY_DIR)
+  return TEST_FILE.test(c.path) && c.status !== 'A' && c.skips === 0 && why[0]?.endsWith(EDITED_TEST) === true
+}
+
 /** Every reason for the person is an edited existing test file or a protected file under app/server/factory, and no test file loses a test or assertion line. */
 export function gelCovers(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[]): boolean {
-  if (!changed.length) return false
-  if (changed.some((c) => TEST_FILE.test(c.path) && (c.weak ?? 1) > 0)) return false
-  return changed.every((c) => {
-    const why = needsPerson([c], files, predicates)
-    if (!why.length) return true
-    if (c.unread) return false
-    if (PROTECTED.some(([re]) => re.test(c.path))) return c.path.startsWith(FACTORY_DIR) && why.length === 1
-    return TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0 && c.skips === 0 && why.length === 1 && why[0]!.endsWith('removes or changes existing test lines')
-  })
+  if (!changed.length || changed.some((c) => TEST_FILE.test(c.path) && (c.weak ?? 1) > 0)) return false
+  return changed.every((c) => gelAnswers(c, files, predicates))
 }
 
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__)\/|Tests?\.swift$/
@@ -141,7 +145,7 @@ export function needsPerson(changed: readonly Change[], files: readonly string[]
     if (hit) out.push(`${c.path} is ${hit[1]}`)
     // Changing a file a check runs could weaken the check. A new one inside the item's paths is the item's own test.
     else if (named.has(c.path) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by a predicate`)
-    else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} removes or changes existing test lines`)
+    else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} ${EDITED_TEST}`)
     else if (c.skips > 0) out.push(`${c.path} adds a skipped test`)
     else if (!inPaths(c.path, files)) out.push(`${c.path} is outside the item's paths`)
   }

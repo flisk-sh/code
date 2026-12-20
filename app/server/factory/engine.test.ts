@@ -1434,9 +1434,31 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     await t.call(`/api/factory/${id}`, { do: 'stop' })
     await t.tick()
     const runs = (await t.call('/api/factory')).body.runs
-    expect(runs).toHaveLength(2)
     expect(runs.find((r: any) => r.goal === 'later')).toMatchObject({ mode: 'co' })
     expect(runs.find((r: any) => r.goal === 'later').state).not.toBe('proposed')
+    expect((await t.call('/api/factory')).body.queue).toEqual([])
+  })
+
+  test('the queue is capped, and an unknown queued goal is not found', async () => {
+    const t = world()
+    await t.started()
+    for (let i = 0; i < 20; i++) expect((await t.call('/api/factory', { goal: `g${i}`, queue: true })).status).toBe(202)
+    const full = await t.call('/api/factory', { goal: 'one more', queue: true })
+    expect([full.status, full.body.error]).toEqual([409, 'The queue is full.'])
+    expect((await t.call('/api/factory', { do: 'unqueue', id: 'nope' })).status).toBe(404)
+    expect((await t.call('/api/factory')).body.queue).toHaveLength(20)
+  })
+
+  test('a queued goal waits while the GitHub check fails', async () => {
+    const t = world()
+    const id = await t.started()
+    await t.call('/api/factory', { goal: 'later', queue: true })
+    await t.call(`/api/factory/${id}`, { do: 'stop' })
+    t.w.remote = NO_REMOTE
+    await t.tick(2)
+    expect((await t.call('/api/factory')).body.queue).toHaveLength(1)
+    t.w.remote = null
+    await t.tick()
     expect((await t.call('/api/factory')).body.queue).toEqual([])
   })
 

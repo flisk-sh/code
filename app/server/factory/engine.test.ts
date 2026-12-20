@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -86,7 +86,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const key = (p: string) => /"key":"(\w+)"/.exec(p)![1]!
   const replies = new Map<string, string>()
   const deps: FactoryDeps = {
-    dataDir: dir, projectRoot: dir, now: () => w.clock, env: {}, autoStart: () => !!w.autoStart,
+    dataDir: dir, projectRoot: dir, now: () => w.clock, env: {}, autoStart: () => !!w.autoStart, defaultMode: () => w.factoryMode ?? 'co',
     exec: async (argv) => {
       const got = await run(argv)
       // The process dies right after the effect, before it can record it.
@@ -212,6 +212,22 @@ describe('factory runs (ADR-158)', () => {
       const t = world({ autoStart: false })
       expect((await plan(t, 'auto')).state).toBe('approval')
       expect(t.w.cards).toHaveLength(1)
+    })
+  })
+
+  describe('Factory mode setting', () => {
+    test('a proposal without a mode is planned in auto mode when the setting is auto', async () => {
+      const t = world({ factoryMode: 'auto', autoStart: true })
+      const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick(2)
+      const r = await t.get()
+      expect(r.mode).toBe('auto')
+      expect(r.state).toBe('running')
+    })
+    test('with the setting co, or a mode in the body, the body wins and co is the fallback', async () => {
+      const t = world({ factoryMode: 'co' })
+      expect((await t.call('/api/factory', { goal: 'g1' })).body.mode).toBe('co')
     })
   })
 

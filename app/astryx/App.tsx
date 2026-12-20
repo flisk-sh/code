@@ -1493,6 +1493,13 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
     if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
   }
+  const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
+  const changeFactoryMode = async (value) => {
+    const before = factoryMode
+    setStatus((s) => ({ ...s, factoryMode: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
+  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1543,6 +1550,8 @@ function ProfilePanel({ status, setStatus }) {
             </VStack>
             <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
           </HStack>
+          <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
+          <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>

@@ -86,6 +86,8 @@ export interface FactoryDeps {
   env?: Record<string, string | undefined>
   /** Whether an Auto-Factory run starts its own plan when planning ends with no question. Absent: yes. Read at each plan. */
   autoStart?: () => boolean
+  /** The mode of a goal proposed with none (the agent API). Absent: Co-Factory. Read at each proposal. */
+  defaultMode?: () => 'auto' | 'co'
 }
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
@@ -1234,7 +1236,7 @@ export function createFactory(deps: FactoryDeps) {
         // Said before the goal is taken, so it is not lost to a problem only the person can fix.
         const problem = await preflight()
         if (problem) return json({ error: problem }, 409)
-        const r: Run = { id: randomUUID().slice(0, 8), goal, mode: body.mode === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], choices: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
+        const r: Run = { id: randomUUID().slice(0, 8), goal, mode: (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], choices: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
         runs.set(r.id, r)
         save(r)
         keepPictures(r, pics)

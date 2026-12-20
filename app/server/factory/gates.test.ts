@@ -89,6 +89,28 @@ describe('the merge gate (ADR-158)', () => {
   })
 })
 
+describe('GEL proof replaces the person for test edits', () => {
+  const PROOF = 'GEL proved the change is tested'
+  const file = (path: string, weak?: number) => ({ status: 'M', path, removed: 1, skips: 0, ...(weak === undefined ? {} : { weak }) })
+  const edit = (weak?: number) => [file('src/a.test.ts', weak)]
+  const run = (changed: ReturnType<typeof edit>, over: Partial<GateFacts> = {}) => mergeGate(facts({ changed, gel: true, ...over }))
+  test('a test edit or a factory file with green GEL and a passing verdict merges', () => {
+    expect(run(edit(0))).toEqual({ do: 'merge', why: PROOF })
+    expect(run([file('app/server/factory/budget/x.ts', 0)], { files: ['app/server/factory/'] }).why).toBe(PROOF)
+  })
+  test.each([
+    ['a removed test line', run(edit(1))],
+    ['a missing weak count', run(edit())],
+    ['no GEL check', run(edit(0), { gel: undefined })],
+    ['a red GEL check', run(edit(0), { gel: false })],
+    ['Co-Factory', run(edit(0), { co: true })],
+    ['another protected path', run([...edit(0), file('.github/ci.yml', 0)], { files: ['src/', '.github/'] })],
+  ])('%s goes to the person', (_why, gate) => expect(gate.do).toBe('person'))
+  test('a failed verdict is fixed, not merged', () => {
+    expect(run(edit(0), { verdict: { head: 'h1', patchId: 'x', pass: false, why: 'no' } }).do).toBe('fix')
+  })
+})
+
 describe('limits, issues, ratchets and records', () => {
   test('a run stops on time, tokens or a stall', () => {
     const used = { wallMs: 0, tokens: 0, quietMs: 0 }

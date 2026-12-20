@@ -3,7 +3,7 @@
 
 export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
 export interface CheckName { name: string; app?: string }
-export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number; /** Its own diff was too large to read: it is never hidden, and always needs a click. */ unread?: boolean }
+export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number; /** Removed lines that are a test, it, describe, expect or assert line. Missing means weak. */ weak?: number; /** Its own diff was too large to read: it is never hidden, and always needs a click. */ unread?: boolean }
 export type Result = 'pass' | 'fail' | 'inconclusive'
 export interface Predicate { id: string; argv: string[] }
 export interface Verdict { head: string; patchId: string; pass: boolean; why: string; /** What it found for each review thread the owner said it fixed. */ threads?: Record<string, { answered: boolean; why: string; /** It was shown the thread whole. */ whole?: boolean }> }
@@ -31,6 +31,8 @@ export interface GateFacts {
   /** The patch-id the person approved on a card. */
   clicked?: string
   co: boolean
+  /** The check "gel / GEL guards" is green on the pushed commit. */
+  gel?: boolean
   /** Milliseconds since the head was pushed. */
   age: number
 }
@@ -92,17 +94,40 @@ export function mergeGate(f: GateFacts): Gate {
   if (open.length) return no('settle', 'a review thread waits to be resolved')
 
   const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
-  if (held.length && f.clicked !== f.patchId) return no('person', held.join('; '))
+  if (held.length && f.clicked !== f.patchId) {
+    const onlyChange = !pr.draft && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates)
+    return onlyChange ? no('merge', GEL_PROOF) : no('person', held.join('; '))
+  }
   return no('merge', 'every check is green')
 }
 
 const PROTECTED: readonly [RegExp, string][] = [
-  [/(^|\/)\.github\/|(^|\/)\.(claude|githooks|husky)\/|(^|\/)\.(mcp\.json|gitattributes)$/, 'CI, hooks or agent settings'],
-  [/(^|\/)(auth|login|secrets?|billing|payments?|migrations?|deploy)[^/]*(\/|\.[^/]*$)|(^|\/)(Dockerfile[^/]*|wrangler\.(toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
+  [/(?:^|\/)(?:\.github\/|\.(?:claude|githooks|husky)\/|\.(?:mcp\.json|gitattributes)$)/, 'CI, hooks or agent settings'],
+  [/(?:(?:^|\/)(?:auth|login|secrets?|billing|payments?|migrations?|deploy)(?:[^/]*\/|[^/.]*\.[^/]*$)|(?:^|\/)(?:Dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml)$|\.tf$)/i, 'auth, secrets, billing, migration or deploy'],
   [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
   [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Package\.resolved)$/, 'a lockfile'],
-  [/(^|\/)(__snapshots__|fixtures|test-?helpers?)\/|\.snap$/, 'test fixtures or snapshots'],
+  [/(?:(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$)/, 'test fixtures or snapshots'],
 ]
+export const GEL_PROOF = 'GEL proved the change is tested'
+const FACTORY_DIR = 'app/server/factory/'
+
+const EDITED_TEST = 'removes or changes existing test lines'
+
+/** Whether one change's only reasons for the person are ones GEL's proof answers. */
+function gelAnswers(c: Change, files: readonly string[], predicates: readonly Predicate[]): boolean {
+  const why = needsPerson([c], files, predicates)
+  if (!why.length) return true
+  if (c.unread || why.length > 1) return false
+  if (PROTECTED.some(([re]) => re.test(c.path))) return c.path.startsWith(FACTORY_DIR)
+  return TEST_FILE.test(c.path) && c.status !== 'A' && c.skips === 0 && why[0]?.endsWith(EDITED_TEST) === true
+}
+
+/** Every reason for the person is an edited existing test file or a protected file under app/server/factory, and no test file loses a test or assertion line. */
+export function gelCovers(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[]): boolean {
+  if (!changed.length || changed.some((c) => TEST_FILE.test(c.path) && (c.weak ?? 1) > 0)) return false
+  return changed.every((c) => gelAnswers(c, files, predicates))
+}
+
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__)\/|Tests?\.swift$/
 
 export function inPaths(path: string, files: readonly string[]): boolean {
@@ -120,7 +145,7 @@ export function needsPerson(changed: readonly Change[], files: readonly string[]
     if (hit) out.push(`${c.path} is ${hit[1]}`)
     // Changing a file a check runs could weaken the check. A new one inside the item's paths is the item's own test.
     else if (named.has(c.path) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by a predicate`)
-    else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} removes or changes existing test lines`)
+    else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} ${EDITED_TEST}`)
     else if (c.skips > 0) out.push(`${c.path} adds a skipped test`)
     else if (!inPaths(c.path, files)) out.push(`${c.path} is outside the item's paths`)
   }
@@ -286,7 +311,7 @@ export function refusedCall(tool: string, args: unknown): string | null {
 
 /** Rewrites every closing keyword GitHub acts on (close, fix, resolve in every form and case, before an issue number or link) to "Part of", so only Factory decides what closes. */
 export function defuse(text: string): string {
-  return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
+  return text.replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*(?::\s*)?(?=(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/(?:www\.)?github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+)/gi, 'Part of ')
 }
 
 /** What a check shows, and nothing more. */

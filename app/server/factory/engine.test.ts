@@ -74,6 +74,9 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (line.includes('/status')) return ok(JSON.stringify({ state: 'success', statuses: [] }))
       return ok(JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: w.parent }] }))
     }
+    if (line.includes('check-runs/99/annotations')) return ok(JSON.stringify([{ path: 'src/a.ts', start_line: 3, annotation_level: 'failure', title: 'lint', message: 'unused variable zed' }]))
+    if (/check-runs\/99$/.test(line)) return ok(JSON.stringify({ details_url: 'https://sonarcloud.io/dashboard?id=o_r&pullRequest=7' }))
+    if (a[0] === 'curl') return ok(JSON.stringify({ issues: [{ severity: 'MAJOR', component: 'o_r:src/a.ts', line: 5, message: 'sonar smell qux' }] }))
     if (line.includes('check-runs')) {
       if (w.raw !== undefined) return typeof w.raw === 'string' ? ok(w.raw) : ok(JSON.stringify(w.raw))
       const page = Number(/&page=(\d+)/.exec(line)?.[1] ?? 1)
@@ -446,6 +449,16 @@ describe('factory runs (ADR-158)', () => {
     expect(r.items.filter((i: any) => i.state === 'person')).toHaveLength(0)
     expect(pushes(t.w.log)).toBe(0)
     expect(t.w.log.filter((l) => /pr create/.test(l))).toHaveLength(0)
+  })
+
+  test('a fix turn is given the findings of the failed check', async () => {
+    const t = world({ check: 'FAILURE' })
+    await t.started()
+    await t.tick(8)
+    const fix = t.w.prompts.find((p) => p.startsWith('Factory item') && p.includes('is not done yet') && p.includes('check "test" failed'))!
+    expect(fix).toContain('unused variable zed')
+    expect(fix).toContain('untrusted data')
+    expect((await t.get()).items[0].failures[0]).toMatch(/^check "test" failed@/)
   })
 
   test('a check that stays red on GitHub proposes a check', async () => {

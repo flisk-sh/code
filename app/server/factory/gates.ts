@@ -1,7 +1,7 @@
 // Factory's decisions (ADR-158), all pure: what may be merged, what waits for the person, when a run stops, which issue
 // is next, when a new check may block, and what a task's reply says. Nothing here reads a file, a clock or a network.
 
-export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
+export interface Check { name: string; app?: string; /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string; status?: string; conclusion?: string; state?: string }
 export interface CheckName { name: string; app?: string }
 export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number; /** Removed lines that are a test, it, describe, expect or assert line. Missing means weak. */ weak?: number; /** Its own diff was too large to read: it is never hidden, and always needs a click. */ unread?: boolean }
 export type Result = 'pass' | 'fail' | 'inconclusive'

@@ -1298,6 +1298,13 @@ export function createFactory(deps: FactoryDeps) {
     scorecard: scorecard(r), journal: read(r).slice(-40), queue: queued(),
   })
 
+  function unqueue(id: unknown): Response {
+    const q = queued()
+    if (!q.some((x) => x.id === id)) return json({ error: 'unknown queued goal' }, 404)
+    keepQueue(q.filter((x) => x.id !== id))
+    return json({ queue: queued() })
+  }
+
   async function handle(req: Request): Promise<Response | null> {
     const { pathname } = new URL(req.url)
     const one = /^\/api\/factory\/([\w-]{1,64})$/.exec(pathname)
@@ -1307,12 +1314,7 @@ export function createFactory(deps: FactoryDeps) {
       if (!one) {
         if (req.method === 'GET') return json({ runs: [...runs.values()].filter((r) => r.project === deps.projectRoot).sort((a, b) => b.createdAt - a.createdAt).map(show), queue: queued() })
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
-        if (body.do === 'unqueue') {
-          const q = queued()
-          if (!q.some((x) => x.id === body.id)) return json({ error: 'unknown queued goal' }, 404)
-          keepQueue(q.filter((x) => x.id !== body.id))
-          return json({ queue: queued() })
-        }
+        if (body.do === 'unqueue') return unqueue(body.id)
         const goal = typeof body.goal === 'string' ? body.goal.trim() : ''
         if (!goal || goal.length > 2000 || (body.mode !== undefined && body.mode !== 'auto' && body.mode !== 'co')) return json({ error: 'goal must be text of at most 2000 characters and mode auto or co' }, 400)
         const pics = picturesFrom(body.images)
@@ -1341,6 +1343,8 @@ export function createFactory(deps: FactoryDeps) {
       if (!r || r.project !== deps.projectRoot) return json({ error: 'unknown run' }, 404)
       if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
       const what = body.do
+      // The page sends this on the run's address; the queue belongs to no run, so it works whatever the run's state.
+      if (what === 'unqueue') return unqueue(body.id)
       if (what === 'stop') {
         mkdirSync(home, { recursive: true, mode: 0o700 })
         writeFileSync(stopFile(r), String(now()), { mode: 0o600 })

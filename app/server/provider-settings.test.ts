@@ -81,7 +81,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -278,5 +278,19 @@ describe('factoryAutoStart setting', () => {
     if (off.ok) saveSettings(file, off.value)
     expect(loadSettings(file, base).factoryAutoStart).toBe(false)
     for (const bad of ['no', 0, null]) expect(validateSettings({ factoryAutoStart: bad }, base).ok).toBe(false)
+  })
+})
+
+describe('factoryMode setting', () => {
+  test('defaults to auto, accepts auto and co, rejects the rest, and survives a save and load', () => {
+    expect(validateSettings({}, base).ok && (validateSettings({}, base) as any).value.factoryMode).toBe('auto')
+    const co = validateSettings({ factoryMode: 'co' }, base)
+    expect(co.ok && co.value.factoryMode).toBe('co')
+    const kept = co.ok ? validateSettings({}, co.value) : co
+    expect(kept.ok && kept.value.factoryMode).toBe('co')
+    for (const bad of ['both', 1, null]) expect(validateSettings({ factoryMode: bad }, base).ok).toBe(false)
+    const file = join(mkdtempSync(join(tmpdir(), 'fm-')), 's.json')
+    writeFileSync(file, JSON.stringify({ factoryMode: 'co' }))
+    expect(loadSettings(file, base).factoryMode).toBe('co')
   })
 })

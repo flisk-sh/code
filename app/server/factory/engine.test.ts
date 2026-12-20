@@ -1534,6 +1534,21 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect((await t.call('/api/factory', { goal: 'x' })).status).toBe(409)
   })
 
+  test('Remove unqueues a goal through the run address', async () => {
+    const t = world()
+    const id = await t.started()
+    const q = await t.call('/api/factory', { goal: 'later', mode: 'co', queue: true })
+    const gone = await t.call(`/api/factory/${id}`, { do: 'unqueue', id: q.body.queued.id })
+    expect([gone.status, gone.body.queue]).toEqual([200, []])
+    expect((await t.call('/api/factory')).body.queue).toEqual([])
+    expect((await t.call(`/api/factory/${id}`, { do: 'unqueue', id: 'nope' })).status).toBe(404)
+    // Also while the run is stopped: the stopped check must not answer 409.
+    const again = await t.call('/api/factory', { goal: 'again', queue: true })
+    await t.call(`/api/factory/${id}`, { do: 'stop' })
+    const late = await t.call(`/api/factory/${id}`, { do: 'unqueue', id: again.body.queued.id })
+    expect([late.status, late.body.queue]).toEqual([200, []])
+  })
+
   test('the queue survives a restart and starts in its mode after the run is done or stopped, not while paused', async () => {
     const t = world()
     const id = await t.started()

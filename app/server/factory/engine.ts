@@ -152,7 +152,7 @@ function shown(t: Thread, n: number, of: number): { block: string; whole: boolea
 /** More open threads than one turn can be given whole go to the person. */
 const MAX_THREADS = 10
 
-export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: Thread[]; mergeSha?: string }
+export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; mergeSha?: string }
 export function parsePr(data: any): PrView | null {
   const p = data?.data?.repository?.pullRequest
   if (!p) return null

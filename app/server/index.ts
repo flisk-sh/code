@@ -19,6 +19,7 @@ import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
 import { createFactory } from './factory/engine'
+import { createSelfRebuild } from './self-rebuild'
 import { exec, factoryTasks, notify } from './factory/host'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
@@ -274,10 +275,24 @@ export function start(port = 0, deps: Deps = {}) {
       return ask('POST', `/api/tasks/${task}/messages`, images?.length ? { content, images } : { content }).then(turnEnd)
     }),
   })
+  // The Mac app (FLISK_MAC_APP) follows main when nothing is working; exit 75 tells it to start the new build.
+  const rebuild = process.env.FLISK_MAC_APP === '1'
+    ? createSelfRebuild({
+        enabled: () => settings.macRebuild !== false,
+        busy: async () => {
+          const runs = (((await (await factory.handle(new Request('http://127.0.0.1/api/factory')))?.json().catch(() => ({}))) as { runs?: { state: string }[] }).runs ?? [])
+          if (runs.some((r) => r.state === 'planning' || r.state === 'running')) return true
+          return !!((await ask('GET', '/api/tasks')).body as { tasks?: { canStop?: boolean }[] }).tasks?.some((t) => t.canStop)
+        },
+        exec: async (argv) => { const r = await exec(argv, { cwd: deps.projectRoot ?? process.cwd(), timeoutMs: 600_000 }); return { code: r.code, out: r.out } },
+        restart: () => process.exit(75),
+        log: (l) => console.log(l),
+      })
+    : null
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
-    onTick: () => { void babysit.tick(); void factory.tick() },
+    onTick: () => { void babysit.tick(); void factory.tick(); void rebuild?.tick() },
     projectRoot: deps.projectRoot ?? process.cwd(),
     fire: async (r) => {
       const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
@@ -358,7 +373,7 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.macRebuild === false ? { macRebuild: false } : {}), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -392,7 +407,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; macRebuild?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

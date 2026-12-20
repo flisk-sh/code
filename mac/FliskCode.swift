@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       p.currentDirectoryURL = URL(fileURLWithPath: bakedRepoDir)
     }
     env["FLISK_EXIT_ON_STDIN_EOF"] = "1"
+    env["FLISK_MAC_APP"] = "1"  // lets the server rebuild from a newer main when idle; it exits 75 when the new build is ready
     p.environment = env
     let life = Pipe(); p.standardInput = life; lifeline = life  // the child stops when this pipe closes, even if the app is force-quit
     let out = Pipe(); p.standardOutput = out; p.standardError = out
@@ -116,6 +117,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     p.terminationHandler = { [weak self] proc in
       DispatchQueue.main.async {
         guard let self, self.generation == gen else { return }
+        // Exit 75: the server rebuilt this app from a newer main. Open the new build and quit this one.
+        if proc.terminationStatus == 75 {
+          let built = bakedRepoDir + "/mac/build/Flisk Code.app"
+          if FileManager.default.fileExists(atPath: built) {
+            let o = Process(); o.executableURL = URL(fileURLWithPath: "/usr/bin/open"); o.arguments = ["-n", built]
+            try? o.run(); o.waitUntilExit()
+            NSApp.terminate(nil); return
+          }
+          self.startServer(); return
+        }
         self.unsent = false  // the page is gone with the server; nothing is left to protect
         self.web.loadHTMLString(self.page("Flisk Code stopped", "<pre class=e>\(self.esc(seen))</pre><p>Exit status \(proc.terminationStatus).</p><p><a href=\"flisk-restart:\" style=\"color:#93c5fd\">Restart the server</a></p>"), baseURL: nil)
       }

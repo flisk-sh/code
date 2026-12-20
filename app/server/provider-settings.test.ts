@@ -81,7 +81,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', macRebuild: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -292,5 +292,16 @@ describe('factoryMode setting', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'fm-')), 's.json')
     writeFileSync(file, JSON.stringify({ factoryMode: 'co' }))
     expect(loadSettings(file, base).factoryMode).toBe('co')
+  })
+})
+
+describe('macRebuild setting', () => {
+  test('on by default, saved when switched off, refused when not a boolean', () => {
+    expect(base.macRebuild).not.toBe(false)
+    const off = validateSettings({ macRebuild: false }, base)
+    expect(off.ok && off.value.macRebuild).toBe(false)
+    const kept = off.ok ? validateSettings({ attribution: false }, off.value) : off
+    expect(kept.ok && kept.value.macRebuild).toBe(false)
+    for (const bad of ['no', 0, null]) expect(validateSettings({ macRebuild: bad }, base).ok).toBe(false)
   })
 })

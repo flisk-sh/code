@@ -554,6 +554,8 @@ describe('the default mode for new tasks', () => {
     expect(app).toContain('Default mode for new tasks')
     expect(app).toContain('Auto-Factory starts its own plans')
     expect(app).toContain('factoryAutoStart: value')
+    expect(app).toContain('Rebuild the Mac app from a newer main')
+    expect(app).toContain('macRebuild: value')
     const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
     expect(pick).not.toContain('/api/settings')
   })

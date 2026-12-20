@@ -1493,6 +1493,12 @@ function ProfilePanel({ status, setStatus }) {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
     if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
   }
+  const macRebuild = status?.macRebuild !== false
+  const changeMacRebuild = async (value) => {
+    setStatus((s) => ({ ...s, macRebuild: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ macRebuild: value }) }).catch(() => null)
+    if (!r?.ok) setStatus((s) => ({ ...s, macRebuild: !value }))
+  }
   const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
   const changeFactoryMode = async (value) => {
     const before = factoryMode
@@ -1552,6 +1558,13 @@ function ProfilePanel({ status, setStatus }) {
           </HStack>
           <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
           <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+            <VStack gap={1}>
+              <Text type="label" weight="semibold">Rebuild the Mac app from a newer main</Text>
+              <Text type="supporting" color="secondary">When on, the Mac app rebuilds itself from a newer main and restarts, only while no run or task is working.</Text>
+            </VStack>
+            <Switch label="Rebuild the Mac app from a newer main" isLabelHidden value={macRebuild} isDisabled={!status} onChange={changeMacRebuild} />
+          </HStack>
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>

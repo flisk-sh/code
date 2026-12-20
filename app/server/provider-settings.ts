@@ -58,6 +58,8 @@ export interface Settings {
   factoryAutoStart?: boolean
   /** The mode a goal proposed without one (the agent API) is planned in. Absent: auto. */
   factoryMode?: 'auto' | 'co'
+  /** Rebuild from a newer main and relaunch while nothing is working. Absent: on. */
+  autoUpdate?: boolean
 }
 
 export const DEFAULT_MODES = ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'] as const
@@ -95,7 +97,7 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
@@ -108,6 +110,8 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
   const factoryAutoStart = input.factoryAutoStart ?? current.factoryAutoStart !== false
   if (input.factoryMode !== undefined && input.factoryMode !== 'auto' && input.factoryMode !== 'co') return { ok: false, error: 'factoryMode must be auto or co' }
   const factoryMode: 'auto' | 'co' = (input.factoryMode as 'auto' | 'co' | undefined) ?? (current.factoryMode === 'co' ? 'co' : 'auto')
+  if (input.autoUpdate !== undefined && typeof input.autoUpdate !== 'boolean') return { ok: false, error: 'autoUpdate must be true or false' }
+  const autoUpdate = input.autoUpdate ?? current.autoUpdate !== false
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
@@ -122,13 +126,13 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
     ceilings[key] = v as number
   }
-  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, ...ceilings } }
+  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings } }
 }
 
 export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
     if (checked.ok) return checked.value
     // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
@@ -141,7 +145,7 @@ export function loadSettings(path: string, fallback: Settings): Settings {
     if (active.ok) kept = active.value
     const flag = validateSettings({ attribution: v.attribution }, kept)
     if (flag.ok) kept = flag.value
-    for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
+    for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
       const next = validateSettings(one, kept)
       if (next.ok) kept = next.value
     }

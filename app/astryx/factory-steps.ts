@@ -286,3 +286,12 @@ export const askCardOf = (rows, { hidden = false } = {}, picks = {}, typed = '')
 
 /** What a click on Skills does: leave any page (which mounts the Composer) and open the skill menu at once. */
 export const skillsClick = (_page) => ({ page: null, skillsOpen: true })
+
+/** A goal sent while a run is live (a Factory mode picked in its thread) is queued, not refused. */
+export const queuesGoal = (route, chosen) => route === 'held' && (chosen === 'co' || chosen === 'auto')
+
+export const modeName = (mode) => (mode === 'auto' ? 'Auto-Factory' : 'Co-Factory')
+
+/** The queued goals of a run as list rows: id for Remove, label with the mode each will run in. */
+export const queueRows = (run) =>
+  (Array.isArray(run?.queue) ? run.queue : []).map((q) => ({ id: q.id, label: `${q.goal.length > 80 ? `${q.goal.slice(0, 80)}…` : q.goal} · ${modeName(q.mode)}` }))

@@ -47,11 +47,19 @@ describe('the merge gate (ADR-158)', () => {
     ['a verdict for other code', facts({ verdict: { head: 'h0', patchId: 'y', pass: true, why: '' } }), 'verify'],
     ['a refusing verdict', facts({ verdict: { head: 'h1', patchId: 'x', pass: false, why: 'broken' } }), 'fix'],
     ['a draft', facts({}, { draft: true }), 'person'],
+    ['a draft a person made after Factory lifted its own', facts({ madeDraft: false }, { draft: true }), 'person'],
+    ['a Factory draft whose verdict is for another head', facts({ madeDraft: true, verdict: { head: 'h0', patchId: 'x', pass: true, why: '' } }, { draft: true }), 'verify'],
+    ['a Factory draft the verifier refused', facts({ madeDraft: true, verdict: { head: 'h1', patchId: 'x', pass: false, why: 'broken' } }, { draft: true }), 'fix'],
     ['Co-Factory', facts({ co: true }), 'person'],
     ['a changed workflow', facts({ changed: [{ status: 'M', path: '.github/workflows/ci.yml', removed: 1, skips: 0 }], files: ['.github/'] }), 'person'],
     ['a click for other code', facts({ co: true, clicked: 'old' }), 'person'],
   ]
   test.each(blocked)('does not merge with %s', (_, f, want) => expect(mergeGate(f).do).toBe(want as never))
+
+  test('a Factory draft is taken off once the verifier passed this head and patch', () => {
+    expect(mergeGate(facts({ madeDraft: true }, { draft: true })).do).toBe('ready')
+    expect(mergeGate(facts({ madeDraft: true, co: true }, { draft: true })).do).toBe('person')
+  })
 
   test('a verdict follows the same patch to a new head, and a click covers only that patch', () => {
     expect(mergeGate(facts({ verdict: { head: 'h0', patchId: 'x', pass: true, why: '' } })).do).toBe('merge')

@@ -27,7 +27,7 @@ export interface Item extends PlanItem {
   state: ItemState; attempts: number; turns: number
   why?: string
   task?: string; dir?: string; branch?: string
-  pr?: number; url?: string; head?: string; pushedAt?: number; mergedAt?: number; mergeSha?: string
+  pr?: number; url?: string; /** Factory opened the pull request as a draft and has not lifted it. */ madeDraft?: boolean; head?: string; pushedAt?: number; mergedAt?: number; mergeSha?: string
   verdict?: Verdict; clicked?: string; card?: string
   /** What the open card is about; an answer counts only for that. */
   cardFor?: string
@@ -689,12 +689,19 @@ export function createFactory(deps: FactoryDeps) {
     const names = await must(git(r, dir, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '-z', `${tip}...${head}`]), 'listing the changed files')
     const body = prBody({ title: i.title, what: i.what, issue: i.issue, closes: i.closes, changed: names.split('\0').filter(Boolean), predicates: i.predicates })
     if (have[0]) {
+      // No record of the pull request yet: Factory opened it, as a draft, before the app stopped.
+      if (!i.pr && i.madeDraft === undefined) i.madeDraft = true
       Object.assign(i, { pr: have[0].number, url: have[0].url })
       await must(sh(r, ['gh', 'pr', 'edit', String(have[0].number), '--repo', r.repo, '--body', body], dir, { write: true }), 'updating the pull request body')
+      // A new commit has no verdict yet: a Factory pull request goes back to a draft.
+      if (i.head !== head && i.madeDraft !== undefined) {
+        await must(sh(r, ['gh', 'pr', 'ready', String(have[0].number), '--repo', r.repo, '--undo'], dir, { write: true }), 'making the pull request a draft again')
+        i.madeDraft = true
+      }
     } else {
       journal(r, 'open pull request', i.branch, i)
-      const url = await must(sh(r, ['gh', 'pr', 'create', '--repo', r.repo, '--base', r.base, '--head', i.branch!, '--title', i.title, '--body', body], dir, { write: true }), 'opening the pull request')
-      Object.assign(i, { url: url.split('\n').pop(), pr: Number(url.split('/').pop()) })
+      const url = await must(sh(r, ['gh', 'pr', 'create', '--draft', '--repo', r.repo, '--base', r.base, '--head', i.branch!, '--title', i.title, '--body', body], dir, { write: true }), 'opening the pull request')
+      Object.assign(i, { url: url.split('\n').pop(), pr: Number(url.split('/').pop()), madeDraft: true })
     }
     // Published only now: a failure above is tried again without another turn.
     i.head = head
@@ -754,6 +761,8 @@ export function createFactory(deps: FactoryDeps) {
   async function watchPr(r: Run, i: Item): Promise<void> {
     const pr = await view(r, i.pr!)
     if (!pr) return
+    // Seen as not a draft: someone took the draft off, so a later draft is theirs, not Factory's.
+    if (!pr.draft && i.madeDraft) i.madeDraft = false
     if (pr.mergeable === 'CONFLICTING') i.conflict = true
     else if (pr.mergeable === 'MERGEABLE') delete i.conflict
     const tip = await baseTip(r, i.dir!)
@@ -776,7 +785,7 @@ export function createFactory(deps: FactoryDeps) {
       }
       results.set(at, got)
     }
-    const facts: GateFacts = { pr, pushed: i.head!, behind, required: r.required, optional: r.optional, changed, files: i.files, predicates, results: results.get(at)!, answers: i.answers, verdict: i.verdict, patchId, clicked: i.clicked, co: r.mode === 'co', gel: pr.checks.some((c) => c.name === 'gel / GEL guards' && (c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)) === 'SUCCESS'), age: now() - (i.pushedAt ?? now()) }
+    const facts: GateFacts = { pr, pushed: i.head!, behind, required: r.required, optional: r.optional, changed, files: i.files, predicates, results: results.get(at)!, answers: i.answers, verdict: i.verdict, patchId, clicked: i.clicked, co: r.mode === 'co', madeDraft: i.madeDraft, gel: pr.checks.some((c) => c.name === 'gel / GEL guards' && (c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)) === 'SUCCESS'), age: now() - (i.pushedAt ?? now()) }
     const gate = mergeGate(facts)
     if (i.why !== gate.why) journal(r, `gate: ${gate.do}`, gate.why, i)
     i.why = gate.why
@@ -787,6 +796,14 @@ export function createFactory(deps: FactoryDeps) {
       if (i.threads.length > MAX_THREADS) return toPerson(r, i, `more than ${MAX_THREADS} review threads are open`)
       if (i.threads.some((t) => !t.trusted)) return toPerson(r, i, 'a review thread from outside the repository is open: resolve it on GitHub, no task reads it')
       i.state = 'owning'
+      return
+    }
+    if (gate.do === 'ready') {
+      journal(r, 'ready', i.head, i)
+      await must(sh(r, ['gh', 'pr', 'ready', String(i.pr), '--repo', r.repo], deps.projectRoot, { write: true }), 'taking the draft off the pull request')
+      // Looked at again; the merge comes on the next pass, from what GitHub says.
+      const again = await view(r, i.pr!)
+      if (again && !again.draft) i.madeDraft = false
       return
     }
     if (gate.do === 'verify') return verify(r, i, patchId, diff, unread)

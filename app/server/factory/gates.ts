@@ -33,11 +33,13 @@ export interface GateFacts {
   co: boolean
   /** The check "gel / GEL guards" is green on the pushed commit. */
   gel?: boolean
+  /** Factory opened the pull request as a draft and no person has taken that over. */
+  madeDraft?: boolean
   /** Milliseconds since the head was pushed. */
   age: number
 }
 
-export interface Gate { do: 'merged' | 'merge' | 'wait' | 'update' | 'fix' | 'answer' | 'verify' | 'settle' | 'person' | 'stuck'; why: string }
+export interface Gate { do: 'merged' | 'merge' | 'ready' | 'wait' | 'update' | 'fix' | 'answer' | 'verify' | 'settle' | 'person' | 'stuck'; why: string }
 
 /** Failures that come from outside the change. No check in the repository could make one impossible (no ratchet). */
 export const EXTERNAL: ReadonlySet<string> = new Set(['a review thread is open', 'a review thread is not answered', 'it conflicts with its base'])
@@ -93,12 +95,15 @@ export function mergeGate(f: GateFacts): Gate {
   if (!v.pass) return no('fix', `the verifier refused it: ${v.why}`)
   if (open.length) return no('settle', 'a review thread waits to be resolved')
 
-  const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
+  // A draft Factory made is lifted once the verifier passed this very commit and patch; a person's draft is never.
+  const ours = pr.draft && f.madeDraft === true
+  if (ours && (v.head !== pr.head || v.patchId !== f.patchId)) return no('verify', 'no verifier verdict covers this commit')
+  const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
   if (held.length && f.clicked !== f.patchId) {
-    const onlyChange = !pr.draft && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates)
-    return onlyChange ? no('merge', GEL_PROOF) : no('person', held.join('; '))
+    const onlyChange = (!pr.draft || ours) && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates)
+    return onlyChange ? (ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', GEL_PROOF)) : no('person', held.join('; '))
   }
-  return no('merge', 'every check is green')
+  return ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', 'every check is green')
 }
 
 const PROTECTED: readonly [RegExp, string][] = [

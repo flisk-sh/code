@@ -103,7 +103,8 @@ export function mergeGate(f: GateFacts): Gate {
 
 const PROTECTED: readonly [RegExp, string][] = [
   [/(?:^|\/)(?:\.github\/|\.(?:claude|githooks|husky)\/|\.(?:mcp\.json|gitattributes)$)/, 'CI, hooks or agent settings'],
-  [/(?:(?:^|\/)(?:auth|login|secrets?|billing|payments?|migrations?|deploy)(?:[^/]*\/|[^/.]*\.[^/]*$)|(?:^|\/)(?:Dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml)$|\.tf$)/i, 'auth, secrets, billing, migration or deploy'],
+  [/(?:^|\/)(?:auth|login|secrets?|billing|payments?|migrations?|deploy)(?:[^/]*\/|[^/.]*\.[^/]*$)/i, 'auth, secrets, billing, migration or deploy'],
+  [/(?:^|\/)(?:Dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
   [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
   [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|Package\.resolved)$/, 'a lockfile'],
   [/(?:(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$)/, 'test fixtures or snapshots'],

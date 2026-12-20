@@ -20,12 +20,12 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
-  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
+  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ databaseId: 99, startedAt: new Date(w.clock - w.started).toISOString(), name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
     if (argv[0] === 'check') return (argv[1] === 'goal' ? (++w.goalCalls > 1 || w.early) && w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
     if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
@@ -59,6 +59,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
     if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
     if (line.startsWith('pr edit')) { w.edits.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
+    if (line.startsWith('run rerun')) { w.reruns.push(line); if (!w.stuckCheck) { w.check = 'SUCCESS'; w.started = 0 } return ok() }
     if (line.startsWith('pr ready')) { w.ready.push(line); w.draft = a.includes('--undo'); return ok() }
     if (line.startsWith('pr create')) { w.draft = a.includes('--draft'); w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
     if (line.startsWith('pr close')) { w.log.push(line); w.pr!.state = 'CLOSED'; return ok() }
@@ -169,6 +170,28 @@ describe('factory runs (ADR-158)', () => {
     const r = await t.get()
     expect(r.journal.map((j: any) => j.what)).toContain('ready')
     expect(r.journal.map((j: any) => j.what).indexOf('verdict: pass')).toBeLessThan(r.journal.map((j: any) => j.what).indexOf('ready'))
+  })
+
+  test('a cancelled or hung check is run again, at most twice per head, then goes to the person', async () => {
+    const t = world({ check: 'CANCELLED' })
+    await t.started()
+    await t.tick(6)
+    expect(t.w.reruns).toEqual(['run rerun --job 99 --repo o/r'])
+    expect((await t.get()).journal.map((j: any) => j.what)).toContain('check run again')
+    await finish(t)
+    expect(merges(t.w.log)).toBe(1)
+
+    const hung = world({ check: 'IN_PROGRESS', started: 2 * 3_600_000 })
+    await hung.started()
+    await hung.tick(6)
+    expect(hung.w.reruns.length).toBeGreaterThanOrEqual(1)
+
+    const never = world({ check: 'CANCELLED', stuckCheck: true })
+    await never.started()
+    await never.tick(10)
+    expect(never.w.reruns).toHaveLength(2)
+    expect(merges(never.w.log)).toBe(0)
+    expect((await never.get()).items[0].state).toBe('person')
   })
 
   test('a draft a person made after taking Factory\'s draft off is not lifted by Factory', async () => {

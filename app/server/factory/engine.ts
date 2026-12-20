@@ -8,7 +8,7 @@ import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
-import { brokenCheck, GEL_PROOF, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 
 /** How the planning turn must talk when it cannot plan. Each sentence answers a bad reply a person got: a guess dressed as a finding, and an ask for a path nobody could give. */
@@ -27,7 +27,7 @@ export interface Item extends PlanItem {
   state: ItemState; attempts: number; turns: number
   why?: string
   task?: string; dir?: string; branch?: string
-  pr?: number; url?: string; /** Factory opened the pull request as a draft and has not lifted it. */ madeDraft?: boolean; head?: string; pushedAt?: number; mergedAt?: number; mergeSha?: string
+  pr?: number; url?: string; /** Factory opened the pull request as a draft and has not lifted it. */ madeDraft?: boolean; head?: string; pushedAt?: number; /** Check jobs run again for this head. */ reruns?: { head: string; n: number }; mergedAt?: number; mergeSha?: string
   verdict?: Verdict; clicked?: string; card?: string
   /** What the open card is about; an answer counts only for that. */
   cardFor?: string
@@ -134,7 +134,7 @@ const tail = (s: string) => redact(s.trim().slice(-1500), [])
 const hashPlan = (r: Run) => createHash('sha256').update(JSON.stringify([r.goal, r.mode, r.predicates, r.optional, r.items.filter((i) => !i.rule && !i.fix).map((i) => [i.id, i.files, i.predicates])])).digest('hex')
 
 const PR_QUERY = `query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){state headRefOid isDraft mergeable mergeCommit{oid}
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name status conclusion checkSuite{app{slug}}} ... on StatusContext{context state}}}}}}}
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{databaseId name startedAt status conclusion checkSuite{app{slug}}} ... on StatusContext{context state}}}}}}}
 reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line originalLine comments(first:20){pageInfo{hasNextPage} nodes{authorAssociation author{__typename login} body}}}}}}}`
 const RESOLVE = 'mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}'
 /** Review text is written by others: it cannot close its own tag. */
@@ -152,7 +152,7 @@ function shown(t: Thread, n: number, of: number): { block: string; whole: boolea
 /** More open threads than one turn can be given whole go to the person. */
 const MAX_THREADS = 10
 
-export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: Thread[]; mergeSha?: string }
+export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; mergeSha?: string }
 export function parsePr(data: any): PrView | null {
   const p = data?.data?.repository?.pullRequest
   if (!p) return null
@@ -160,7 +160,7 @@ export function parsePr(data: any): PrView | null {
   return {
     state: p.state, head: p.headRefOid, draft: !!p.isDraft, mergeable: p.mergeable, mergeSha: p.mergeCommit?.oid,
     more: !!(roll?.pageInfo?.hasNextPage || p.reviewThreads?.pageInfo?.hasNextPage),
-    checks: (roll?.nodes ?? []).map((c: any) => (c.context ? { name: c.context, state: c.state } : { name: c.name, app: c.checkSuite?.app?.slug, status: c.status, conclusion: c.conclusion })),
+    checks: (roll?.nodes ?? []).map((c: any) => (c.context ? { name: c.context, state: c.state } : { name: c.name, id: c.databaseId, startedAt: c.startedAt, app: c.checkSuite?.app?.slug, status: c.status, conclusion: c.conclusion })),
     threads: (p.reviewThreads?.nodes ?? []).map((t: any): Thread => {
       const all = (t.comments?.nodes ?? []) as any[]
       const comments = all.map((c) => ({ author: String(c.author?.login ?? 'someone'), body: String(c.body ?? '') }))
@@ -770,6 +770,16 @@ export function createFactory(deps: FactoryDeps) {
       results.set(at, got)
     }
     const facts: GateFacts = { pr, pushed: i.head!, behind, required: r.required, optional: r.optional, changed, files: i.files, predicates, results: results.get(at)!, answers: i.answers, verdict: i.verdict, patchId, clicked: i.clicked, co: r.mode === 'co', madeDraft: i.madeDraft, gel: pr.checks.some((c) => c.name === 'gel / GEL guards' && (c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)) === 'SUCCESS'), age: now() - (i.pushedAt ?? now()) }
+    // A check job that was cancelled or hung is run again, twice per head; the third time it is for the person.
+    const stale = pr.checks.filter((c) => c.id !== undefined && !(r.optional.includes(c.name) && !r.required.some((q) => q.name === c.name)) && (c.conclusion === 'CANCELLED' || (c.status !== undefined && c.status !== 'COMPLETED' && c.startedAt !== undefined && now() - Date.parse(c.startedAt) > SILENT_CHECK_MS)))
+    if (stale.length && pr.head === i.head) {
+      const used = i.reruns?.head === i.head ? i.reruns.n : 0
+      if (used >= 2) return toPerson(r, i, `check "${stale[0]!.name}" was cancelled or hung again after it was run twice`)
+      for (const c of stale) await must(sh(r, ['gh', 'run', 'rerun', '--job', String(c.id), '--repo', r.repo], deps.projectRoot, { write: true }), 'running a check again')
+      i.reruns = { head: i.head!, n: used + 1 }
+      journal(r, 'check run again', stale.map((c) => c.name).join(', '), i)
+      return
+    }
     const gate = mergeGate(facts)
     if (i.why !== gate.why) journal(r, `gate: ${gate.do}`, gate.why, i)
     i.why = gate.why

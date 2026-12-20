@@ -206,7 +206,7 @@ export function createFactory(deps: FactoryDeps) {
     for (const f of readdirSync(home)) if (f.endsWith('.json')) {
       const r = JSON.parse(readFileSync(join(home, f), 'utf8')) as Run
       // Stored passes and verdicts are not evidence after a restart: a shell could have written them.
-      for (const i of r.items) { delete i.verdict; if (i.state === 'verifying') i.state = 'checking' }
+      for (const i of r.items) { delete i.verdict; if (i.state === 'verifying') i.state = 'checking'; if (i.state === 'proving') { i.state = 'ready'; delete i.card; delete i.next; delete i.argv } }
       r.results = {}
       r.choices ??= []
       // Checks an earlier version proposed for what is no mistake: nobody can prove one, so the run cannot finish.
@@ -504,11 +504,21 @@ export function createFactory(deps: FactoryDeps) {
     }
     // Only a commit with the mistake can prove a check, so a failure without one asks for none.
     if (at && !noRatchet(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
+    if (i.rule && (again || i.failures.length >= 2 || i.attempts >= LIMITS.attempts)) return drop(r, i)
     if (again || i.attempts >= LIMITS.attempts) return toPerson(r, i, again ? `the same failure twice on one commit: ${why}` : `${LIMITS.attempts} attempts used: ${why}`)
     i.why = why
     i.state = 'owning'
   }
+  /** A new check that CI could not prove is dropped: the run finishes without a person. */
+  const drop = async (r: Run, i: Item): Promise<void> => {
+    const open = i.pr && !i.mergedAt
+    i.state = 'done'
+    i.why = 'dropped: could not be proven in CI'
+    journal(r, 'dropped', i.why, i)
+    if (open) await sh(r, ['gh', 'pr', 'close', String(i.pr), '--repo', r.repo], deps.projectRoot, { write: true })
+  }
   const toPerson = async (r: Run, i: Item, why: string) => {
+    if (i.rule && !i.mergedAt) return drop(r, i)
     i.state = 'person'
     i.why = why
     journal(r, 'needs you', why, i)
@@ -560,7 +570,7 @@ export function createFactory(deps: FactoryDeps) {
       ? [
           `Factory item "${i.title}" of the goal: ${r.goal}`,
           i.what,
-          i.rule ? `Write a check under scripts/factory-checks/ that takes a directory as its last argument, exits non-zero there when the mistake "${i.rule}" is present and 0 when it is not. Say its command in your last line as: CHECK: <command without the directory>` : `Change only: ${i.files.join(', ')}.`,
+          i.rule ? `Write a check under scripts/factory-checks/ that takes a directory as its last argument, exits non-zero there when the mistake "${i.rule}" is present and 0 when it is not. Say its command in your last line as: CHECK: <command without the directory>\nCommit the check script under scripts/factory-checks/ together with a test that runs it on a fixture of the bad commit${i.bad ? ` (${i.bad.slice(0, 12)})` : ''} (it must fail there) and on a fixed tree (it must pass), in a test file that \`bun test\` already runs. CI runs that test on the pull request: it is the proof of the check.` : `Change only: ${i.files.join(', ')}.`,
           i.predicates.length ? `It is done when these pass: ${i.predicates.map((p) => p.argv.join(' ')).join(' ; ')}` : '',
           'Edit, test and commit on the current branch. Do not push, do not open a pull request, do not merge: the app does that after its own checks.',
         ].filter(Boolean).join('\n\n')
@@ -606,9 +616,9 @@ export function createFactory(deps: FactoryDeps) {
       if (!argv || !i.bad) return failure(r, i, 'no check', 'no CHECK: line, or no commit with the mistake to prove it on', head)
       const refused = refusedCall('Bash', { argv })
       if (refused) return failure(r, i, 'no check', refused, head)
-      // The app itself would run this, so the person sees it first, whatever the mode.
-      // Only a commit that can still be proven or published is kept: a refused line must leave nothing to push.
-      Object.assign(i, { next: head, argv, state: 'proving' })
+      // The proof is the test CI runs on this pull request: the check joins the ratchets once its checks are green and the verifier passed.
+      Object.assign(i, { next: head, argv, state: 'pushing' })
+      await push(r, i)
       return
     }
     Object.assign(i, { next: head, state: 'pushing' })
@@ -640,32 +650,6 @@ export function createFactory(deps: FactoryDeps) {
       }
     })
     return stands === asked.threads.length
-  }
-
-  async function prove(r: Run, i: Item): Promise<void> {
-    const about = `${i.next}|${i.argv!.join(' ')}`
-    const status = i.card && i.cardFor === about ? deps.approve.status(i.card) : 'none'
-    if (status === 'pending') return
-    if (status === 'denied') { delete i.card; delete i.next; delete i.argv; return toPerson(r, i, 'you did not let the new check run') }
-    if (status !== 'approved') {
-      if (i.card) deps.approve.cancel(i.card)
-      else tell(r, `a new check for ${i.title} waits for your approval`)
-      i.cardFor = about
-      i.card = deps.approve.open({ task: r.id, tool: 'factory-check', args: { command: i.argv!.join(' '), 'would stop': i.rule, commit: i.next, 'what happens': 'the app runs it itself, now and on later changes' } })
-      return
-    }
-    delete i.card
-    progress(r)
-    const before = await checkout(r, i.bad!, 'bad')
-    const [onBad, onFix] = [await check(r, { id: 'before', argv: [...i.argv!, before] }, i.dir!), await check(r, { id: 'after', argv: [...i.argv!, i.dir!] }, i.dir!)]
-    if (onBad.result !== 'fail' || onFix.result !== 'pass') {
-      const at = i.next
-      delete i.next
-      delete i.argv
-      return failure(r, i, 'check not proven', `the check must fail on the commit with the mistake (${onBad.result}) and pass now (${onFix.result})`, at)
-    }
-    r.ratchets.push({ rule: i.rule!, argv: i.argv!, runs: 0, real: 0, false: 0, level: 'report', hits: [] })
-    i.state = 'pushing'
   }
 
   async function checkout(r: Run, rev: string, name: string): Promise<string> {
@@ -797,6 +781,11 @@ export function createFactory(deps: FactoryDeps) {
       if (i.threads.some((t) => !t.trusted)) return toPerson(r, i, 'a review thread from outside the repository is open: resolve it on GitHub, no task reads it')
       i.state = 'owning'
       return
+    }
+    // Checks green and the verifier passed on this commit: the test CI ran proved the check.
+    if (i.rule && i.argv && (gate.do === 'ready' || gate.do === 'merge') && !r.ratchets.some((x) => x.rule === i.rule)) {
+      r.ratchets.push({ rule: i.rule, argv: i.argv, runs: 0, real: 0, false: 0, level: 'report', hits: [] })
+      journal(r, 'check proven in CI', i.rule, i)
     }
     if (gate.do === 'ready') {
       journal(r, 'ready', i.head, i)
@@ -1096,7 +1085,6 @@ export function createFactory(deps: FactoryDeps) {
     }
     if (now() < r.notBefore) return
     await pickUp(r)
-    for (const i of r.items.filter((x) => x.state === 'proving')) await prove(r, i)
     for (const i of r.items.filter((x) => x.state === 'pushing')) await push(r, i)
     for (const i of r.items.filter((x) => x.state === 'checking')) await watchPr(r, i)
     for (const i of r.items.filter((x) => x.state === 'watching')) await watchBase(r, i)
@@ -1121,7 +1109,7 @@ export function createFactory(deps: FactoryDeps) {
     }
     if (next) return start(r, next)
     if (r.items.every((i) => i.state === 'done')) return finish(r)
-    if (!r.items.some((i) => ['proving', 'pushing', 'checking', 'verifying', 'watching'].includes(i.state))) halt(r, 'paused', WAITING)
+    if (!r.items.some((i) => ['pushing', 'checking', 'verifying', 'watching'].includes(i.state))) halt(r, 'paused', WAITING)
   }
 
   async function goalMet(r: Run): Promise<void> {

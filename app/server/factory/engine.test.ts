@@ -1412,6 +1412,43 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect((await t.call('/api/factory', { goal: 'another' })).status).toBe(201)
   })
 
+  test('a goal sent while a run is live is queued, listed, and can be removed', async () => {
+    const t = world()
+    await t.started()
+    const q = await t.call('/api/factory', { goal: 'later', mode: 'co', queue: true })
+    expect([q.status, q.body.queued.mode]).toEqual([202, 'co'])
+    expect((await t.call('/api/factory')).body.queue.map((x: any) => x.goal)).toEqual(['later'])
+    expect((await t.get()).queue).toHaveLength(1)
+    expect((await t.call('/api/factory', { do: 'unqueue', id: q.body.queued.id })).body.queue).toEqual([])
+    expect((await t.call('/api/factory', { goal: 'x' })).status).toBe(409)
+  })
+
+  test('the queue survives a restart and starts in its mode after the run is done or stopped, not while paused', async () => {
+    const t = world()
+    const id = await t.started()
+    await t.call('/api/factory', { goal: 'later', mode: 'co', queue: true })
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
+    await t.tick(2)
+    expect((await t.call('/api/factory')).body.runs).toHaveLength(1)
+    t.restart()
+    await t.call(`/api/factory/${id}`, { do: 'stop' })
+    await t.tick()
+    const runs = (await t.call('/api/factory')).body.runs
+    expect(runs).toHaveLength(2)
+    expect(runs.find((r: any) => r.goal === 'later')).toMatchObject({ mode: 'co' })
+    expect(runs.find((r: any) => r.goal === 'later').state).not.toBe('proposed')
+    expect((await t.call('/api/factory')).body.queue).toEqual([])
+  })
+
+  test('the queued goal starts after a run is done', async () => {
+    const t = world()
+    await t.started()
+    await t.call('/api/factory', { goal: 'later', mode: 'auto', queue: true })
+    for (let i = 0; i < 30 && (await t.call('/api/factory')).body.runs.length < 2; i++) await t.tick()
+    const runs = (await t.call('/api/factory')).body.runs
+    expect(runs.map((r: any) => r.goal)).toContain('later')
+  })
+
   test('a planning turn that fails is a failed turn that is tried again, not a question, and its reason goes when the state does', async () => {
     const t = world()
     t.w.sends.push({ error: 'Claude Code ended without an answer (exit 1)' })

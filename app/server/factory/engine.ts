@@ -252,6 +252,10 @@ export function createFactory(deps: FactoryDeps) {
     journal(r, state, why)
     tell(r, `${state === 'done' ? 'done' : state === 'stopped' ? 'stopped' : 'needs you'}: ${why}`)
   }
+  type Queued = { id: string; goal: string; mode: 'auto' | 'co' }
+  const queueFile = join(home, `queue-${createHash('sha256').update(deps.projectRoot).digest('hex').slice(0, 12)}.json`)
+  const queued = (): Queued[] => { try { const q = JSON.parse(readFileSync(queueFile, 'utf8')); return Array.isArray(q) ? q : [] } catch { return [] } }
+  const keepQueue = (q: Queued[]) => { mkdirSync(home, { recursive: true, mode: 0o700 }); writeAtomic(queueFile, JSON.stringify(q), 0o600) }
   const progress = (r: Run) => { r.quietMs = 0; r.waits = 0 }
 
   /** Every command goes through here: after Stop nothing that writes is started. */
@@ -1142,6 +1146,17 @@ export function createFactory(deps: FactoryDeps) {
         }
         save(r)
       }
+      // A run ended done or stopped and nothing else is live: the next queued goal is planned.
+      const q = queued()
+      if (q.length && !another() && !(await preflight())) {
+        const next = q[0]!
+        keepQueue(q.slice(1))
+        const r = newRun(next.goal, next.mode)
+        r.state = 'planning'
+        runs.set(r.id, r)
+        save(r)
+        journal(r, 'proposed', `${next.goal} (from the queue)`)
+      }
     })().finally(() => { ticking = null }))
   }
 
@@ -1212,9 +1227,10 @@ export function createFactory(deps: FactoryDeps) {
     const status = card ? deps.approve.status(card) : ''
     return { card: status === 'pending' ? card : undefined, decided: status === 'approved' || status === 'denied' }
   }
+  const newRun = (goal: string, mode: 'auto' | 'co'): Run => ({ id: randomUUID().slice(0, 8), goal, mode, state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], choices: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] })
   const show = (r: Run) => ({
     ...r, ...cardNow(r.card), items: r.items.map((i) => ({ ...i, ...cardNow(i.card) })), grant: r.grant && { until: r.grant.until }, stopped: stopped(r), tokensUsed: Object.values(r.tokens).reduce((a, b) => a + b, 0),
-    scorecard: scorecard(r), journal: read(r).slice(-40),
+    scorecard: scorecard(r), journal: read(r).slice(-40), queue: queued(),
   })
 
   async function handle(req: Request): Promise<Response | null> {
@@ -1224,19 +1240,32 @@ export function createFactory(deps: FactoryDeps) {
     try {
       const body = req.method === 'POST' ? (((await req.json()) ?? {}) as Record<string, unknown>) : {}
       if (!one) {
-        if (req.method === 'GET') return json({ runs: [...runs.values()].filter((r) => r.project === deps.projectRoot).sort((a, b) => b.createdAt - a.createdAt).map(show) })
+        if (req.method === 'GET') return json({ runs: [...runs.values()].filter((r) => r.project === deps.projectRoot).sort((a, b) => b.createdAt - a.createdAt).map(show), queue: queued() })
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+        if (body.do === 'unqueue') {
+          const q = queued()
+          if (!q.some((x) => x.id === body.id)) return json({ error: 'unknown queued goal' }, 404)
+          keepQueue(q.filter((x) => x.id !== body.id))
+          return json({ queue: queued() })
+        }
         const goal = typeof body.goal === 'string' ? body.goal.trim() : ''
         if (!goal || goal.length > 2000 || (body.mode !== undefined && body.mode !== 'auto' && body.mode !== 'co')) return json({ error: 'goal must be text of at most 2000 characters and mode auto or co' }, 400)
         const pics = picturesFrom(body.images)
         if (typeof pics === 'string') return json({ error: pics }, 400)
         // One live run per project: a second would plan, branch and merge against the first.
         const busy = another()
+        if (busy && body.queue === true) {
+          const q = queued()
+          if (q.length >= 20) return json({ error: 'The queue is full.' }, 409)
+          const item: Queued = { id: randomUUID().slice(0, 8), goal, mode: (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co' }
+          keepQueue([...q, item])
+          return json({ queued: item, queue: queued() }, 202)
+        }
         if (busy) return json({ error: busy }, 409)
         // Said before the goal is taken, so it is not lost to a problem only the person can fix.
         const problem = await preflight()
         if (problem) return json({ error: problem }, 409)
-        const r: Run = { id: randomUUID().slice(0, 8), goal, mode: (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co', state: 'proposed', project: deps.projectRoot, repo: '', pushUrl: '', base: '', predicates: [], items: [], questions: [], choices: [], answers: [], required: [], optional: [], issues: [], protected: false, results: {}, createdAt: now(), quietMs: 0, tickedAt: 0, notBefore: 0, waits: 0, tokens: {}, filed: 0, followUps: 0, classes: {}, ratchets: [] }
+        const r = newRun(goal, (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co')
         runs.set(r.id, r)
         save(r)
         keepPictures(r, pics)

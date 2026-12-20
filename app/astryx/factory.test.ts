@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { startMode } from './default-mode'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, asksCard, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, heldNote, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, heldNote, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, queueRows, queuesGoal, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -503,5 +503,26 @@ describe('Factory as the default mode', () => {
     const pick = startMode('ask', true)
     expect(pick.value).toBe('ask')
     expect(startMode(saved, true).factory).toBe('auto')
+  })
+})
+
+describe('queued goals', () => {
+  test('a goal sent in a live run\'s thread with a Factory mode picked is queued', () => {
+    expect(queuesGoal('held', 'co')).toBe(true)
+    expect(queuesGoal('held', 'auto')).toBe(true)
+    expect(queuesGoal('held', 'chat')).toBe(false)
+    expect(queuesGoal('goal', 'auto')).toBe(false)
+    expect(queuesGoal('answer', 'co')).toBe(false)
+  })
+  test('the Progress list shows each queued goal with its mode', () => {
+    expect(queueRows({ queue: [{ id: 'q1', goal: 'Fix it', mode: 'auto' }, { id: 'q2', goal: 'x'.repeat(100), mode: 'co' }] })).toEqual([
+      { id: 'q1', label: 'Fix it · Auto-Factory' },
+      { id: 'q2', label: `${'x'.repeat(80)}… · Co-Factory` },
+    ])
+    expect(queueRows({})).toEqual([])
+    expect(queueRows(undefined)).toEqual([])
+  })
+  test('the composer says the goal is queued', () => {
+    expect(readFileSync(new URL('./Factory.tsx', import.meta.url), 'utf8')).toContain('Queued: Factory starts it when the current run ends')
   })
 })

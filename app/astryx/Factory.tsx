@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
 import { startMode } from './default-mode'
-import { answerMessage, askCardOf, asksCard, cannotTake, cardOf, heldNote, modeOf, pendingAll, pendingOf, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cannotTake, cardOf, heldNote, modeName, modeOf, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn, waitsOnCard, stoppedNote }
@@ -30,6 +30,7 @@ export function useFactory(taskId, select, defaultMode) {
   const [error, setError] = useState('')
   // Why a run could not start. Not cleared by the next successful poll, only by the next send.
   const [refusal, setRefusal] = useState('')
+  const [notice, setNotice] = useState('')
   // The option picked per question while a run asks several (index -> option text); cleared when the questions change.
   const [picks, setPicks] = useState({})
   const load = useCallback(async () => {
@@ -100,6 +101,15 @@ export function useFactory(taskId, select, defaultMode) {
     if (route === 'answer') return answer(text, images)
     if (route === 'chat') return null
     setRefusal('')
+    if (queuesGoal(route, chosen)) {
+      try {
+        await call('/api/factory', { goal: text, mode: chosen, queue: true, ...(images.length ? { images } : {}) })
+        setNotice(`Queued: Factory starts it when the current run ends (${modeName(chosen)}).`)
+        await load()
+        return true
+      } catch (err) { setRefusal(describeError(err)); return false }
+    }
+    setNotice('')
     try {
       // Not `chosen`: a goal sent while a run is only being planned has no pick of its own, and the server refuses a mode that is not co or auto.
       const made = await call('/api/factory', { goal: text, mode: modeOf(chosen, run, here), ...(images.length ? { images } : {}) })
@@ -113,6 +123,7 @@ export function useFactory(taskId, select, defaultMode) {
   }
   const held = routeOf(chosen, run, here) === 'held'
   const cannot = (message) => {
+    if (queuesGoal(routeOf(chosen, run, here), chosen) && message.length <= TEXT_LIMIT) { setRefusal(''); return '' }
     const why = cannotTake(routeOf(chosen, run, here), message, run, !!openApprovals)
     setRefusal(held ? '' : why)
     setTypedTo(held ? taskId : null)
@@ -132,7 +143,7 @@ export function useFactory(taskId, select, defaultMode) {
   /** One click on an option of a single question answers it. */
   const answerWith = async (text) => { setRefusal(''); return post(text, []) }
   const note = held && typedTo === taskId ? heldNote(run, !!openApprovals) : ''
-  return { note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
+  return { notice, note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
 /** The question card of a chat task (ADR-168): the open task's latest assistant message ends with an ask block, nothing
@@ -222,6 +233,13 @@ export function FactoryProgress({ factory, busy }) {
           <Button label="False alarm" size="sm" variant="ghost" onClick={to('label', { rule: x.rule, real: false })} />
         </HStack>
       ))}
+      {queueRows(run).map((q) => (
+        <HStack key={q.id} gap={1} vAlign="center" wrap="wrap">
+          <Text type="supporting">Queued: {q.label}</Text>
+          <Button label="Remove" size="sm" variant="ghost" onClick={to('unqueue', { id: q.id })} />
+        </HStack>
+      ))}
+      {factory.notice && <Text type="supporting" color="secondary">{factory.notice}</Text>}
       {factory.error && <Text type="supporting" color="error">{factory.error}</Text>}
       <HStack gap={1} wrap="wrap">
         {asksCard(run) && !run.stopped && run.state !== 'done' && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}

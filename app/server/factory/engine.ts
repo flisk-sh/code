@@ -25,6 +25,8 @@ export const PLAN_BUGS = [
 export type ItemState = 'ready' | 'owning' | 'proving' | 'pushing' | 'checking' | 'verifying' | 'watching' | 'done' | 'person'
 export interface Item extends PlanItem {
   state: ItemState; attempts: number; turns: number
+  /** The one extra turn for a concrete verifier finding was given. */
+  extraTurn?: boolean
   why?: string
   task?: string; dir?: string; branch?: string
   pr?: number; url?: string; /** Factory opened the pull request as a draft and has not lifted it. */ madeDraft?: boolean; head?: string; pushedAt?: number; /** Check jobs run again for this head. */ reruns?: { head: string; n: number }; mergedAt?: number; mergeSha?: string
@@ -505,7 +507,9 @@ export function createFactory(deps: FactoryDeps) {
     // Only a commit with the mistake can prove a check, so a failure without one asks for none.
     if (at && !noRatchet(cls) && cls !== 'no commit' && cls !== 'no check') r.classes[cls] ??= at
     if (i.rule && (again || i.failures.length >= 2 || i.attempts >= LIMITS.attempts)) return drop(r, i)
-    if (again || i.attempts >= LIMITS.attempts) return toPerson(r, i, again ? `the same failure twice on one commit: ${why}` : `${LIMITS.attempts} attempts used: ${why}`)
+    // A concrete verifier finding gets one more turn, once, before a person is asked. The eight-turn cap still applies in start().
+    if (!again && !i.extraTurn && i.attempts >= LIMITS.attempts && cls.startsWith('the verifier refused it')) i.extraTurn = true
+    else if (again || i.attempts >= LIMITS.attempts) return toPerson(r, i, again ? `the same failure twice on one commit: ${why}` : `${LIMITS.attempts} attempts used: ${why}`)
     i.why = why
     i.state = 'owning'
   }

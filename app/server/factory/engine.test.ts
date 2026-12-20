@@ -21,7 +21,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, blobs: {} as Record<string, string>,
-    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -110,7 +110,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         if (fail) return fail
         if (content.startsWith('Factory planning') && w.plan) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), ...w.plan })}\n\`\`\``)
         else if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
-        else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":true,"why":"ran it","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
+        else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":${!w.refuse},"why":"${w.refuse || 'ran it'}","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
           if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
           if (content.includes('<thread ')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), threads: w.says ?? [...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), fixed: true })) })}\n\`\`\``)
@@ -1186,6 +1186,17 @@ describe('factory runs (ADR-158)', () => {
     expect(merges(t.w.log)).toBe(1)
     expect(t.w.cards).toHaveLength(1)
     expect((await t.get()).items[0].attempts).toBe(0)
+  })
+
+  test('a concrete verifier finding gets one more turn', async () => {
+    const t = world({ refuse: 'the button still posts the wrong path' })
+    await t.started()
+    await t.tick(30)
+    const r = await t.get()
+    expect(r.items[0].extraTurn).toBe(true)
+    expect(r.items[0].attempts).toBe(4)
+    expect(t.w.prompts.filter((p) => p.startsWith('Factory item "One"') && p.includes('the button still posts the wrong path'))).toHaveLength(3)
+    expect(r.items[0]).toMatchObject({ state: 'person', why: expect.stringContaining('the verifier refused it') })
   })
 
   test('a commit that does not answer a thread spends attempts, resolves nothing and proposes no check', async () => {

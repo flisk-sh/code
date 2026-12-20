@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
+import { GEL_PROOF, LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
 
 const green = { name: 'test', app: 'github-actions', status: 'COMPLETED', conclusion: 'SUCCESS' }
 const facts = (over: Partial<GateFacts> = {}, pr: Partial<GateFacts['pr']> = {}): GateFacts => ({
@@ -90,9 +90,10 @@ describe('the merge gate (ADR-158)', () => {
 })
 
 describe('GEL proof replaces the person for test edits', () => {
-  const PROOF = 'GEL proved the change is tested'
+  const PROOF = GEL_PROOF
+  const TEST_PATH = 'src/a.test.ts'
   const file = (path: string, weak?: number) => ({ status: 'M', path, removed: 1, skips: 0, ...(weak === undefined ? {} : { weak }) })
-  const edit = (weak?: number) => [file('src/a.test.ts', weak)]
+  const edit = (weak?: number) => [file(TEST_PATH, weak)]
   const run = (changed: ReturnType<typeof edit>, over: Partial<GateFacts> = {}) => mergeGate(facts({ changed, gel: true, ...over }))
   test('a test edit or a factory file with green GEL and a passing verdict merges', () => {
     expect(run(edit(0))).toEqual({ do: 'merge', why: PROOF })

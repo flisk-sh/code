@@ -8,7 +8,7 @@ import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
-import { brokenCheck, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { brokenCheck, GEL_PROOF, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 
 /** How the planning turn must talk when it cannot plan. Each sentence answers a bad reply a person got: a guess dressed as a finding, and an ask for a path nobody could give. */
@@ -722,19 +722,19 @@ export function createFactory(deps: FactoryDeps) {
       text = chunks.join('')
       if (text.length > 1_900_000) return null
     }
-    const count = new Map<string, { removed: number; skips: number }>()
-    let at: { removed: number; skips: number } | undefined, body = false
+    const count = new Map<string, { removed: number; skips: number; weak: number }>()
+    let at: { removed: number; skips: number; weak: number } | undefined, body = false
     for (const l of text.split('\n')) {
       const head = /^diff --git a\/.+ b\/(.+)$/.exec(l)
-      if (l.startsWith('diff --git ')) { at = { removed: 0, skips: 0 }; body = false; if (head) count.set(head[1]!, at) }
+      if (l.startsWith('diff --git ')) { at = { removed: 0, skips: 0, weak: 0 }; body = false; if (head) count.set(head[1]!, at) }
       else if (l.startsWith('@@')) body = true
-      else if (body && l.startsWith('-')) at!.removed++
+      else if (body && l.startsWith('-')) { at!.removed++; if (/^-\s*(?:(?:test|it|describe)\b|expect\b|assert|XCTAssert|#expect|\.to[A-Z]\w*\()/.test(l)) at!.weak++ }
       else if (body && /^\+.*(\b(test|it|describe)\.(skip|skipIf|todo|only)\b|XCTSkip)/.test(l)) at!.skips++
     }
     const parts = names.out.split('\0').filter(Boolean)
     const changed: Change[] = []
     // A file whose lines could not be counted is treated as taking lines out and adding a skip.
-    for (let n = 0; n + 1 < parts.length; n += 2) changed.push({ status: parts[n]!, path: parts[n + 1]!, ...(count.get(parts[n + 1]!) ?? { removed: 1, skips: 1 }), ...(unread.includes(parts[n + 1]!) ? { unread: true } : {}) })
+    for (let n = 0; n + 1 < parts.length; n += 2) changed.push({ status: parts[n]!, path: parts[n + 1]!, ...(count.get(parts[n + 1]!) ?? { removed: 1, skips: 1, weak: 1 }), ...(unread.includes(parts[n + 1]!) ? { unread: true } : {}) })
     let patchId = (await git(r, i.dir!, ['patch-id', '--verbatim'], { input: text.endsWith('\n') ? text : `${text}\n` })).out.split(' ')[0] ?? ''
     if (unread.length) {
       // Any change to an unread file changes the id, so an old verdict or click never covers it.
@@ -770,7 +770,7 @@ export function createFactory(deps: FactoryDeps) {
       }
       results.set(at, got)
     }
-    const facts: GateFacts = { pr, pushed: i.head!, behind, required: r.required, optional: r.optional, changed, files: i.files, predicates, results: results.get(at)!, answers: i.answers, verdict: i.verdict, patchId, clicked: i.clicked, co: r.mode === 'co', age: now() - (i.pushedAt ?? now()) }
+    const facts: GateFacts = { pr, pushed: i.head!, behind, required: r.required, optional: r.optional, changed, files: i.files, predicates, results: results.get(at)!, answers: i.answers, verdict: i.verdict, patchId, clicked: i.clicked, co: r.mode === 'co', gel: pr.checks.some((c) => c.name === 'gel / GEL guards' && (c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)) === 'SUCCESS'), age: now() - (i.pushedAt ?? now()) }
     const gate = mergeGate(facts)
     if (i.why !== gate.why) journal(r, `gate: ${gate.do}`, gate.why, i)
     i.why = gate.why
@@ -797,6 +797,10 @@ export function createFactory(deps: FactoryDeps) {
     if (gate.do === 'person') return askMerge(r, i, patchId, gate.why, changed)
     if (gate.do !== 'merge') return
     progress(r)
+    if (gate.why === GEL_PROOF) {
+      journal(r, GEL_PROOF, i.head, i)
+      await sh(r, ['gh', 'pr', 'comment', String(i.pr), '--repo', r.repo, '--body', `${GEL_PROOF}: the check "gel / GEL guards" is green on ${i.head!.slice(0, 12)}, the verifier passed it and no test or assertion line was removed, so Factory merges it without asking.`], deps.projectRoot, { write: true })
+    }
     journal(r, 'merge', i.head, i)
     const sent = await sh(r, ['gh', 'pr', 'merge', String(i.pr), '--repo', r.repo, '--squash', '--match-head-commit', i.head!], deps.projectRoot, { write: true })
     // Asked is not merged: only what GitHub says counts.

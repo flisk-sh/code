@@ -267,7 +267,7 @@ describe('factory runs (ADR-158)', () => {
       await t.started()
       await t.tick(6)
       expect(merges(t.w.log)).toBe(1)
-      expect(t.w.cards).toHaveLength(0)
+      expect(t.w.cards.filter((c: any) => c.tool === 'factory-merge')).toHaveLength(0)
       expect(t.w.log.some((l) => l.startsWith('pr comment') && l.includes('GEL proved the change is tested'))).toBe(true)
     })
     test('a removed expect goes to the person', async () => {

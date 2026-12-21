@@ -190,5 +190,5 @@ for (const step of script.filter((s) => s.notify)) {
 }
 // Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
 // Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
-for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
+for (const step of script.filter((s) => s.child || s.helper)) spawn('/bin/sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
 if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

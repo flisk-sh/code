@@ -1316,7 +1316,7 @@ export function createFactory(deps: FactoryDeps) {
       const after = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()!.split(' ')
       return after[19] ?? ''
     } catch {
-      const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
+      const ps = spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
       return ps.status === 0 ? String(ps.stdout).trim().replace(/\s+/g, '_') : ''
     }
   }

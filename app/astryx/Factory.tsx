@@ -225,7 +225,7 @@ export function FactoryProgress({ factory, busy }) {
       {run.state === 'asking' && run.questions.map((q) => <Text key={q}>{q}</Text>)}
       {waitsOn(run) && <Text type="supporting">{waitsOn(run)}</Text>}
       {stoppedNote(run) && <Text type="supporting" color="secondary">{stoppedNote(run)}</Text>}
-      {run.why && run.state !== 'paused' && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
+      {run.why && (run.state !== 'paused' || run.why !== 'you pressed Pause') && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
       {hits.map((x) => (
         <HStack key={x.rule} gap={1} vAlign="center" wrap="wrap">
           <Text type="supporting">Check: {x.rule}</Text>
@@ -244,6 +244,7 @@ export function FactoryProgress({ factory, busy }) {
       <HStack gap={1} wrap="wrap">
         {asksCard(run) && !run.stopped && run.state !== 'done' && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
         {run.state === 'running' && <Button label="Pause" variant="secondary" size="sm" onClick={to('pause')} />}
+        {run.why?.startsWith('Retrying: ') && <Button label="Retry now" variant="secondary" size="sm" onClick={to('retry')} />}
         {run.state === 'paused' && <Button label="Resume" variant="secondary" size="sm" onClick={to('resume')} />}
         {!run.stopped && run.state !== 'done' && <Button label="Stop" variant="destructive" size="sm" onClick={to('stop')} />}
       </HStack>

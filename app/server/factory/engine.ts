@@ -3,6 +3,7 @@
 // merges, and only past mergeGate(). Every effect is written to the journal first and looks before it repeats.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
@@ -105,6 +106,14 @@ const NOT_GIT = 'Factory works in a git repository and this folder is not one. O
 /** A failure that only the network or GitHub's own load explains: waiting and asking again can help. */
 const NETWORK = /error connecting to|internet connection|no such host|dial tcp|could not resolve host|timed out|timeout|etimedout|econn|enotfound|eai_again|network|connection (reset|refused|closed)|unreachable/i
 const TRANSIENT = new RegExp(`${NETWORK.source}|temporar|rate limit|\\b(http|status) (429|5\\d\\d)\\b|tls (handshake|error)|unexpected eof|no exit code`, 'i')
+
+/** A failure that waiting cannot fix: the person has to sign in, enable SSO for the token or sign commits. */
+const PERMANENT = /saml|\bsso\b|gh013|commits must be signed|bad credentials|authentication required|http 401|permission denied|protected branch|http 403/i
+const TRIES = 8
+const RETRYING = 'Retrying: '
+/** Seconds-to-hours wait before try n+1: a lost connection is tried again from 30 s, other failures from 3 min; both cap at 60 min. */
+const waitFor = (n: number, network: boolean) => (network ? Math.min(0.5 * 2 ** n, 60) * 60_000 : backoff(n))
+const inMinutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`)
 
 /** Plain words for a start-up failure only the person can fix, from the raw text of git or gh; null for anything else. */
 export function startProblem(raw: string): string | null {
@@ -258,7 +267,25 @@ export function createFactory(deps: FactoryDeps) {
   const queueFile = join(home, `queue-${createHash('sha256').update(deps.projectRoot).digest('hex').slice(0, 12)}.json`)
   const queued = (): Queued[] => { try { const q = JSON.parse(readFileSync(queueFile, 'utf8')); return Array.isArray(q) ? q : [] } catch { return [] } }
   const keepQueue = (q: Queued[]) => { mkdirSync(home, { recursive: true, mode: 0o700 }); writeAtomic(queueFile, JSON.stringify(q), 0o600) }
-  const progress = (r: Run) => { r.quietMs = 0; r.waits = 0 }
+  const progress = (r: Run) => { r.quietMs = 0; r.waits = 0; if (r.why?.startsWith(RETRYING)) delete r.why }
+  /**
+   * A step failed. Say what and when the next try is (on the card and in the journal). A permanent failure, or the
+   * TRIES-th in a row, goes to the person at once instead of waiting for ever.
+   */
+  const retry = (r: Run, e: unknown) => {
+    const raw = e instanceof Error ? e.message : String(e)
+    const said = redact(raw.replace(/\s+/g, ' ').trim().slice(0, 200), [])
+    journal(r, 'error', raw)
+    const again = r.startedAt ? 'Fix the cause, then press Resume.' : 'Fix the cause, then answer here to plan again.'
+    const to = r.startedAt ? 'paused' : 'asking'
+    const transient = TRANSIENT.test(raw)
+    if (PERMANENT.test(raw) && !transient) return halt(r, to, `${said}. Waiting cannot fix this. ${again}`)
+    const n = r.waits++
+    if (r.waits >= TRIES) return halt(r, to, `${said}. It failed ${r.waits} times in a row. ${again}`)
+    const ms = waitFor(n, NETWORK.test(raw))
+    r.notBefore = now() + ms
+    r.why = `${RETRYING}${said}. Next try in ${inMinutes(ms)} (attempt ${r.waits + 1} of ${TRIES}). Press Retry now, or Stop.`
+  }
 
   /** Every command goes through here: after Stop nothing that writes is started. */
   async function sh(r: Run, argv: string[], cwd: string, opts: { write?: boolean; timeoutMs?: number; input?: string; signal?: AbortSignal } = {}): Promise<Ran> {
@@ -313,7 +340,7 @@ export function createFactory(deps: FactoryDeps) {
         unverify()
         for (const i of r.items) if (role === 'own' && i.task === task) i.turns--
       } else await end(got?.text ?? '', sent.error)
-    })().catch((e) => { unverify(); journal(r, 'error', (e as Error).message); r.notBefore = now() + backoff(r.waits++) })
+    })().catch((e) => { unverify(); retry(r, e) })
       .finally(() => { if (turns.get(task) === entry) turns.delete(task); save(r) })
   }
 
@@ -1202,12 +1229,20 @@ export function createFactory(deps: FactoryDeps) {
   function tick(): Promise<void> {
     return (ticking ??= (async () => {
       for (const r of runs.values()) {
-        if (!(LIVE.includes(r.state) || (r.state === 'paused' && r.why === WAITING)) || r.project !== deps.projectRoot || !(await own(r))) continue
+        if (!(LIVE.includes(r.state) || (r.state === 'paused' && r.why === WAITING)) || r.project !== deps.projectRoot) continue
+        const held = await own(r)
+        if (held) {
+          // Said once: on the card and in the journal, not on every tick.
+          if (r.why !== held && r.state !== 'paused') { r.why = held; journal(r, 'blocked', held); save(r) }
+          continue
+        }
+        if (r.why?.startsWith(LOCKED) || r.why?.startsWith('Factory could not')) { r.why = ''; save(r) }
+        const due = now() >= r.notBefore
         try {
           await step(r)
+          if (due && r.why?.startsWith(RETRYING) && r.notBefore <= now()) delete r.why
         } catch (e) {
-          journal(r, 'error', (e as Error).message)
-          r.notBefore = now() + backoff(r.waits++)
+          retry(r, e)
         }
         save(r)
       }
@@ -1274,25 +1309,41 @@ export function createFactory(deps: FactoryDeps) {
     return null
   }
 
-  /** One app instance per repository: a lock file in the common git folder. */
-  async function own(r: Run): Promise<boolean> {
-    const dir = await deps.exec(['git', 'rev-parse', '--git-common-dir'], { cwd: deps.projectRoot })
-    if (dir.code !== 0) return false
-    const file = join(resolve(deps.projectRoot, dir.out.trim()), 'factory.lock')
+  /** When process `pid` started, as text, or '' when the system does not say. A recycled pid has another start time. */
+  function startedAt(pid: number): string {
     try {
-      writeFileSync(file, `${process.pid} ${r.id}`, { flag: 'wx' })
-      return true
+      // /proc/<pid>/stat field 22 (after the closing parenthesis of the name) is the start time in clock ticks.
+      const after = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()!.split(' ')
+      return after[19] ?? ''
     } catch {
+      const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
+      return ps.status === 0 ? String(ps.stdout).trim().replace(/\s+/g, '_') : ''
+    }
+  }
+  const LOCKED = 'Another flisk-code'
+  /** One app instance per repository: a lock file `pid runId startTime` in the common git folder. Null when this app owns it, else why not. */
+  async function own(r: Run): Promise<string | null> {
+    const dir = await deps.exec(['git', 'rev-parse', '--git-common-dir'], { cwd: deps.projectRoot })
+    if (dir.code !== 0) return `Factory could not find the git folder of this repository (git exited with ${dir.code}).`
+    const file = join(resolve(deps.projectRoot, dir.out.trim()), 'factory.lock')
+    const mine = `${process.pid} ${r.id} ${startedAt(process.pid)}`
+    for (let tries = 0; tries < 2; tries++) {
       try {
-        const pid = Number(readFileSync(file, 'utf8').split(' ')[0])
-        if (pid === process.pid) return true
-        process.kill(pid, 0)
-        return false
+        writeFileSync(file, mine, { flag: 'wx' })
+        return null
       } catch {
+        const [pidText, , started = ''] = readFileSync(file, 'utf8').split(' ')
+        const pid = Number(pidText)
+        if (pid === process.pid) return null
+        let live = Number.isInteger(pid) && pid > 0
+        if (live) try { process.kill(pid, 0) } catch { live = false }
+        // A live pid with another start time is a new process that got the number of the one that held the lock.
+        if (live && started !== '' && startedAt(pid) !== '' && startedAt(pid) !== started) live = false
+        if (live) return `${LOCKED} (pid ${pid}) owns Factory in this repository. Close it, or stop its run.`
         rmSync(file, { force: true })
-        return false
       }
     }
+    return `Factory could not take the lock ${file}.`
   }
 
   // A card is answered at once but read on the next pass: until then the page must not ask for it again.
@@ -1386,11 +1437,17 @@ export function createFactory(deps: FactoryDeps) {
         r.planFails = 0
         delete r.grant
       } else if (what === 'pause' && r.state === 'running') { halt(r, 'paused', 'you pressed Pause'); await stopTurns(r) }
-      else if (what === 'resume' && r.state === 'paused' && r.startedAt) {
+      else if (what === 'retry' && r.why?.startsWith(RETRYING) && LIVE.includes(r.state)) {
+        delete r.why
+        r.notBefore = 0
+        r.waits = 0
+        journal(r, 'retry', 'you pressed Retry now')
+      } else if (what === 'resume' && r.state === 'paused' && r.startedAt) {
         r.state = 'running'
         delete r.why
         r.quietMs = 0
         r.notBefore = 0
+        r.waits = 0
         // A merged item has nothing left to redo: its red default branch was the person's to settle.
         for (const i of r.items) if (i.state === 'person') Object.assign(i, { state: i.mergedAt ? 'done' : i.next ? 'pushing' : i.pr ? 'checking' : 'ready', attempts: 0, turns: 0, failures: [], pushedAt: now(), answers: {} })
         journal(r, 'resumed')

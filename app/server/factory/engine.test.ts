@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -48,6 +48,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
+      if (a[0] === 'push' && w.pushFail > 0) { w.pushFail--; return { code: 1, out: '', err: w.pushErr } }
       if (a[0] === 'push') w.log.push(line)
       if (a[0] === 'worktree' && a[1] === 'add' && w.lock) { mkdirSync(a.at(-2)!, { recursive: true }); writeFileSync(join(a.at(-2)!, 'bun.lock'), '') }
       return ok()
@@ -1879,5 +1880,116 @@ describe('the goal is already met', () => {
     expect(r.state).toBe('done')
     expect(r.items.every((i: any) => i.state === 'done' && i.why === 'the goal is already met')).toBe(true)
     expect(t.w.log.some((l) => l.startsWith('pr close 7 --repo o/r --comment the goal is already met'))).toBe(true)
+  })
+})
+
+describe('the repository lock says why a run does not move (#265)', () => {
+  const lock = (t: ReturnType<typeof world>) => join(t.deps.projectRoot, '.git', 'factory.lock')
+  const planning = async (t: ReturnType<typeof world>) => {
+    const id = (await t.call('/api/factory', { goal: 'make the engine work', mode: 'co' })).body.id as string
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    return id
+  }
+
+  test('a lock held by a live process is said once on the card and once in the journal, and clears when it is gone', async () => {
+    const t = world()
+    writeFileSync(lock(t), `${process.ppid} someoneelse`)
+    await planning(t)
+    await t.tick(10)
+    const r = await t.get()
+    expect(r.why).toContain(`Another flisk-code (pid ${process.ppid}) owns Factory`)
+    expect(r.journal.filter((j: any) => j.what === 'blocked')).toHaveLength(1)
+    rmSync(lock(t))
+    await t.tick(2)
+    expect((await t.get()).why ?? '').not.toContain('Another flisk-code')
+  })
+
+  test('a lock of a dead pid is taken over without a message', async () => {
+    const t = world()
+    writeFileSync(lock(t), '2147483646 gone')
+    await planning(t)
+    await t.tick(2)
+    const r = await t.get()
+    expect(r.why ?? '').not.toContain('Another flisk-code')
+    expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
+  })
+
+  test('a live pid whose start time differs (a recycled pid) is a stale lock', async () => {
+    const t = world()
+    writeFileSync(lock(t), `${process.ppid} someoneelse not-the-start-time`)
+    await planning(t)
+    await t.tick(2)
+    expect((await t.get()).why ?? '').not.toContain('Another flisk-code')
+    expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
+  })
+
+  test('a git failure is reported as git, not as a lock', async () => {
+    const t = world()
+    const inner = t.deps.exec
+    t.deps.exec = async (argv, o) => (argv.includes('--git-common-dir') ? { code: 128, out: '', err: 'fatal' } : inner(argv, o))
+    t.restart()
+    const id = (await t.call('/api/factory', { goal: 'make the engine work', mode: 'co' })).body.id as string
+    await t.call(`/api/factory/${id}`, { do: 'plan' }).catch(() => null)
+    await t.tick(2)
+    const why = (await t.get()).why ?? ''
+    expect(why).toContain('could not find the git folder')
+    expect(why).not.toContain('Another flisk-code')
+  })
+})
+
+describe('a failed step says what failed and when it tries again (#272)', () => {
+  const upToPush = async (t: ReturnType<typeof world>) => {
+    const id = (await t.call('/api/factory', { goal: 'g1', mode: 'auto' })).body.id as string
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick()
+    t.approve()
+    return id
+  }
+
+  test('a push that fails three times shows why and the retry time, then finishes by itself', async () => {
+    const t = world({ pushFail: 3, pushErr: 'fatal: Could not resolve host: github.com' })
+    const id = await upToPush(t)
+    await t.tick(2)
+    const r = await t.get()
+    expect(r.state).toBe('running')
+    expect(r.why).toMatch(/^Retrying: .*Could not resolve host.*Next try in 30 s \(attempt 2 of 8\)/)
+    // The connection error is tried again from 30 s, not 3 min.
+    await t.tick(3)
+    expect((await t.get()).why).toMatch(/Next try in 2 min \(attempt 4 of 8\)/)
+    await t.call(`/api/factory/${id}`, { do: 'retry' })
+    expect((await t.get()).why).toBeUndefined()
+    await finish(t)
+    t.w.clock += 4 * 3_600_000
+    await finish(t)
+    expect(merges(t.w.log)).toBe(1)
+    expect((await t.get()).why ?? '').not.toContain('Retrying')
+  })
+
+  test('a logic failure waits 3 minutes first', async () => {
+    const t = world({ pushFail: 1, pushErr: 'error: failed to push some refs' })
+    await upToPush(t)
+    await t.tick(3)
+    expect((await t.get()).why).toMatch(/Next try in 3 min \(attempt 2 of 8\)/)
+  })
+
+  test('SAML and unsigned-commit errors go to the person at once, with the message', async () => {
+    for (const err of ['HTTP 403: Resource protected by organization SAML enforcement', 'remote: error: GH013: Repository rule violations found. Commits must have verified signatures.']) {
+      const t = world({ pushFail: 99, pushErr: err })
+      await upToPush(t)
+      await t.tick(3)
+      const r = await t.get()
+      expect(r.state).toBe('paused')
+      expect(r.why).toContain('Waiting cannot fix this')
+      expect(r.why).toContain(err.slice(0, 20))
+    }
+  })
+
+  test('eight failures in a row stop the retrying and ask the person', async () => {
+    const t = world({ pushFail: 99, pushErr: 'error: failed to push some refs' })
+    await upToPush(t)
+    for (let n = 0; n < 12; n++) { t.w.clock += 3_600_000; await t.tick() }
+    const r = await t.get()
+    expect(r.state).toBe('paused')
+    expect(r.why).toContain('failed 8 times in a row')
   })
 })

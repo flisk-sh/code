@@ -166,6 +166,20 @@ describe('limits, issues, ratchets and records', () => {
     expect(planFrom({ questions: ['which OS?'] })).toMatchObject({ questions: ['which OS?'] })
   })
 
+  test('a plan that would lose items, predicates or files is refused and says what', () => {
+    const pred = { id: 'g', argv: ['true'] }
+    const item = { id: 'a', title: 'A', files: ['src/'], predicates: [pred] }
+    const p = { predicates: [pred], items: [item] }
+    expect(planFrom({ ...p, items: Array.from({ length: 31 }, (_, i) => ({ ...item, id: `i${i}` })) })).toContain('items: the plan has 31, the limit is 30')
+    expect(planFrom({ ...p, items: [item, { ...item, id: 'bad', title: '' }] })).toContain('item bad is not usable')
+    expect(planFrom({ ...p, items: [{ ...item, files: Array.from({ length: 31 }, (_, i) => `f${i}`) }] })).toContain('files of item a: the plan has 31, the limit is 30')
+    expect(planFrom({ ...p, predicates: Array.from({ length: 13 }, (_, i) => ({ ...pred, id: `g${i}` })) })).toContain('goal predicates: the plan has 13, the limit is 12')
+    expect(planFrom({ ...p, predicates: [pred, { id: 'x', argv: [1] }] })).toContain('a goal predicate is not valid')
+    expect(planFrom({ ...p, optional: Array.from({ length: 11 }, () => 'x') })).toContain('optional lines: the plan has 11, the limit is 10')
+    expect(planFrom({ ...p, items: [{ ...item, predicates: [pred, { id: 'x', argv: [1] }] }] })).toContain('predicate that is not valid')
+    expect(planFrom(p)).toMatchObject({ items: [{ id: 'a' }] })
+  })
+
   test('an owner task cannot push, run gh, change git settings or reach the web', () => {
     for (const command of ['git push', 'cd x && git -C y push origin main', 'gh pr merge 1', 'bash -c "gh auth token"', '/opt/homebrew/bin/gh api x', 'git config core.sshCommand x', 'git remote set-url origin y', 'git -c "user.name=A B" push', 'bash -c "git push"', '/usr/bin/git --no-pager push', 'echo x >> .git/config']) {
       expect(refusedCall('Bash', { command })).not.toBeNull()

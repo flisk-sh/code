@@ -1881,3 +1881,57 @@ describe('the goal is already met', () => {
     expect(t.w.log.some((l) => l.startsWith('pr close 7 --repo o/r --comment the goal is already met'))).toBe(true)
   })
 })
+
+describe('the repository lock says why a run does not move (#265)', () => {
+  const lock = (t: ReturnType<typeof world>) => join(t.deps.projectRoot, '.git', 'factory.lock')
+  const planning = async (t: ReturnType<typeof world>) => {
+    const id = (await t.call('/api/factory', { goal: 'make the engine work', mode: 'co' })).body.id as string
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    return id
+  }
+
+  test('a lock held by a live process is said once on the card and once in the journal, and clears when it is gone', async () => {
+    const t = world()
+    writeFileSync(lock(t), `${process.ppid} someoneelse`)
+    await planning(t)
+    await t.tick(10)
+    const r = await t.get()
+    expect(r.why).toContain(`Another flisk-code (pid ${process.ppid}) owns Factory`)
+    expect(r.journal.filter((j: any) => j.what === 'blocked')).toHaveLength(1)
+    rmSync(lock(t))
+    await t.tick(2)
+    expect((await t.get()).why ?? '').not.toContain('Another flisk-code')
+  })
+
+  test('a lock of a dead pid is taken over without a message', async () => {
+    const t = world()
+    writeFileSync(lock(t), '2147483646 gone')
+    await planning(t)
+    await t.tick(2)
+    const r = await t.get()
+    expect(r.why ?? '').not.toContain('Another flisk-code')
+    expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
+  })
+
+  test('a live pid whose start time differs (a recycled pid) is a stale lock', async () => {
+    const t = world()
+    writeFileSync(lock(t), `${process.ppid} someoneelse not-the-start-time`)
+    await planning(t)
+    await t.tick(2)
+    expect((await t.get()).why ?? '').not.toContain('Another flisk-code')
+    expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
+  })
+
+  test('a git failure is reported as git, not as a lock', async () => {
+    const t = world()
+    const inner = t.deps.exec
+    t.deps.exec = async (argv, o) => (argv.includes('--git-common-dir') ? { code: 128, out: '', err: 'fatal' } : inner(argv, o))
+    t.restart()
+    const id = (await t.call('/api/factory', { goal: 'make the engine work', mode: 'co' })).body.id as string
+    await t.call(`/api/factory/${id}`, { do: 'plan' }).catch(() => null)
+    await t.tick(2)
+    const why = (await t.get()).why ?? ''
+    expect(why).toContain('could not find the git folder')
+    expect(why).not.toContain('Another flisk-code')
+  })
+})

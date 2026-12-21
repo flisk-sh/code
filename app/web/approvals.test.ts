@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { AUTOPILOT_SUB } from '../astryx/autopilot-copy'
 import { Approval, clock, keep, keyAction, takeSecret, view } from '../astryx/approvals'
 
 const card = (approvalId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ approvalId, payloadSha256: 'x', expiresAt: Date.now() + 90_000, payload, ...extra })
@@ -82,6 +83,7 @@ describe('approval card', () => {
   test('the cards for Autopilot, Claude (this computer) and another folder keep their texts and buttons', () => {
     const auto = card('p', { tool: 'Bash', autopilot: true, args: {} })
     expect(words(auto)).toContain('Turn on Autopilot?')
+    expect(words(auto)).toContain('web fetch and search still ask.')
     expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot.')
     expect(view(auto)).toMatchObject({ labels: ['Turn on Autopilot', 'Keep Co-pilot'], note: false })
     const claude = view(card('c', { aiLogin: true, args: {} }))
@@ -135,5 +137,11 @@ describe('approval card', () => {
     expect(own).not.toMatch(/max-height|overflow:\s*(auto|hidden|scroll)/)
     expect(html(bash({ command: 'ls\n'.repeat(200) }))).not.toMatch(/max-?height/i)
     expect(readFileSync(new URL('../astryx/approvals.tsx', import.meta.url), 'utf8')).not.toMatch(/maxHeight|max-height|isCollapsible|<Collapsible/)
+  })
+
+  test('the Autopilot menu line says what still asks (issue #135, ADR-148)', () => {
+    expect(AUTOPILOT_SUB).toContain('without asking')
+    expect(AUTOPILOT_SUB).toContain('web fetch and search still ask')
+    expect(readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')).toContain('sub: AUTOPILOT_SUB')
   })
 })

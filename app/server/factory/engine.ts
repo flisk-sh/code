@@ -144,6 +144,8 @@ export function explainStart(e: unknown): string | null {
 class UnreadableAnswer extends Error {}
 
 const githubName = (url: string) => /github\.com[:/]([\w.-]+\/[\w.-]+?)(\.git)?\/?$/.exec(url)?.[1]
+/** Shortens display text with a visible marker; used for titles and files, never for commands. */
+const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n)}… ${s.length - n} more characters`)
 const tail = (s: string) => redact(s.trim().slice(-1500), [])
 const hashPlan = (r: Run) => createHash('sha256').update(JSON.stringify([r.goal, r.mode, r.predicates, r.optional, r.items.filter((i) => !i.rule && !i.fix).map((i) => [i.id, i.files, i.predicates])])).digest('hex')
 
@@ -519,7 +521,7 @@ export function createFactory(deps: FactoryDeps) {
       mode: r.mode === 'auto' ? 'Auto-Factory: edits, commands, pushes and merges without asking again' : 'Co-Factory: asks at each merge, new check and scope change',
       repository: `${r.repo}, into ${r.base}${r.protected ? '' : ' (NOT PROTECTED: only Factory\'s own gate guards it)'}`,
       'done when': r.predicates.map(line).join('\n'),
-      items: r.items.map((i) => `${i.id}: ${i.title} [${i.files.join(' ')}] ${i.predicates.map(line).join('; ')}`.slice(0, 160)).join('\n'),
+      items: r.items.map((i) => `${i.id}: ${cut(i.title, 80)} [${cut(i.files.join(' '), 80)}] ${i.predicates.map(line).join('; ')}`).join('\n'),
       'checks that must pass': r.required.map((c) => c.name).join(', ') || 'none seen yet; at least one must report',
       'checks that may be skipped': r.optional.join(', ') || 'none',
       limits: '3 days, 50M tokens, 5 open pull requests, 3 attempts per item, stop after 24h without progress',

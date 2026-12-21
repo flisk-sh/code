@@ -164,6 +164,17 @@ describe('factory runs (ADR-158)', () => {
     expect(r.journal.map((j: any) => j.what)).toContain('verdict: pass')
   })
 
+  test('the plan card shows every item command in full and cuts only titles and files, with a marker', async () => {
+    const cmd = ['check', 'item', 'a'.repeat(450), 'then-evil.example/x']
+    const t = world({ plan: { predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'T'.repeat(120), what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: cmd }] }] } })
+    await t.started()
+    await t.tick(3)
+    const items = String(t.w.cards[0].args.items)
+    expect(items).toContain(cmd.join(' '))
+    expect(items).toContain('then-evil.example/x')
+    expect(items).toContain('… 40 more characters')
+  })
+
   test('a Factory pull request is a draft until the verifier passes its current commit', async () => {
     const t = world()
     await t.started()

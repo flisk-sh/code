@@ -256,6 +256,33 @@ function question(x: unknown): { q: string; options: string[] } | null {
   return { q, options }
 }
 
+export const PLAN_LIMITS = { items: 30, predicates: 12, files: 30, itemPredicates: 8, optional: 10 } as const
+
+/** What the plan reply lost to a limit or a validator, one line per loss, so nothing is cut without being said. */
+function planLosses(v: Record<string, unknown>, plan: Plan): string[] {
+  const out: string[] = []
+  const n = (x: unknown) => (Array.isArray(x) ? x.length : 0)
+  const over = (what: string, got: number, max: number) => { if (got > max) out.push(`${what}: the plan has ${got}, the limit is ${max}`) }
+  over('items', n(v.items), PLAN_LIMITS.items)
+  over('goal predicates', n(v.predicates), PLAN_LIMITS.predicates)
+  over('optional lines', n(v.optional), PLAN_LIMITS.optional)
+  const kept = new Set(plan.items.map((i) => i.id))
+  const raw = (Array.isArray(v.items) ? v.items : []).slice(0, PLAN_LIMITS.items) as Record<string, unknown>[]
+  raw.forEach((o, at) => {
+    const id = str(o?.id, 40).replace(/[^\w-]/g, '-')
+    const name = id || `#${at + 1}`
+    if (!kept.has(id)) { out.push(`item ${name} is not usable (it needs an id, a title and the files it may touch)`); return }
+    over(`files of item ${name}`, n(o.files), PLAN_LIMITS.files)
+    over(`predicates of item ${name}`, n(o.predicates), PLAN_LIMITS.itemPredicates)
+    const mine = plan.items.find((i) => i.id === id)!
+    if (mine.files.length < Math.min(n(o.files), PLAN_LIMITS.files)) out.push(`item ${name} has a file entry that is empty`)
+    if (mine.predicates.length < Math.min(n(o.predicates), PLAN_LIMITS.itemPredicates)) out.push(`item ${name} has a predicate that is not valid (each needs an id and an argv of strings)`)
+  })
+  const goal = (Array.isArray(v.predicates) ? v.predicates : []).slice(0, PLAN_LIMITS.predicates)
+  if (plan.predicates.length < goal.length) out.push('a goal predicate is not valid (each needs an id and an argv of strings)')
+  return out
+}
+
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'eval', 'source', 'exec'])
 const NETWORK = new Set(['curl', 'wget', 'nc', 'ncat', 'netcat', 'ssh', 'scp', 'sftp', 'ftp', 'telnet', 'socat', 'rsync'])
 /** Programs that run the next word as a command. */
@@ -304,6 +331,8 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   if (plan.questions.length) return plan
   if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
   if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'
+  const lost = planLosses(v, plan)
+  if (lost.length) return `the plan would lose part of what was written, so it is refused: ${lost.join('; ')}`
   const outside = items.flatMap((i) => i.files.map(unsafePath)).find(Boolean)
   if (outside) return `a file scope is refused: ${outside}`
   const unsafe = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(unsafeCheck).find(Boolean)

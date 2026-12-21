@@ -256,6 +256,40 @@ function question(x: unknown): { q: string; options: string[] } | null {
   return { q, options }
 }
 
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'eval', 'source', 'exec'])
+const NETWORK = new Set(['curl', 'wget', 'nc', 'ncat', 'netcat', 'ssh', 'scp', 'sftp', 'ftp', 'telnet', 'socat', 'rsync'])
+/** Programs that run the next word as a command. */
+const WRAPPERS = new Set(['env', 'command', 'xargs', 'sudo', 'nohup', 'time', 'nice', 'timeout', 'builtin', 'doas'])
+const NET_SCRIPT = /child_process|\bfetch\s*\(|node:(net|http|https|dgram|tls)|require\(\s*['"](net|http|https|child_process)|Bun\.(spawn|\$)|\$`|XMLHttpRequest|WebSocket/
+
+/** Why a check may not be run unattended, or ''. A check proves a goal; it is no shell and no network client. */
+export function unsafeCheck(p: Predicate): string {
+  const words = p.argv
+  for (let at = 0; at < words.length; at++) {
+    const w = words[at]!
+    if (w.startsWith('-') || w.includes('=')) { if (at === 0) break; continue }
+    const name = w.replace(/^.*\//, '')
+    if (SHELLS.has(name)) return `the check ${p.id} runs ${name}, a shell: give it the program and its arguments`
+    if (NETWORK.has(name)) return `the check ${p.id} runs ${name}, a network client: a check may only look at the working tree`
+    if (/^(python[\d.]*|ruby|perl|php)$/.test(name) && words.slice(at + 1).some((a) => /^-[a-zA-Z]*[ceE]$/.test(a))) return `the check ${p.id} runs ${name} with an inline script: put the script in a file`
+    if (/^(node|bun|deno)$/.test(name)) {
+      const script = words.slice(at + 1).find((_, i, rest) => ['-e', '--eval', '-p', '--print'].includes(rest[i - 1] ?? ''))
+      if (script !== undefined && NET_SCRIPT.test(script)) return `the check ${p.id} runs a script that starts a process or reaches the network`
+    }
+    if (!WRAPPERS.has(name)) break
+  }
+  return ''
+}
+
+/** Why a file scope is not allowed, or ''. It must be a path inside the repository, and not git's own folder. */
+export function unsafePath(f: string): string {
+  if (/^([/~\\]|[a-zA-Z]:)/.test(f) || f.includes('\0')) return `${f} is not a path inside the repository`
+  const parts = f.split(/[\\/]+/)
+  if (parts.includes('..')) return `${f} leaves the repository`
+  if (parts.includes('.git')) return `${f} is git's own folder`
+  return ''
+}
+
 /** A plan from a planning turn's record, or why it cannot be used. */
 export function planFrom(v: Record<string, unknown>): Plan | string {
   const items = list(v.items, 30, (x): PlanItem | null => {
@@ -270,6 +304,10 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   if (plan.questions.length) return plan
   if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
   if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'
+  const outside = items.flatMap((i) => i.files.map(unsafePath)).find(Boolean)
+  if (outside) return `a file scope is refused: ${outside}`
+  const unsafe = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(unsafeCheck).find(Boolean)
+  if (unsafe) return unsafe
   const broken = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(brokenCheck).find(Boolean)
   if (broken) return broken
   const ids = new Set<string>()

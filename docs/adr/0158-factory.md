@@ -293,3 +293,7 @@ A third dead end in that run: the person approved two merge cards, and for up to
 ## Update: the decision on a long card stays in view
 
 A plan card is taller than its place in the Mac window, so "Start the run" was below the edge with nothing that said so, and Open approvals changed nothing because the card was already on screen. The buttons now stay at the bottom of the card. A long card is still not approved unread: until the end of its text was on screen, the first button says "Read the rest" and goes there (Cmd+Enter does the same), and the wider "for this task" choice is not offered; denying is always possible. Open approvals makes the card's edge flash. The card sits a little higher, so it does not cover the message box when that has a status line; its place still comes only from the window size and the approvals page (ADR-105).
+
+## Threat model for checks and file scopes
+
+The plan is written by a model that has read untrusted text, and its checks run unattended as the person. A check may not be a shell, an eval, a wrapper around one (`env`, `command`, `xargs`, `sudo`), a network client (`curl`, `wget`, `nc`, `ssh`), or an inline script of python, ruby, perl or php; `node`/`bun -e` scripts that start a process or reach the network are refused. A file scope must be a relative path inside the repository: no leading `/` or `~`, no `..`, no `.git`. A refused plan goes back to the planner with the reason.

@@ -4,7 +4,7 @@
 #   ./build.sh --release  universal app (Apple Silicon + Intel) with flisk-code compiled in, no Bun needed,
 #                         zipped to build/Flisk-Code-macOS.zip
 set -euo pipefail
-release=false; [ "${1:-}" = "--release" ] && release=true
+release=false; [[ "${1:-}" = "--release" ]] && release=true
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 out="$here/build"; app="$out/Flisk Code.app"
@@ -32,7 +32,7 @@ if $release; then
   done
   lipo -create "$out/tmp/FliskCode-arm64" "$out/tmp/FliskCode-x86_64" -output "$app/Contents/MacOS/FliskCode"
   # flisk-code as one executable per architecture (the UI files are embedded by app/server/web-files.ts), joined.
-  (cd "$repo" && bun install --frozen-lockfile >/dev/null 2>&1 || bun install >/dev/null)
+  (cd "$repo" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 || bun install --ignore-scripts >/dev/null)
   for t in arm64 x64; do
     (cd "$repo" && bun build --compile --minify --target="bun-darwin-$t" bin/flisk-code.ts --outfile "$out/tmp/flisk-code-$t" >/dev/null)
   done
@@ -64,11 +64,11 @@ PLIST
 # Signing: FLISK_CODE_SIGN_IDENTITY is a "Developer ID Application: ..." identity; without it the app is ad-hoc
 # signed, which macOS blocks after a browser download. Developer ID signing uses the hardened runtime and a timestamp.
 identity="${FLISK_CODE_SIGN_IDENTITY:--}"
-if [ "$identity" = "-" ]; then
+if [[ "$identity" = "-" ]]; then
   codesign --force --deep -s - "$app"
 else
   ents="$here/entitlements.plist"
-  [ -f "$app/Contents/Resources/flisk-code" ] && codesign --force --options runtime --timestamp --entitlements "$ents" -s "$identity" "$app/Contents/Resources/flisk-code"
+  [[ -f "$app/Contents/Resources/flisk-code" ]] && codesign --force --options runtime --timestamp --entitlements "$ents" -s "$identity" "$app/Contents/Resources/flisk-code"
   codesign --force --options runtime --timestamp --entitlements "$ents" -s "$identity" "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
 fi

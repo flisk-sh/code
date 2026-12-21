@@ -9,8 +9,10 @@ const form = document.getElementById('link') as HTMLFormElement
 const field = form.querySelector('input')!
 const say = (text: string) => { note.textContent = text; note.hidden = text === '' }
 
+// The launch link carries the secret as hex (app/server/terminal.ts); anything else in the address is not stored.
+const fromLink = /^#([0-9a-f]{16,128})$/i.exec(location.hash)?.[1]
 if (location.hash.length > 1) {
-  localStorage.setItem(KEY, location.hash.slice(1))
+  if (fromLink) localStorage.setItem(KEY, fromLink)
   history.replaceState(null, '', location.pathname)
 }
 

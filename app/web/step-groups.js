@@ -40,7 +40,7 @@ function buildGroup(draft) {
     const tool = toolOf(step) || 'unknown'
     counts.set(tool, (counts.get(tool) ?? 0) + 1)
   }
-  const tools = [...counts.keys()].sort()
+  const tools = [...counts.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   const count = draft.steps.length
   return {
     kind: 'group',

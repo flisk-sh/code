@@ -1,5 +1,11 @@
 // What a task itself did with git, read from the command rows of its thread ("Ran <command>"). Only this makes a branch
 // or a pull request the task's own: a link it read in a file, or the branch the shared checkout happens to be on, does not.
+// A text cut mid-word without that word, and the blank before it. One word alone stays.
+function dropLastWord(text: string): string {
+  let at = text.length
+  while (at > 0 && !/\s/.test(text[at - 1]!)) at--
+  return at > 0 ? text.slice(0, at).trimEnd() : text
+}
 const START = String.raw`(?:^Ran |^|[;&|(\n]\s*|-l?c ['"]?)(?:\w+=\S*\s+)*`
 const GIT = String.raw`git(?:\s+-C\s+\S+)?\s+`
 const OWN = new RegExp(
@@ -31,9 +37,9 @@ export function taskGit(rows: readonly { role: string; content: string; detail?:
   for (const row of rows) {
     if (row.role !== 'tool' || !row.content.startsWith('Ran ')) continue
     // The row holds "Ran " and at most 200 characters of the command: the word the cut fell in is not a name.
-    const text = row.content.length >= 204 ? row.content.slice(0, 204).replace(/\S+$/, '') + row.content.slice(204) : row.content
+    const text = row.content.length >= 204 ? dropLastWord(row.content.slice(0, 204)) + row.content.slice(204) : row.content
     for (const m of marks(text)) {
-      if (m.creates) for (const [, url] of (row.detail ?? '').matchAll(/^\s*(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)\s*$/gm)) urls.add(url!)
+      if (m.creates) for (const [, url] of (row.detail ?? '').matchAll(/^[ \t]*(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)[ \t\r]*$/gm)) urls.add(url!)
       if (m.branch && !TRUNK.has(m.branch)) {
         branches.delete(m.branch)
         branches.add(m.branch)

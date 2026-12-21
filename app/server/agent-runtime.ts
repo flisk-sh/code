@@ -186,10 +186,10 @@ onmessage = async (e) => {
 // so those statements are turned into plain declarations (or dropped) before compiling.
 function stripWorkflowExports(source: string): string {
   return source
-    .replace(/^\s*export\s+default\s+/m, '')
-    .replace(/^\s*export\s+const\s+(meta|workflow)\b/gm, 'const $1')
-    .replace(/^\s*export\s+(async\s+)?function\s+/gm, '$1function ')
-    .replace(/^\s*export\s*\{[^}]*\}\s*;?\s*$/gm, '')
+    .replace(/^[ \t]*export\s+default\s+/m, '')
+    .replace(/^[ \t]*export\s+const\s+(meta|workflow)\b/gm, 'const $1')
+    .replace(/^[ \t]*export\s+(async\s+)?function\s+/gm, '$1function ')
+    .replace(/^[ \t]*export\s*\{[^}]*\}[ \t]*;?[ \t]*$/gm, '')
 }
 
 const STOP_NOTES = {
@@ -898,9 +898,10 @@ export class TaskAgent implements AgentSession {
     if (script.length > MAX_WORKFLOW_CHARS) return JSON.stringify({ ok: false, error: `script: at most ${MAX_WORKFLOW_CHARS} characters` })
     const source = stripWorkflowExports(script)
     try {
-      new Function(`return async () => {${source}\n}`) // a syntax error is reported before a thread starts
+      new Bun.Transpiler({ loader: 'js' }).transformSync(`async () => {${source}\n}`) // a syntax error is reported before a thread starts
     } catch (err) {
-      return JSON.stringify({ ok: false, error: `script does not compile: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}` })
+      const why = (err as { errors?: { message?: string }[] }).errors?.[0]?.message ?? (err instanceof Error ? err.message : String(err))
+      return JSON.stringify({ ok: false, error: `script does not compile: ${why.slice(0, 300)}` })
     }
     let made = 0
     let running = 0

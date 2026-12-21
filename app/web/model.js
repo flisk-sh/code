@@ -37,7 +37,7 @@ export function readableTitle(text, max = 60) {
   if (sentence.length <= max) return sentence
   const cut = sentence.slice(0, max - 1)
   const at = cut.lastIndexOf(' ')
-  return `${(at > max / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-]+$/, '')}…`
+  return `${trimEndWhile(at > max / 2 ? cut.slice(0, at) : cut, /[\s,;:.-]/)}…`
 }
 
 // The plan step a running task is on: the one Claude marked in progress, else the first not finished. A model that
@@ -120,8 +120,26 @@ export function pickRows(ids, picked, anchor, id, { shift = false, toggle = fals
 // The line claude-agent.ts says when a session starts. It is the app speaking, not the model.
 const SESSION_NOTICE = /^Claude Code \S+ on this computer, [^\n]+ under your own account\.$/
 
+// `text` without the trailing characters that `re` accepts, found by a scan from the end.
+const trimEndWhile = (text, re) => {
+  let end = text.length
+  while (end > 0 && re.test(text[end - 1])) end--
+  return text.slice(0, end)
+}
+// The text without a "Failed" the tool row ends with, and the blank before it.
+const dropFailed = (text) => (text.endsWith('Failed') ? text.slice(0, -'Failed'.length).trimEnd() : text)
+// A text cut mid-word loses that word and the blank before it; one word stays as it is.
+const dropLastWord = (text) => {
+  let at = text.length
+  while (at > 0 && !/\s/.test(text[at - 1])) at--
+  return at > 0 ? text.slice(0, at).trimEnd() : text
+}
+
 // Colour, cursor and title codes a program prints for a real terminal; a line redrawn with \r keeps its last state.
-export const stripAnsi = (text) => String(text).replace(/\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?|[@-_])/g, '').replace(/\r\n/g, '\n').replace(/^.*\r(?=.)/gm, '')
+const ESC = String.fromCharCode(27)
+const BEL = String.fromCharCode(7)
+const ANSI = new RegExp(`${ESC}(\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(${BEL}|${ESC}\\\\)?|[@-_])`, 'g')
+export const stripAnsi = (text) => String(text).replace(ANSI, '').replace(/\r\n/g, '\n').replace(/^.*\r(?=.)/gm, '')
 
 // What a tool row carries beyond its line. A command with a call id and no result yet is still running.
 function toolItem(m, i) {
@@ -184,7 +202,7 @@ export function toolLineView(text, fallback = 'Other') {
   const s = String(text ?? '')
   const m = s.match(LINE_VERB)
   const verb = m?.[1] ?? fallback
-  const rest = s.slice(m?.[0].length ?? 0).replace(/\s*Failed$/, '')
+  const rest = dropFailed(s.slice(m?.[0].length ?? 0))
   const writes = verb === 'Wrote' || verb === 'Updated' || verb === 'Edited'
   const stat = writes ? (rest.match(/\+\d+(?: -\d+)?$/)?.[0] ?? '') : ''
   const path = writes ? rest.slice(0, rest.length - stat.length).trim() : ''
@@ -232,7 +250,7 @@ export function commandFailure(output = '') {
     if (mark) into = mark[1]
     else out[into].push(l)
   }
-  const text = (a) => a.join('\n').replace(/^\n+|\s+$/g, '')
+  const text = (a) => a.join('\n').replace(/^\n+/, '').trimEnd()
   return { code, cause: EXIT_CAUSE[code] ?? `the command exited with code ${code}`, stdout: text(out.stdout), stderr: text(out.stderr) }
 }
 
@@ -377,8 +395,9 @@ function tokensLabel(n) {
 // Goal from goal.ts. Verify is offered only while running with every item ticked (requestVerify rules).
 // Missing text, state, budget or counts never reach the view as "null" or "undefined": they come out empty or zero.
 // What the person asked after the first message of a task, newest last: the Goal card shows the last three (ADR-149).
-export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/\n*Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
+export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
 
+/** @param {*} goal @param {string | null} [taskState] @param {*} [asks] @param {string} [failure] @param {string} [asked] */
 export function goalCard(goal, taskState = null, asks = [], failure = '', asked = '') {
   if (!goal) return null
   const items = goal.checklist ?? []
@@ -562,7 +581,7 @@ export function marks({ n, ask, quiet, lost }, turn = false) {
 // The first clause of what the model said, without Markdown, or '' when it says too little to be a line.
 const clause = (text) => {
   const one = plainText(text).split(/\.(?=\s|$)|[:;\u2014\n]/)[0].trim().replace(/\s+/g, ' ')
-  const cut = one.length > 60 ? one.slice(0, 60).replace(/\s+\S*$/, '') : one
+  const cut = one.length > 60 ? dropLastWord(one.slice(0, 60)) : one
   return cut.length < 12 ? '' : cut
 }
 
@@ -602,10 +621,11 @@ export function ago(at, now = Date.now()) {
 export function plainText(markdown = '') {
   return String(markdown)
     .replace(/```[\s\S]*?(```|$)/g, ' Code block. ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]*\|?[ \t:|-]+\|[ \t:|-]*$/gm, '')
+    .replace(/!?\[([^\][]*)\]\([^)(]*\)/g, '$1')
+    .replace(/^[ \t:|-]+$/gm, (line) => (line.trimStart().indexOf('|', 1) > 0 ? '' : line))
     .replace(/^[ \t]*(#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, '')
-    .replace(/\*+|`|~~|(?<!\w)_+|_+(?!\w)/g, '')
+    .replace(/\*+|`|~~/g, '')
+    .replace(/_+/g, (run, at, all) => (/\w/.test(all[at - 1] ?? '') && /\w/.test(all[at + run.length] ?? '') ? run : ''))
     .replace(/\|/g, ' ')
     .trim()
 }
@@ -706,7 +726,7 @@ export function liveWork(rows = []) {
       seen(it.at, it.endedAt)
       const { verb, rest, failed, refused } = toolLineView(it.text)
       if (it.running) running.push({ name: rest, startedAt: it.at, ...(it.about ? { about: it.about } : {}), ...(verb === 'Ran' ? { command: rest } : {}) })
-      else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at, verb === 'Ran' ? { command: rest, ...(it.about ? { about: it.about } : {}) } : {})
+      else if (verb !== 'Allowed') finished(dropFailed(it.text), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at, verb === 'Ran' ? { command: rest, ...(it.about ? { about: it.about } : {}) } : {})
     }
   }
   running.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity))

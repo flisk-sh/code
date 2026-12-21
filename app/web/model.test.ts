@@ -763,7 +763,7 @@ describe('group title names the call waiting for approval', () => {
 })
 
 test('a flisk-code link only brings readable text: no hidden characters, no leading command', () => {
-  expect(fromLink('Fix this\r\n> text ‮ and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
+  expect(fromLink('Fix this\r\n> text \u{202e} and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
   expect(fromLink(' /compact')).toBe('compact')
   expect(fromLink('! rm -rf .')).toBe('rm -rf .')
   expect(fromLink('a b')).toBe('a\nb')

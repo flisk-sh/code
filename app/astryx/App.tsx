@@ -565,7 +565,7 @@ const escapeRow = (e) => {
 function useSeen(id, n) {
   const [at, setAt] = useState({ id, at: -1 })
   const key = `fl-seen:${id}`
-  const seen = () => { try { return Number(localStorage.getItem(key) ?? NaN) } catch { return NaN } }
+  const seen = () => { try { return Number(localStorage.getItem(key) ?? Number.NaN) } catch { return Number.NaN } }
   const keep = () => { try { if (document.hasFocus()) localStorage.setItem(key, String(n)) } catch { /* private window */ } }
   const back = () => { const s = seen(); setAt({ id, at: s < n ? s : -1 }); keep() }
   useEffect(() => { if (id && n) back() }, [id, n > 0])
@@ -674,7 +674,7 @@ function Thread({ agent, onOpen, onPaste }) {
                 <>
                   {rows.filter((r) => !inside.includes(r)).map((r) => show(r))}
                   {inside.length > 0 && (
-                    <div className="fl-turn" onKeyDown={escapeRow}>
+                    <div className="fl-turn" role="presentation" onKeyDown={escapeRow}>
                       {inside.map((r) => r.kind === 'tools'
                         ? <Steps key={r.key} parts={r.parts} busy={live} alive={alive} stepOf={links.stepOf} plan={plan} ask={ask && r === lastGroup} card={ask && r === lastGroup ? waiting : null} run={turn.key} {...on} />
                         : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
@@ -683,7 +683,7 @@ function Thread({ agent, onOpen, onPaste }) {
                   {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined, latest: isLast })}</Fragment>)}
                   {files && (
                     <Card variant="muted" padding={0} width="100%" className="fl-changes">
-                      <div className="fl-turn" onKeyDown={escapeRow}>
+                      <div className="fl-turn" role="presentation" onKeyDown={escapeRow}>
                         <div className="fl-changes-head">
                           <b>{files.title}</b><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span>
                           <Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} />
@@ -997,7 +997,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
       }
       footerActions={
         <>
-          <input ref={picker} type="file" multiple hidden onChange={(e) => { attach([...e.target.files]); e.target.value = '' }} />
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { void attach([...e.target.files]); e.target.value = '' }} />
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />

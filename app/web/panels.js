@@ -103,9 +103,9 @@ function richNodes(text, mode = 'prose') {
 }
 
 function activityLine(text) {
-  const match = /^\s*([A-Za-z]+)\s+([\s\S]*)$/.exec(text)
+  const match = /^\s*([A-Za-z]+)\s([\s\S]*)$/.exec(text)
   const verb = match && VERB_ICON[match[1]] ? match[1] : null
-  const detail = verb ? match[2] : text
+  const detail = verb ? match[2].trimStart() : text
   const body = verb === 'Ran' ? el('code', { class: 'inline-code command' }, detail) : richNodes(detail, 'activity')
   return el(
     'div',

@@ -44,7 +44,7 @@ export function plan(files, { exists = existsSync, platform = process.platform }
     }
   }
   if (wide || tests.size > MAX_TARGETED) steps.push({ name: 'tests (all)', cmd: ['bun', 'test'] })
-  else if (tests.size) steps.push({ name: `tests (${tests.size} files)`, cmd: ['bun', 'test', ...[...tests].sort().map((t) => `./${t}`)] })
+  else if (tests.size) steps.push({ name: `tests (${tests.size} files)`, cmd: ['bun', 'test', ...[...tests].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((t) => `./${t}`)] })
   return steps
 }
 

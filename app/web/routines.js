@@ -16,7 +16,7 @@ export function normalizePrompt(text) {
 }
 
 // The words the person typed: what a message carries after the "Attached image/file" blocks (attach.ts) are cut off.
-export const stripAttachments = (text) => String(text ?? '').split(/\n*Attached (?:image|file): /)[0].trim()
+export const stripAttachments = (text) => String(text ?? '').split(/Attached (?:image|file): /)[0].trim()
 
 // The tasks that count toward the repeat tip: not those a routine made "(scheduled)", nor the Factory's own "[factory: ...".
 export const repeatTasks = (tasks) =>
@@ -34,12 +34,39 @@ export function draftOf(task, messages = []) {
 
 const words = (norm) => (norm === '' ? [] : norm.split(' '))
 
+// `text` without the fenced blocks that `open` finds: from the line that opens one to the line that closes it with the
+// same fence, or to the end when none does. `open` ends after the newline of the opening line and captures the fence in
+// group 1. With `wholeLine`, a closing fence must end its line, and a block that never closes stays.
+function dropFenced(text, open, wholeLine) {
+  let out = ''
+  let pos = 0
+  for (;;) {
+    open.lastIndex = pos
+    const m = open.exec(text)
+    if (!m) break
+    const bodyAt = m.index + m[0].length
+    const mark = `\n${m[1]}`
+    let end = -1
+    for (let at = text.indexOf(mark, bodyAt); at !== -1 && end < 0; at = text.indexOf(mark, at + 1)) {
+      let e = at + mark.length
+      while (text[e] === ' ' || text[e] === '\t') e++
+      if (!wholeLine || e === text.length || text[e] === '\n') end = e
+    }
+    if (end < 0 && wholeLine) {
+      out += text.slice(pos, bodyAt)
+      pos = bodyAt
+      continue
+    }
+    out += text.slice(pos, m.index)
+    pos = end < 0 ? text.length : end
+  }
+  return out + text.slice(pos)
+}
+
 // The words the person typed: attachment markers ("Attached image: Screenshot ..."), attached file blocks and
 // pasted fenced blocks are dropped, so two tasks that only share a screenshot name never look alike.
 export function typedText(text) {
-  return String(text ?? '')
-    .replace(/^Attached file: .*\n(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm, '')
-    .replace(/(`{3,}|~{3,})[^\n]*\n[\s\S]*?(\n\1[ \t]*|$)/g, '')
+  return dropFenced(dropFenced(String(text ?? ''), /^Attached file: .*\n(?<![`~])(?=(`{3,}|~{3,}))\1[^\n]*\n/gm, true), /(?<![`~])(?=(`{3,}|~{3,}))\1[^\n]*\n/g, false)
     .replace(/^Attached (image|file): .*$/gm, '')
     .trim()
 }

@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     cfg.websiteDataStore = .nonPersistent()
     cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('embedded')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 200), configuration: cfg)
+    view.navigationDelegate = self
     view.wantsLayer = true
     view.layer?.cornerRadius = 16
     view.layer?.borderWidth = 1

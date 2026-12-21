@@ -35,7 +35,7 @@ if (nativeSidebar) {
   let queued = false
   const report = () => {
     queued = false
-    const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1
+    const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
     document.documentElement.classList.toggle('fl-native-closed', sidebarClosed(right))
@@ -249,7 +249,7 @@ export function useAgent() {
       return undefined
     }
     refresh()
-    ;(async () => {
+    void (async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
         if (r?.ok) {

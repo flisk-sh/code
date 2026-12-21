@@ -57,7 +57,7 @@ export interface RunGoalResult {
   readonly messages: readonly Msg[]
 }
 
-const DONE_LINE = /^\s*DONE:\s*([A-Za-z0-9_.-]+)\s*$/gm
+const DONE_LINE = /^[ \t]*DONE:[ \t]*([A-Za-z0-9_.-]+)[ \t]*$/gm
 
 // Ids named by DONE lines, in order and without repeats. Unknown ids are filtered by the caller.
 export function parseDone(text: string): string[] {

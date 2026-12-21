@@ -26,15 +26,16 @@ export function checkUrl(raw: string): URL {
 
 // ---- IPv4 ----
 
-const V4_DENIED: Array<[string, number]> = [
-  ['0.0.0.0', 8], // this network, includes 0.0.0.0
-  ['10.0.0.0', 8], // RFC1918
-  ['127.0.0.0', 8], // loopback
-  ['169.254.0.0', 16], // link-local, cloud metadata
-  ['172.16.0.0', 12], // RFC1918
-  ['192.168.0.0', 16], // RFC1918
-  ['100.64.0.0', 10], // CGNAT
-  ['224.0.0.0', 4], // multicast
+// First address of each denied range as four octets, and the prefix length.
+const V4_DENIED: Array<[[number, number, number, number], number]> = [
+  [[0, 0, 0, 0], 8], // this network, includes 0.0.0.0
+  [[10, 0, 0, 0], 8], // RFC1918
+  [[127, 0, 0, 0], 8], // loopback
+  [[169, 254, 0, 0], 16], // link-local, cloud metadata
+  [[172, 16, 0, 0], 12], // RFC1918
+  [[192, 168, 0, 0], 16], // RFC1918
+  [[100, 64, 0, 0], 10], // CGNAT
+  [[224, 0, 0, 0], 4], // multicast
 ]
 
 function v4ToInt(ip: string): number | null {
@@ -44,8 +45,8 @@ function v4ToInt(ip: string): number | null {
 }
 
 function deniedInt(n: number): boolean {
-  return V4_DENIED.some(([base, bits]) => {
-    const b = v4ToInt(base) as number
+  return V4_DENIED.some(([octets, bits]) => {
+    const b = octets.reduce((acc, o) => acc * 256 + o, 0)
     return n >>> (32 - bits) === b >>> (32 - bits)
   })
 }
@@ -71,7 +72,7 @@ function v6Groups(ip: string): number[] | null {
   if (compressed ? fill < 1 : fill !== 0) return null
   const groups = [...head, ...(compressed ? Array(fill).fill('0') : []), ...tail]
   if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null
-  return groups.map((g) => parseInt(g, 16))
+  return groups.map((g) => Number.parseInt(g, 16))
 }
 
 function deniedV6(ip: string): boolean {

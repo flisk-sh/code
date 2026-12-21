@@ -1,6 +1,6 @@
 // Copied from flisk-sh/connectors worker/src/http.js by code-copy.mjs. Do not edit here.
 export async function readCappedText(source, max) {
-  const declared = source.headers && source.headers.get ? Number(source.headers.get('content-length')) : NaN;
+  const declared = source.headers && source.headers.get ? Number(source.headers.get('content-length')) : Number.NaN;
   if (Number.isFinite(declared) && declared > max) return null;
   if (!source.body) {
     const bytes = new Uint8Array(await source.arrayBuffer());
@@ -26,4 +26,11 @@ export async function readCappedText(source, max) {
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(bytes);
+}
+
+// `text` without the "/" characters at its end, found by a scan from the end.
+export function trimTrailingSlashes(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end--;
+  return text.slice(0, end);
 }

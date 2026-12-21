@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const DIRS = ['app/server', 'app/web', 'app/astryx', 'bin', 'packages/core/src']
 const SOURCE = /\.(ts|tsx|js)$/
-const SKIP = /\.test\.|app\/web\/(astryx|approvals|terminal)\.js$/
+const SKIP = /(?:\.test\.|app\/web\/(?:astryx|approvals|terminal)\.js$)/
 
 const found = (text, re) => [...(text ?? '').matchAll(re)]
 

@@ -1,3 +1,4 @@
+import { trimEndChars } from './trim'
 // OpenAI-compatible chat client for flisk-inference (/v1/chat/completions).
 // Retries 429, 503, 5xx and network errors with jittered exponential backoff, honoring Retry-After (capped).
 // Auth and other 4xx fail at once. chat() bounds the whole request; chatStream() bounds the headers and each
@@ -37,7 +38,7 @@ export function parseUsage(u: any): Usage | undefined {
  * `https://host/.../v1` does not become `/v1/v1/...` (OpenCode Go's endpoint is saved that way).
  */
 export function apiUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '')
+  const base = trimEndChars(baseUrl.trim(), '/')
   return `${base.endsWith('/v1') ? base : `${base}/v1`}/${path.replace(/^\/+/, '')}`
 }
 

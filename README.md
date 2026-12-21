@@ -106,6 +106,7 @@ The full steps are in [docs/quickstart.md](docs/quickstart.md).
 ```sh
 git clone https://github.com/flisk-sh/code flisk-code
 cd flisk-code
+bun install --frozen-lockfile   # dev dependencies only, needed by the tests
 bun test                        # run the test suite (bun:test)
 node scripts/check-budget.mjs   # check the budget caps in budget/budget.json
 bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the key file permissions

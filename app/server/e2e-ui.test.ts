@@ -159,7 +159,10 @@ test('pruneCss drops rules whose classes no bundle text uses, and keeps everythi
 test('the committed astryx.css and approvals.css hold the Astryx rules their bundle uses (rebuild with bun scripts/build-astryx.mjs)', async () => {
   const { pruneCss } = await import('../../scripts/prune-css.mjs')
   const { readFileSync } = await import('node:fs')
-  const core = readFileSync(Bun.resolveSync('@astryxdesign/core/astryx.css', join(import.meta.dir, '..')), 'utf8')
+  let corePath: string
+  try { corePath = Bun.resolveSync('@astryxdesign/core/astryx.css', join(import.meta.dir, '..')) }
+  catch { throw new Error('run bun install --frozen-lockfile first: the Astryx package is not installed') }
+  const core = readFileSync(corePath, 'utf8')
   for (const name of ['astryx', 'approvals']) {
     const web = (f: string) => readFileSync(join(import.meta.dir, '..', 'web', f), 'utf8')
     expect(web(`${name}.css`).includes(pruneCss(core, web(`${name}.js`)).css)).toBe(true)

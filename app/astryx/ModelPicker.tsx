@@ -93,13 +93,14 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   }
   useEffect(() => {
     if (!wanted) return
-    const timer = setInterval(async () => {
+    const check = async () => {
       const res = await call(keyFetch, '/api/status').catch(() => null)
       const p = res?.ok && res.body.providers.find((x) => x.id === wanted.provider)
       if (!p || p.pending) return
       setWanted(null)
-      if (p.off) { setStatus(res.body); say(`${p.label} stays off.`) } else select(wanted)
-    }, 1000)
+      if (p.off) { setStatus(res.body); say(`${p.label} stays off.`) } else void select(wanted)
+    }
+    const timer = setInterval(() => void check(), 1000)
     return () => clearInterval(timer)
   }, [wanted])
   const turnOn = async (r) => {

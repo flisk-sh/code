@@ -12,6 +12,7 @@ import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
+import { Script } from 'node:vm'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
 import { ASK } from '../../packages/core/src/claude-code'
@@ -898,7 +899,7 @@ export class TaskAgent implements AgentSession {
     if (script.length > MAX_WORKFLOW_CHARS) return JSON.stringify({ ok: false, error: `script: at most ${MAX_WORKFLOW_CHARS} characters` })
     const source = stripWorkflowExports(script)
     try {
-      new Function(`return async () => {${source}\n}`) // a syntax error is reported before a thread starts
+      new Script(`(async () => {${source}\n})`) // compiled, never run: a syntax error is reported before a thread starts
     } catch (err) {
       return JSON.stringify({ ok: false, error: `script does not compile: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}` })
     }

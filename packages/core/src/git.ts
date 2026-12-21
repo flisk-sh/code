@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { childEnv } from './env'
 import { isSecretPath as pathsIsSecret } from './paths'
+import { trustedCommand } from './system'
 
 export type ReadCall = { sub: string; flags?: string[]; revs?: string[]; paths?: string[] }
 export type Scan = { refuse: string[]; sensitive: string[] }
@@ -60,7 +61,7 @@ const SECRET_EXCLUDE_GLOBS = [
 const SECRET_EXCLUDES = SECRET_EXCLUDE_GLOBS.map((g) => `:(exclude,glob,icase)${g}`)
 // Every name kept out of a list of changes: the deny list, and the two globs above that reach further (any name that
 // starts .env, a file name that starts "credentials"). git drops those from a diff; ls-files takes no excludes.
-export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(^|\/)\.env|(^|\/)credentials[^/]*$/i.test(p)
+export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(?:(^|\/)\.env)|(?:(^|\/)credentials[^/]*$)/i.test(p)
 
 // Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused. Not after
 // ':(literal)', where git globs nothing and a '[' is part of the name (app/[id]/page.tsx).
@@ -213,7 +214,8 @@ export function scanRepo(repo: string): Scan {
 
 export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
-    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const childVars: Record<string, string> = { ...childEnv(process.env), ...GIT_ENV, ...env }
+    const child = spawn(trustedCommand('git', childVars.PATH), argv, { cwd, env: childVars, stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []
     let size = 0
     let err = ''

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { byCodeUnit } from './system'
 
 // Pre-image journal for write_file and edit_file, and the append-only decision log (ADR-118).
 // Both live in the app data dir. Only this module writes them; tools never get a handle.
@@ -204,7 +205,7 @@ export function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`
   if (v !== null && typeof v === 'object') {
     const obj = v as Record<string, unknown>
-    const keys = Object.keys(obj).sort()
+    const keys = Object.keys(obj).sort(byCodeUnit)
     return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(obj[k])}`).join(',')}}`
   }
   return JSON.stringify(v) ?? 'null'

@@ -36,7 +36,9 @@ if (!term.success) {
   process.exit(1)
 }
 const pageCss = 'html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 12px system-ui; } body { padding: 8px; box-sizing: border-box; } #note { padding: 0 0 6px; color: #e0b050; } #link { display: flex; gap: 6px; padding-bottom: 8px; } #link[hidden] { display: none; } #link input { flex: 1; min-width: 0; } #link input, #link button { font: inherit; color: #eee; background: #222; border: 1px solid #444; border-radius: 6px; padding: 5px 8px; }'
-writeFileSync('app/web/terminal.css', `${readFileSync(require.resolve('@xterm/xterm/css/xterm.css'), 'utf8')}\n${pageCss}\n`)
+// xterm.css writes "overline double underline": the two line kinds must sit together, or the browser drops the rule.
+const xtermCss = readFileSync(require.resolve('@xterm/xterm/css/xterm.css'), 'utf8').replace(/overline (double|wavy|dotted|dashed) underline/g, 'overline underline $1')
+writeFileSync('app/web/terminal.css', `${xtermCss}\n${pageCss}\n`)
 console.log('built app/web/terminal.js and app/web/terminal.css')
 
 // The approval card is its own small bundle on the approval origin (ADR-105): the same theme and shell, its own entry.

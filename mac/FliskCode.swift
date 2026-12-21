@@ -164,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     view.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
     view.layer?.masksToBounds = true
     view.isHidden = true
+    view.navigationDelegate = self
     view.load(URLRequest(url: link))
     window.contentView!.addSubview(view)
     approvalWeb = view
@@ -414,6 +415,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    // The approvals card never leaves its own origin (ADR-105); a link clicked on it opens in the browser.
+    if w !== web {
+      let u = a.request.url
+      if u?.scheme == "http" && u?.host == approvals?.host && u?.port == approvals?.port { return decisionHandler(.allow) }
+      if a.navigationType == .linkActivated && isExternal(u) { NSWorkspace.shared.open(u!) }
+      return decisionHandler(.cancel)
+    }
     if a.request.url?.scheme == "flisk-restart" { startServer(); return decisionHandler(.cancel) }
     if isExternal(a.request.url) && (a.navigationType == .linkActivated || a.targetFrame == nil) {
       NSWorkspace.shared.open(a.request.url!); return decisionHandler(.cancel)

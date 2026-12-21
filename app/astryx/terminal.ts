@@ -1,7 +1,7 @@
 // The terminal page (ADR-127). It runs on its own origin; the chat page can only post one line to be typed,
 // never an Enter. The secret arrives in the link the launcher printed and stays in this origin's storage.
 import { Terminal } from '@xterm/xterm'
-import { commandOutput, pasteable } from '../web/model.js'
+import { commandOutput, pasteable, terminalSecret } from '../web/model.js'
 
 const KEY = 'flisk-terminal'
 const note = document.getElementById('note')!
@@ -9,8 +9,15 @@ const form = document.getElementById('link') as HTMLFormElement
 const field = form.querySelector('input')!
 const say = (text: string) => { note.textContent = text; note.hidden = text === '' }
 
+// Only something shaped like a secret is ever stored: a link from elsewhere cannot write to this origin's storage.
+function keep(text: string) {
+  const secret = terminalSecret(text)
+  if (secret) localStorage.setItem(KEY, secret)
+  return secret
+}
+
 if (location.hash.length > 1) {
-  localStorage.setItem(KEY, location.hash.slice(1))
+  keep(location.hash)
   history.replaceState(null, '', location.pathname)
 }
 
@@ -84,11 +91,9 @@ function connect() {
 // The link, or just the part after #. Typed into this origin only, so the chat page never sees it.
 form.addEventListener('submit', (e) => {
   e.preventDefault()
-  const secret = field.value.trim().split('#').pop()!
+  const secret = keep(field.value)
   field.value = ''
-  if (!secret) return
-  localStorage.setItem(KEY, secret)
-  connect()
+  if (secret) connect()
 })
 term.onData((data) => {
   if (!ws) {

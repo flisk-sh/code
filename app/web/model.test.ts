@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { terminalSecret, PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -763,7 +763,7 @@ describe('group title names the call waiting for approval', () => {
 })
 
 test('a flisk-code link only brings readable text: no hidden characters, no leading command', () => {
-  expect(fromLink('Fix this\r\n> text ‮ and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
+  expect(fromLink('Fix this\r\n> text \u202E and \u{E0041}\u{1b}[31m here ')).toBe('Fix this\n> text  and [31m here')
   expect(fromLink(' /compact')).toBe('compact')
   expect(fromLink('! rm -rf .')).toBe('rm -rf .')
   expect(fromLink('a b')).toBe('a\nb')
@@ -783,4 +783,12 @@ describe('WorkLine names the call waiting for approval', () => {
     expect(workText({ busy: true, ask: false, card, text }).label).toBe(text)
     expect(workText({ busy: true, ask: true, card: null, text }).say).toBe(text)
   })
+})
+
+test('only a hex secret is read from a terminal link', () => {
+  const secret = 'a1'.repeat(24)
+  expect(terminalSecret(` http://127.0.0.1:5000/#${secret} `)).toBe(secret)
+  expect(terminalSecret(`#${secret}`)).toBe(secret)
+  expect(terminalSecret('#<script>')).toBe('')
+  expect(terminalSecret('#abc')).toBe('')
 })

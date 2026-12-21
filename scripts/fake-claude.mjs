@@ -38,7 +38,7 @@ const images = content.filter((b) => b.type === 'image').map((b) => ({ type: b.s
 const settings = JSON.parse(readFileSync(flag('--settings'), 'utf8'))
 const session = flag('--session-id') ?? flag('--resume')
 const mode = flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode')
-appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort(), prompt, cwd: process.cwd(), ...(json ? { json, images } : {}), pid: process.pid })}\n`)
+appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), prompt, cwd: process.cwd(), ...(json ? { json, images } : {}), pid: process.pid })}\n`)
 
 // Returns null when the hook failed: with onFailure "block" the call is then refused.
 async function hook(event, body) {
@@ -190,5 +190,5 @@ for (const step of script.filter((s) => s.notify)) {
 }
 // Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
 // Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
-for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
+for (const step of script.filter((s) => s.child || s.helper)) spawn('/bin/sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
 if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

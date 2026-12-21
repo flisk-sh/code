@@ -121,7 +121,13 @@ export function pickRows(ids, picked, anchor, id, { shift = false, toggle = fals
 const SESSION_NOTICE = /^Claude Code \S+ on this computer, [^\n]+ under your own account\.$/
 
 // Colour, cursor and title codes a program prints for a real terminal; a line redrawn with \r keeps its last state.
-export const stripAnsi = (text) => String(text).replace(/\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?|[@-_])/g, '').replace(/\r\n/g, '\n').replace(/^.*\r(?=.)/gm, '')
+const ESC = '\u001b'
+const BEL = '\u0007'
+const ANSI = new RegExp(`${ESC}(\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(${BEL}|${ESC}\\\\)?|[@-_])`, 'g')
+export const stripAnsi = (text) => String(text).replace(ANSI, '').replace(/\r\n/g, '\n').replace(/^.*\r(?=.)/gm, '')
+
+// The terminal's secret from a pasted link, or from the part after #: hex, as the launcher makes it; else ''.
+export const terminalSecret = (text) => /^[0-9a-f]{16,128}$/i.exec(String(text).trim().split('#').pop() ?? '')?.[0] ?? ''
 
 // What a tool row carries beyond its line. A command with a call id and no result yet is still running.
 function toolItem(m, i) {
@@ -379,6 +385,7 @@ function tokensLabel(n) {
 // What the person asked after the first message of a task, newest last: the Goal card shows the last three (ADR-149).
 export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/\n*Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
 
+/** @param {any} goal @param {string | null} [taskState] */
 export function goalCard(goal, taskState = null, asks = [], failure = '', asked = '') {
   if (!goal) return null
   const items = goal.checklist ?? []

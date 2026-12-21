@@ -5,6 +5,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { trustedCommand } from './trusted-command.mjs'
 
 // Any of these changing can break any test, so the whole suite runs.
 const WIDE = /^(package\.json|bun\.lock|tsconfig\.json|bunfig\.toml|packages\/core\/src\/(session|env|git|paths)\.ts)$/
@@ -44,7 +45,7 @@ export function plan(files, { exists = existsSync, platform = process.platform }
     }
   }
   if (wide || tests.size > MAX_TARGETED) steps.push({ name: 'tests (all)', cmd: ['bun', 'test'] })
-  else if (tests.size) steps.push({ name: `tests (${tests.size} files)`, cmd: ['bun', 'test', ...[...tests].sort().map((t) => `./${t}`)] })
+  else if (tests.size) steps.push({ name: `tests (${tests.size} files)`, cmd: ['bun', 'test', ...[...tests].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((t) => `./${t}`)] })
   return steps
 }
 
@@ -58,7 +59,7 @@ export function cleanEnv(env) {
 }
 
 /** The files this push changes against `base`, committed or not. An unknown base checks everything it can. */
-export function changedFiles(base, git = (args) => execFileSync('git', args, { encoding: 'utf8' })) {
+export function changedFiles(base, git = (args) => execFileSync(trustedCommand('git'), args, { encoding: 'utf8' })) {
   try {
     const from = git(['merge-base', base, 'HEAD']).trim()
     return git(['diff', '--name-only', from]).split('\n').filter(Boolean)
@@ -71,7 +72,7 @@ function main(argv) {
   const i = argv.indexOf('--base')
   const base = i >= 0 ? argv[i + 1] : 'origin/main'
   const env = cleanEnv(process.env)
-  const files = changedFiles(base, (args) => execFileSync('git', args, { encoding: 'utf8', env }))
+  const files = changedFiles(base, (args) => execFileSync(trustedCommand('git', env.PATH), args, { encoding: 'utf8', env }))
   const steps = plan(files)
   if (argv.includes('--dry-run')) {
     for (const s of steps) console.log(s.skip ? `skip  ${s.name}: ${s.skip}` : `run   ${s.name}: ${s.cmd.join(' ')}`)

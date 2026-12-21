@@ -249,7 +249,7 @@ export function useAgent() {
       return undefined
     }
     refresh()
-    ;(async () => {
+    void (async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
         if (r?.ok) {

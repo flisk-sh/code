@@ -3,6 +3,7 @@
 // The approval server ignores cookies: its only credential is the per-launch secret in X-Approval-Nonce.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { APPROVAL_FILES, serveFile } from './static'
+import { byCodeUnit } from '../../packages/core/src/system'
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
 /** Longest argument string the approval page shows. A caller that must not be approved partly unseen refuses longer ones. */
@@ -40,7 +41,7 @@ export function canonicalJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`
   if (v !== null && typeof v === 'object') {
     const o = v as Record<string, unknown>
-    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`
+    return `{${Object.keys(o).sort(byCodeUnit).map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`
   }
   return JSON.stringify(v) ?? 'null'
 }

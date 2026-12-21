@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 // @ts-ignore plain JavaScript from the connectors repo
 import { readCappedText } from '../../packages/core/src/connectors/http.js'
+import { byCodeUnit } from '../../packages/core/src/system'
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 // /name standing as its own word, so a path such as /tmp/x is never one.
@@ -137,7 +138,7 @@ export function listSkills(dirs: SkillDirs): { name: string; description: string
     } catch {
       continue
     }
-    for (const name of names.sort()) {
+    for (const name of names.sort(byCodeUnit)) {
       if (!NAME.test(name) || seen.has(name)) continue
       try {
         const file = join(dir, name, 'SKILL.md')

@@ -69,7 +69,7 @@ export const BROKEN_CALL_NOTE =
 
 // Replaces what is left of an unreadable call with plain words, so the raw block is never shown or saved.
 function hideBroken(text: string): string {
-  const open = /^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:)/g
+  const open = /(?:^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$)))|(?:(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:))/g
   for (const m of text.matchAll(open)) {
     const head = text.slice(0, m.index + m[0].lastIndexOf('<tool>'))
     const fence = openFence(head)

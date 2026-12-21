@@ -32,7 +32,7 @@ if $release; then
   done
   lipo -create "$out/tmp/FliskCode-arm64" "$out/tmp/FliskCode-x86_64" -output "$app/Contents/MacOS/FliskCode"
   # flisk-code as one executable per architecture (the UI files are embedded by app/server/web-files.ts), joined.
-  (cd "$repo" && bun install --frozen-lockfile >/dev/null 2>&1 || bun install >/dev/null)
+  (cd "$repo" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 || bun install --ignore-scripts >/dev/null)
   for t in arm64 x64; do
     (cd "$repo" && bun build --compile --minify --target="bun-darwin-$t" bin/flisk-code.ts --outfile "$out/tmp/flisk-code-$t" >/dev/null)
   done

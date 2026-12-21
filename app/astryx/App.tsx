@@ -997,7 +997,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
       }
       footerActions={
         <>
-          <input ref={picker} type="file" multiple hidden onChange={(e) => { attach([...e.target.files]); e.target.value = '' }} />
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { void attach([...e.target.files]); e.target.value = '' }} />
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />

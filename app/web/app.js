@@ -38,6 +38,7 @@ if (!DEMO && launchToken !== '') {
 }
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
+/** @type {{ tasks: any[], activeId: string | null, busy: boolean, rerunRequested: boolean }} */
 const state = { tasks: [], activeId: null, busy: false, rerunRequested: false }
 const refreshGit = DEMO ? null : mountGitPanel(fetchImpl)
 
@@ -97,7 +98,7 @@ function renderDemo() {
   if (!state.activeId) state.activeId = DEMO_ACTIVE_ID
   renderTasks(state.tasks, state.activeId)
   const task = state.tasks.find((t) => t.id === state.activeId)
-  const active = Boolean(task) && task.id === DEMO_ACTIVE_ID
+  const active = task?.id === DEMO_ACTIVE_ID
   $('active-title').textContent = task ? task.title : 'No task selected'
   renderGoal(task?.goal)
   renderTranscript(active ? DEMO_MESSAGES[DEMO_ACTIVE_ID] : [], Boolean(task))
@@ -189,7 +190,7 @@ async function refreshAll() {
     $('composer')?.classList?.remove('running')
     if (state.rerunRequested) {
       state.rerunRequested = false
-      refreshAll()
+      void refreshAll()
     }
   }
 }
@@ -367,10 +368,10 @@ wireKeyboard(document)
 if (DEMO) {
   $('mode').value = DEMO_COMPOSER.mode
   state.activeId = DEMO_ACTIVE_ID
-  refreshAll()
+  void refreshAll()
 } else {
-  createKeyScreen(fetchImpl).refresh()
-  showServerModel()
-  refreshAll()
+  void createKeyScreen(fetchImpl).refresh()
+  void showServerModel()
+  void refreshAll()
   setInterval(refreshAll, REFRESH_MS)
 }

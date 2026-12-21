@@ -41,7 +41,7 @@ export function currentLimits(report, now = Date.now()) {
   const l = id ? report.limits[id] : null
   if (!l) return null
   const rows = WINDOWS.flatMap(([key, label, short]) => (l[key] && l[key].resetsAt * 1000 > now ? [{ key, label, short, ...l[key] }] : []))
-  return rows.length ? { rows, seenAt: l.seenAt, account: report.active, worst: rows.reduce((a, r) => (r.utilization > a.utilization ? r : a)) } : null
+  return rows.length ? { rows, seenAt: l.seenAt, account: report.active, worst: rows.reduce((a, r) => (r.utilization > a.utilization ? r : a), rows[0]) } : null
 }
 
 // The report is read often (cheap, local); the real `/usage` refresh runs once at start and when the popover opens.

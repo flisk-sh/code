@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
-import { childEnv } from '../../packages/core/src/env'
+import { childEnv, systemBin } from '../../packages/core/src/env'
 import { GUARD, runGit } from '../../packages/core/src/git'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 
@@ -53,7 +53,7 @@ export const needsCredentials = (reason: string): boolean => /promisor|could not
 // The person's own credential helpers (`credential.helper` and the per-host `credential.<url>.helper`), from their global
 // git config only: never a repository's config, which a clone can set. An empty value resets the list, so order is kept.
 function ownHelpers(): string[] {
-  const r = spawnSync('git', ['config', '--global', '--get-regexp', '^credential\\..*helper$'], { cwd: homedir(), encoding: 'utf8', env: { ...childEnv(process.env), GIT_CONFIG_NOSYSTEM: '1' }, timeout: 5_000 })
+  const r = spawnSync(systemBin('git'), ['config', '--global', '--get-regexp', '^credential\\..*helper$'], { cwd: homedir(), encoding: 'utf8', env: { ...childEnv(process.env), GIT_CONFIG_NOSYSTEM: '1' }, timeout: 5_000 })
   if (r.status !== 0) return []
   return r.stdout.split('\n').filter((l) => l.length < 400 && /^credential\.\S*helper(\s|$)/.test(l)).slice(0, 12).map((l) => l.replace(/\s+/, '='))
 }

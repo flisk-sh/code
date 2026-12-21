@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { childEnv } from './env'
+import { childEnv, systemBin } from './env'
 import { isSecretPath as pathsIsSecret } from './paths'
 
 export type ReadCall = { sub: string; flags?: string[]; revs?: string[]; paths?: string[] }
@@ -213,7 +213,7 @@ export function scanRepo(repo: string): Scan {
 
 export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Record<string, string> = {}): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
-    const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(systemBin('git'), argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []
     let size = 0
     let err = ''

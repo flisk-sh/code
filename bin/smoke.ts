@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { start } from '../app/server/index'
+import { systemBin } from '../packages/core/src/env'
 import { loadKey } from '../packages/core/src/keystore'
 
 const POLL_TIMEOUT_MS = 120_000
@@ -114,7 +115,7 @@ async function main(): Promise<number> {
 
   try {
     await step('project and key', async () => {
-      execFileSync('git', ['init', '-q'], { cwd: root })
+      execFileSync(systemBin('git'), ['init', '-q'], { cwd: root })
       writeFileSync(join(root, 'README.md'), '# smoke project\n')
       writeFileSync(join(root, 'hello.txt'), 'hello\n')
       if (useMock) {

@@ -6,6 +6,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+// Absolute path of a program in a fixed system directory, so no PATH entry a project could write to is searched.
+const systemBin = (name) => ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin', '/bin'].map((d) => `${d}/${name}`).find((p) => existsSync(p)) ?? name
+
 // Any of these changing can break any test, so the whole suite runs.
 const WIDE = /^(package\.json|bun\.lock|tsconfig\.json|bunfig\.toml|packages\/core\/src\/(session|env|git|paths)\.ts)$/
 // Everything the bundles are built from: app/astryx, the app/web modules it imports, and core's redact.ts (main went red once
@@ -58,7 +61,7 @@ export function cleanEnv(env) {
 }
 
 /** The files this push changes against `base`, committed or not. An unknown base checks everything it can. */
-export function changedFiles(base, git = (args) => execFileSync('git', args, { encoding: 'utf8' })) {
+export function changedFiles(base, git = (args) => execFileSync(systemBin('git'), args, { encoding: 'utf8' })) {
   try {
     const from = git(['merge-base', base, 'HEAD']).trim()
     return git(['diff', '--name-only', from]).split('\n').filter(Boolean)
@@ -71,7 +74,7 @@ function main(argv) {
   const i = argv.indexOf('--base')
   const base = i >= 0 ? argv[i + 1] : 'origin/main'
   const env = cleanEnv(process.env)
-  const files = changedFiles(base, (args) => execFileSync('git', args, { encoding: 'utf8', env }))
+  const files = changedFiles(base, (args) => execFileSync(systemBin('git'), args, { encoding: 'utf8', env }))
   const steps = plan(files)
   if (argv.includes('--dry-run')) {
     for (const s of steps) console.log(s.skip ? `skip  ${s.name}: ${s.skip}` : `run   ${s.name}: ${s.cmd.join(' ')}`)

@@ -9,6 +9,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writ
 import { execFileSync, spawn } from 'node:child_process'
 import { dirname, join, sep } from 'node:path'
 
+// Absolute path of a program in a fixed system directory, so no PATH entry a project could write to is searched.
+const systemBin = (name) => ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin', '/bin'].map((d) => `${d}/${name}`).find((p) => existsSync(p)) ?? name
+
 const dir = process.env.FAKE_CLAUDE_DIR
 const configFile = join(dir, 'fake.json')
 const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {}
@@ -190,5 +193,5 @@ for (const step of script.filter((s) => s.notify)) {
 }
 // Seconds a process keeps running while the program lingers. "child": a command of its own, in its own process group, as
 // Claude Code starts Bash and Monitor. "helper": a server in the program's group, as it starts MCP servers.
-for (const step of script.filter((s) => s.child || s.helper)) spawn('sleep', [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
+for (const step of script.filter((s) => s.child || s.helper)) spawn(systemBin('sleep'), [String(step.child ?? step.helper)], { stdio: 'ignore', detached: !!step.child })
 if (script.some((s) => s.linger || s.after)) await new Promise(() => setInterval(() => undefined, 1000))

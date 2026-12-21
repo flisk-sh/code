@@ -270,6 +270,8 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   if (plan.questions.length) return plan
   if (!plan.predicates.length) return 'the plan has no predicate: nothing would say when the goal is met'
   if (!items.length) return 'the plan has no usable item (each needs an id, a title and the files it may touch)'
+  const bare = items.find((i) => !i.predicates.length)
+  if (bare) return `item ${bare.id} has nothing to prove it: give it at least one predicate`
   const broken = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(brokenCheck).find(Boolean)
   if (broken) return broken
   const ids = new Set<string>()

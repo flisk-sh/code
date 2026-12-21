@@ -1719,7 +1719,7 @@ describe('starting a run says what is wrong before the goal is taken', () => {
       // And its other half, the plan, is read without an error once its blanks are filled.
       example.questions = []
       example.predicates = [{ id: 'g', argv: ['true'] }]
-      example.items = [{ ...example.items[0], id: 'a', title: 'A', files: ['src/'], predicates: [] }]
+      example.items = [{ ...example.items[0], id: 'a', title: 'A', files: ['src/'], predicates: [{ id: 'p', argv: ['true'] }] }]
       expect(typeof planFrom(example)).toBe('object')
     })
 

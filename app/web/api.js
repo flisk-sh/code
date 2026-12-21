@@ -232,7 +232,12 @@ export function reloadOnLaunchLink(win, exchange) {
   })
 }
 
+let linkUsed = false
+/** The page's launch link was refused because an earlier page already used it. */
+export const markLinkUsed = () => { linkUsed = true }
+
 export function lostServerMessage(err, native) {
+  if (err?.signedOut && !err.hadSession && linkUsed) return 'This link was already used. Restart flisk-code.'
   const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
   // The server answers the same 403 for a restart and for a page that never had a key, so only this page can tell them apart.
   if (err?.signedOut && !err.hadSession) return `This page has no sign-in link. ${native ? how : 'Open the link printed in your terminal when Flisk Code started.'}`

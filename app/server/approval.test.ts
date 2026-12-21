@@ -280,6 +280,19 @@ describe('cookie exchange (ADR-121 D3)', () => {
     expect((await ex.exchange(req(token, 'http://evil.test'))).status).toBe(403)
   })
 
+  test('a spent link answers "link used", a wrong token before use answers "no token"', async () => {
+    const port = freePort()
+    const ex = cookieExchange(port)
+    const origin = `http://127.0.0.1:${port}`
+    const req = (token: string) => new Request(`${origin}/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin, host: `127.0.0.1:${port}` }, body: JSON.stringify({ token }) })
+    expect(await (await ex.exchange(req('wrong'))).text()).toBe('no token')
+    const token = ex.launchToken
+    await ex.exchange(req(token))
+    const second = await ex.exchange(req(token))
+    expect(second.status).toBe(403)
+    expect(await second.text()).toBe('link used')
+  })
+
   test('verify accepts the issued cookie and rejects others', async () => {
     const port = freePort()
     const ex = cookieExchange(port)

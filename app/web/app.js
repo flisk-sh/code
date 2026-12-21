@@ -1,6 +1,6 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
-import { autopilotState, call, createTask, describeTurnError, enhancePrompt, getChanges, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, undoTask } from './api.js'
+import { autopilotState, call, createTask, describeTurnError, enhancePrompt, getChanges, listApprovals, listMessages, listTasks, markLinkUsed, sendMessage, setTaskMode, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
@@ -34,7 +34,7 @@ if (!DEMO && launchToken !== '') {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token: launchToken }),
     credentials: 'same-origin',
-  }).catch(() => null)
+  }).then(async (r) => { if (r.status === 403 && (await r.text()) === 'link used') markLinkUsed() }).catch(() => null)
 }
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 

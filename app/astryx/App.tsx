@@ -150,11 +150,12 @@ import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
 import { ServerStackIcon } from '@heroicons/react/24/outline'
+import { AUTOPILOT_SUB } from './autopilot-copy'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
   { value: 'ask', label: 'Co-pilot', sub: 'Asks before every change and command', icon: HandRaisedIcon },
-  { value: 'autopilot', label: 'Autopilot', sub: 'Runs changes and commands without asking', icon: RocketLaunchIcon },
+  { value: 'autopilot', label: 'Autopilot', sub: AUTOPILOT_SUB, icon: RocketLaunchIcon },
   { value: 'babysit', label: 'Babysit PRs', sub: "Watches this task's PRs and fixes CI, conflicts and review comments until green", icon: CalendarIcon },
   { value: 'factory-co', label: 'Co-Factory', sub: 'Your message is a goal: it plans, then asks you at each merge', icon: WrenchScrewdriverIcon },
   { value: 'factory-auto', label: 'Auto-Factory', sub: 'Your message is a goal: it asks once, then merges what passes', icon: BuildingOffice2Icon },

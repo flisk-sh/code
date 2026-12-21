@@ -178,6 +178,17 @@ describe('factory runs (ADR-158)', () => {
     expect(r.journal.map((j: any) => j.what).indexOf('verdict: pass')).toBeLessThan(r.journal.map((j: any) => j.what).indexOf('ready'))
   })
 
+  test('the 3-day limit counts awake time: days with the app closed are not charged (#284)', async () => {
+    const t = world()
+    await t.started()
+    await t.tick(2)
+    t.w.clock += 4 * 86_400_000
+    await t.tick(2)
+    const r = await t.get()
+    expect(r.why ?? '').not.toContain('time limit')
+    expect(r.state).not.toBe('paused')
+  })
+
   test('a cancelled or hung check is run again, at most twice per head, then goes to the person', async () => {
     const t = world({ check: 'CANCELLED' })
     await t.started()

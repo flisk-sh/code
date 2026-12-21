@@ -108,7 +108,7 @@ its own in code.
     class: no check in the repository could prevent it, so it never adds an item.
 11. **Workflows are a patch.** Flisk's file tools refuse writes under `.github` and that does not change. A run that
     needs a workflow writes it as a patch file, and the person applies it.
-12. **Limits.** Per run: three days of wall time, 50 million tokens (input, output and cache writes; cache reads are
+12. **Limits.** Per run: three days of awake time (the sum of tick gaps, each capped at one minute, so hours with the app closed are not charged), 50 million tokens (input, output and cache writes; cache reads are
     not counted), five open PRs, three attempts per item. The run stalls after 24 awake hours without verified
     progress, or the same failure twice on one head. An account limit or a 429 waits and resumes by itself; the wait is
     stored. `FACTORY_PAUSE=1` in the server's environment or a `factory/PAUSE` file starts nothing new. **Stop** is

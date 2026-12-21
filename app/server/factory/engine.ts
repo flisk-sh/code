@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
+import { bin } from '../../../packages/core/src/bin'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
 import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
@@ -1316,7 +1317,7 @@ export function createFactory(deps: FactoryDeps) {
       const after = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()!.split(' ')
       return after[19] ?? ''
     } catch {
-      const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
+      const ps = spawnSync(bin('ps'), ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
       return ps.status === 0 ? String(ps.stdout).trim().replace(/\s+/g, '_') : ''
     }
   }

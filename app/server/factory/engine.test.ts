@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planFrom } from './gates'
-import { createFactory, parsePr, picturesFrom, type FactoryDeps, type Ran } from './engine'
+import { createFactory, parsePr, startedAt, picturesFrom, type FactoryDeps, type Ran } from './engine'
 import { agentApi } from '../agent-api'
 import { exec } from './host'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
@@ -2001,5 +2001,24 @@ describe('a failed step says what failed and when it tries again (#272)', () => 
     const r = await t.get()
     expect(r.state).toBe('paused')
     expect(r.why).toContain('failed 8 times in a row')
+  })
+})
+
+describe('a process start time without /proc', () => {
+  test.skipIf(process.platform === 'win32')('asks the ps of a fixed system folder, never one planted in the working folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ps-'))
+    writeFileSync(join(dir, 'ps'), '#!/bin/sh\necho PLANTED\n')
+    chmodSync(join(dir, 'ps'), 0o755)
+    const was = { cwd: process.cwd(), path: process.env.PATH }
+    try {
+      process.chdir(dir)
+      process.env.PATH = `.:${was.path}`
+      const started = startedAt(process.pid, () => { throw new Error('no /proc') })
+      expect(started).not.toContain('PLANTED')
+      expect(started).not.toBe('')
+    } finally {
+      process.chdir(was.cwd)
+      process.env.PATH = was.path
+    }
   })
 })

@@ -119,6 +119,14 @@ describe('the documented open default matches the code', () => {
 })
 
 describe('docs do not hard-code test counts', () => {
+  test('README and quickstart tell a fresh clone to install the dev dependencies before bun test', () => {
+    for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {
+      const text = readFileSync(file, 'utf8')
+      expect(text.indexOf('bun install --frozen-lockfile')).toBeGreaterThan(-1)
+      expect(text.indexOf('bun install --frozen-lockfile')).toBeLessThan(text.indexOf('\nbun test'))
+      expect(text).not.toContain('There is no install step for the runtime')
+    }
+  })
   test('README and quickstart state no pass count (run bun test instead)', () => {
     for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {
       expect(readFileSync(file, 'utf8')).not.toMatch(/(?<![\d.])\d[\d,]*\s+(tests?\s+)?pass(ed|es)?\b/)

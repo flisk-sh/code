@@ -10,14 +10,15 @@ This page takes you from a clone to a running agent on your machine. Read [known
 
 ## 2. Install
 
-There is no install step for the runtime: flisk-code has zero runtime dependencies. Clone the repository and work from its root:
+There is no install step to run flisk-code: it has zero runtime dependencies. The test suite does need the dev dependencies of the `app` workspace (the Astryx design package), so install them once before `bun test`. Clone the repository and work from its root:
 
 ```sh
 cd /path/to/flisk-code
+bun install --frozen-lockfile
 bun test
 ```
 
-`bun test` runs the suite with Bun's built-in runner. It should report 0 failures.
+`bun test` runs the suite with Bun's built-in runner. After the install it should report 0 failures. Without the install, the tests that read the Astryx package fail with `run bun install --frozen-lockfile first`. The full suite takes several minutes, depending on the machine.
 
 ## 3. Check the budget and the repo
 

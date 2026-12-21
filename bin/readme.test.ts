@@ -107,6 +107,17 @@ describe('architecture doc names real test files', () => {
   })
 })
 
+describe('the documented open default matches the code', () => {
+  test('the launcher opens the link by default on macOS and Linux, and README, quickstart and --help say so', () => {
+    const launcher = readFileSync(join(ROOT, 'bin', 'flisk-code.ts'), 'utf8')
+    expect(launcher).toContain("defaultOpen: process.platform === 'darwin' || process.platform === 'linux'")
+    expect(text).not.toContain('opens nothing until you ask it to')
+    expect(text).toContain('also opens that link in your default browser')
+    expect(readFileSync(join(ROOT, 'docs', 'quickstart.md'), 'utf8')).toContain('opens the one-time link in your browser by default')
+    expect(readFileSync(join(ROOT, 'bin', 'args.ts'), 'utf8')).toContain('(default on macOS and Linux)')
+  })
+})
+
 describe('docs do not hard-code test counts', () => {
   test('README and quickstart state no pass count (run bun test instead)', () => {
     for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {

@@ -3,7 +3,7 @@
 export interface LaunchArgs {
   /** 0 asks the OS for a free ephemeral port on every launch. */
   port: number
-  /** Open the browser at the launch URL. Off unless --open is passed. */
+  /** Open the browser at the launch URL. On by default on macOS and Linux; --open and --no-open override it. */
   open: boolean
   help: boolean
 }

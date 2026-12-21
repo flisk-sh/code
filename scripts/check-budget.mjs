@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { GIT } from './bin.mjs'
 
 const BUDGET_PATH = 'budget/budget.json'
 const SOURCE_RE = /^(packages|app)\/.*\.(ts|tsx|js|jsx|mjs)$/
@@ -15,8 +16,8 @@ const WORKFLOW_RE = /^\.github\/workflows\/.+\.ya?ml$/
 const LOCKFILES = ['pnpm-lock.yaml', 'bun.lock']
 
 const gitFiles = () =>
-  execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' }).split('\n').filter(Boolean)
-const gitShow = (spec) => execFileSync('git', ['show', spec], { encoding: 'utf8' })
+  execFileSync(GIT, ['ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+const gitShow = (spec) => execFileSync(GIT, ['show', spec], { encoding: 'utf8' })
 
 export function parseArgs(argv) {
   const i = argv.indexOf('--base')

@@ -6,7 +6,7 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { homedir } from 'node:os'
-import { USAGE, expandHome, parseLaunchArgs } from './args'
+import { USAGE, expandHome, openNotice, parseLaunchArgs } from './args'
 import { EXIT, dispatch, readVersion } from './subcommands'
 // Embedded at build time so `version` also works in the compiled Mac app, which has no package.json on disk.
 import pkgText from '../package.json' with { type: 'text' }
@@ -76,7 +76,7 @@ function launch(argv: string[]): void {
   // Opened first, so the chat tab ends up in front and the Terminal panel is already connected (ADR-127).
   if (opts.open && s.terminal) openBrowser(s.terminal.link)
   if (opts.open) openBrowser(link)
-  else console.log('open the launch link above in your browser to continue')
+  console.log(openNotice(opts.open))
   // A claude process runs in its own process group, so it must be stopped here: no signal reaches it on its own.
   let stopping = false
   const stop = () => {

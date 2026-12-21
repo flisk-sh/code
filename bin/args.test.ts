@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { checkBaseUrl, expandHome, parseArgs, parseLaunchArgs, USAGE } from './args'
+import { checkBaseUrl, expandHome, openNotice, parseArgs, parseLaunchArgs, USAGE } from './args'
 import { dispatch } from './subcommands'
 
 const ok = (argv: string[]) => {
@@ -232,5 +232,15 @@ describe('--mcp', () => {
   test('still validates the name when the login is set', () => {
     expect(launchFail(['--ai-login', 'claude', '--mcp', 'bad name'])).toBe('invalid --mcp name')
     expect(launchFail(['--ai-login', 'claude', '--mcp'])).toBe('--mcp needs a value')
+  })
+})
+
+describe('openNotice', () => {
+  test('says the link is used up when the browser was opened, and how to keep it', () => {
+    expect(openNotice(true)).toContain('now used')
+    expect(openNotice(true)).toContain('--no-open')
+  })
+  test('tells the person to open the link when no browser was opened', () => {
+    expect(openNotice(false)).toBe('open the launch link above in your browser to continue')
   })
 })

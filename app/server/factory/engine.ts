@@ -1231,6 +1231,14 @@ export function createFactory(deps: FactoryDeps) {
     return live ? `A Factory run is already ${live.state === 'running' ? 'working' : live.state === 'planning' ? 'planning' : live.state === 'paused' ? 'paused' : 'waiting for you'} on "${live.goal.slice(0, 60)}". Stop it first or wait until it is done, then send the new goal.` : ''
   }
 
+  /** The run of this project that was taken but not yet planned. */
+  function proposedRun(): Run | undefined {
+    return [...runs.values()].find((x) => x.project === deps.projectRoot && x.state === 'proposed')
+  }
+  function waitingGoal(x: Run): string {
+    return `A Factory run is already proposed on "${x.goal.slice(0, 60)}". Stop it first or plan it, then send the new goal.`
+  }
+
   /** The two things every run needs, looked at once and early: a GitHub origin and a logged-in gh. '' when fine or unclear. */
   async function preflight(): Promise<string> {
     const at = deps.projectRoot
@@ -1328,10 +1336,17 @@ export function createFactory(deps: FactoryDeps) {
           keepQueue([...q, item])
           return json({ queued: item, queue: queued() }, 202)
         }
+        // A retry of the same goal answers with the run it already made.
+        const again = proposedRun()
+        if (again && again.goal === goal) return json(show(again), 200)
         if (busy) return json({ error: busy }, 409)
+        if (again) return json({ error: waitingGoal(again) }, 409)
         // Said before the goal is taken, so it is not lost to a problem only the person can fix.
         const problem = await preflight()
         if (problem) return json({ error: problem }, 409)
+        // The preflight above awaited: another request may have made its run meanwhile, so look again with no await before the insert.
+        const taken = another() || (proposedRun() ? waitingGoal(proposedRun()!) : '')
+        if (taken) return json({ error: taken }, 409)
         const r = newRun(goal, (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co')
         runs.set(r.id, r)
         save(r)

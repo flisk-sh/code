@@ -270,6 +270,37 @@ describe('factory runs (ADR-158)', () => {
     })
   })
 
+  describe('one run per project at creation', () => {
+    test('a second goal while a run is proposed is refused and creates nothing', async () => {
+      const t = world()
+      expect((await t.call('/api/factory', { goal: 'A' })).status).toBe(201)
+      const second = await t.call('/api/factory', { goal: 'B' })
+      expect(second.status).toBe(409)
+      expect(second.body.error).toContain('"A"')
+      expect((await t.call('/api/factory')).body.runs.length).toBe(1)
+    })
+    test('two goals sent at the same time make exactly one run', async () => {
+      const t = world()
+      const both = await Promise.all([t.call('/api/factory', { goal: 'A' }), t.call('/api/factory', { goal: 'B' })])
+      expect(both.map((x) => x.status).sort()).toEqual([201, 409])
+      expect((await t.call('/api/factory')).body.runs.length).toBe(1)
+    })
+    test('a retry with the same goal returns the run it already made', async () => {
+      const t = world()
+      const first = await t.call('/api/factory', { goal: 'A' })
+      const again = await t.call('/api/factory', { goal: 'A' })
+      expect(again.status).toBe(200)
+      expect(again.body.id).toBe(first.body.id)
+      expect((await t.call('/api/factory')).body.runs.length).toBe(1)
+    })
+    test('a stopped run does not block a new goal', async () => {
+      const t = world()
+      const id = (await t.call('/api/factory', { goal: 'A' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'stop' })
+      expect((await t.call('/api/factory', { goal: 'B' })).status).toBe(201)
+    })
+  })
+
   describe('Factory mode setting', () => {
     test('a proposal without a mode is planned in auto mode when the setting is auto', async () => {
       const t = world({ factoryMode: 'auto', autoStart: true })

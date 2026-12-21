@@ -60,6 +60,8 @@ export interface Run {
   gen?: number; planTask?: string
   card?: string; grant?: { hash: string; until: number }
   createdAt: number; startedAt?: number; doneAt?: number
+  /** Awake time since the run started: tick deltas, so hours the app was closed are not charged. */
+  awakeMs?: number
   quietMs: number; tickedAt: number; notBefore: number; waits: number
   tokens: Record<string, number>; filed: number; followUps: number
   classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; /** How often Factory planned again because a check could not run. */ replans?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
@@ -477,6 +479,7 @@ export function createFactory(deps: FactoryDeps) {
         r.grant = { hash: hashPlan(r), until: now() + LIMITS.wallMs }
         r.state = 'running'
         r.startedAt = now()
+        r.awakeMs = 0
         journal(r, 'started by itself', `until ${new Date(r.grant.until).toISOString()}`)
         return
       }
@@ -1149,15 +1152,19 @@ export function createFactory(deps: FactoryDeps) {
     halt(r, 'asking', `the items are merged but the goal is not met: ${r.predicates.filter((p) => r.results[p.id] !== 'pass').map((p) => p.id).join(', ')}. Answer to plan again.`)
   }
 
+  /** Awake time of the run; a run saved before awakeMs existed falls back to its wall time. */
+  const awake = (r: Run) => r.awakeMs ?? (r.startedAt ? now() - r.startedAt : 0)
+
   async function step(r: Run): Promise<void> {
     if (stopped(r)) return
-    const delta = Math.min(now() - (r.tickedAt || now()), 60_000)
+    const gap = now() - (r.tickedAt || now())
+    const delta = Math.min(gap, 60_000)
     r.tickedAt = now()
     if (deps.env?.FACTORY_PAUSE || existsSync(join(home, 'PAUSE'))) return
     // Paused only because everything waited for the person: it goes on as soon as one item is settled on GitHub.
     if (r.state === 'paused') {
       if (r.why === WAITING && repair(r)) return
-      if (now() < r.notBefore || now() - r.startedAt! >= LIMITS.wallMs || !(await pickUp(r))) return
+      if (now() < r.notBefore || awake(r) >= LIMITS.wallMs || !(await pickUp(r))) return
       r.state = 'running'
       r.quietMs = 0
       delete r.why
@@ -1170,13 +1177,17 @@ export function createFactory(deps: FactoryDeps) {
         r.grant = { hash: hashPlan(r), until: now() + LIMITS.wallMs }
         r.state = 'running'
         r.startedAt = now()
+        r.awakeMs = 0
         journal(r, 'granted', `until ${new Date(r.grant.until).toISOString()}`)
       } else if (status === 'denied') halt(r, 'stopped', 'you denied the plan')
       else if (status !== 'pending') openCard(r)
       return
     }
     r.quietMs += delta
-    const over = overLimit(LIMITS, { wallMs: now() - r.startedAt!, tokens: Object.values(r.tokens).reduce((a, b) => a + b, 0), quietMs: r.quietMs })
+    r.awakeMs = awake(r) + delta
+    // The grant is awake time too: a gap while the app was closed does not spend it.
+    if (r.grant && gap > delta) r.grant.until += gap - delta
+    const over = overLimit(LIMITS, { wallMs: r.awakeMs, tokens: Object.values(r.tokens).reduce((a, b) => a + b, 0), quietMs: r.quietMs })
     if (over) { await stopTurns(r); return halt(r, 'paused', over) }
     for (const x of r.ratchets) {
       const level = promote(x)

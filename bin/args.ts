@@ -1,3 +1,4 @@
+import { trimEndChars } from '../packages/core/src/trim'
 // Pure argument parsing for the flisk-code launcher. No I/O, no process access.
 
 export interface LaunchArgs {
@@ -127,7 +128,7 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) {
     return { ok: false, error: 'invalid base URL: use https, or http on localhost only' }
   }
-  return { ok: true, value: `${u.origin}${u.pathname.replace(/\/+$/, '')}` }
+  return { ok: true, value: `${u.origin}${trimEndChars(u.pathname, '/')}` }
 }
 
 /** What the launcher prints about the launch link. The link works once, so opening it in a browser uses it up. */

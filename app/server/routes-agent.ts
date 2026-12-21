@@ -2,6 +2,7 @@
 // Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
+import { goalLine } from '../../packages/core/src/goal-line'
 import type { Outcome } from './threads'
 import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
@@ -19,7 +20,7 @@ import type { Worktree } from './worktrees'
 
 // Same as stripAttachments in app/web/routines.js. Not imported from there: web-files.ts embeds that file as an
 // asset, and `bun build --compile` cannot bundle one file both as code and as a file, so the release build fails.
-const stripAttachments = (text: unknown): string => String(text ?? '').split(/\n*Attached (?:image|file): /)[0].trim()
+const stripAttachments = (text: unknown): string => String(text ?? '').split(/Attached (?:image|file): /)[0].trim()
 
 function realpathOrSelf(p: string): string {
   try {
@@ -228,8 +229,8 @@ export function failureOf(err: unknown): string {
 
 // The turn's last "GOAL: done|not done|needs owner - why" line (ADR-164). null: it has none.
 function outcomeOf(reply: string): Outcome | null {
-  const line = [...reply.matchAll(/^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/gim)].at(-1)
-  return line ? { state: line[1]!.toLowerCase() as Outcome['state'], note: (line[2] ?? '').trim().slice(0, MAX_TITLE_CHARS) } : null
+  const line = reply.split(/\r?\n/).map(goalLine).filter((hit) => hit !== null).at(-1)
+  return line ? { state: line.state as Outcome['state'], note: line.note.trim().slice(0, MAX_TITLE_CHARS) } : null
 }
 
 function describeError(err: unknown): string {
@@ -470,8 +471,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.
   function scheduleFromReply(reply: string): void {
     if (!deps.schedule) return
-    const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_]+(.+)$/gim)].slice(0, 3)
-    for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, ''))
+    const lines = [...reply.matchAll(/^[ \t>*_-]*(?:schedule:?|\/loop)[ \t*_](.+)$/gim)].slice(0, 3)
+    for (const [, rest] of lines) deps.schedule(rest!.replace(/[*_`]+/g, '').trimStart())
   }
 
   // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
@@ -479,8 +480,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   function nameFromReply(task: TaskRecord, reply: string): void {
     const now = task.session.meta?.().title
     if (!task.session.setMeta || (now && !(now.startsWith('[factory:') && task.goal.text.startsWith('[factory:')))) return
-    const line = /^[ \t>*_-]*(?:suggested )?session title:[ \t*_]*(.+)$/im.exec(reply)?.[1]
-    const title = line?.replace(/\s*(?:→|->)\s*[A-Z0-9_]{3,40}\s*$/, '').replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
+    const line = /^[ \t>*_-]*(?:suggested )?session title:(.+)$/im.exec(reply)?.[1]?.replace(/^[ \t*_]+/, '').trimEnd()
+    const arrow = line === undefined ? null : /(?:→|->)\s*[A-Z0-9_]{3,40}$/.exec(line)
+    const title = (arrow ? line!.slice(0, arrow.index).trimEnd() : line)?.replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
     if (title) task.session.setMeta({ title })
   }
 

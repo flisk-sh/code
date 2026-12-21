@@ -18,13 +18,13 @@ const BLOCK = /<tool>([\s\S]*?)<\/tool>/
 // Small models get the closing tag wrong (<tool>, <\/tool>, </tool_call>) or leave it out. That is only
 // accepted for a JSON object after a <tool> that starts a line (indented under 4 spaces), with the bad tag
 // ending its line. With no closing tag at all, nothing but other calls may come before it.
-const SLOPPY = /<tool>\s*(\{(?:(?!<\/?tool>)[\s\S])*?\})(?:\s*(?!<\/tool>)(<\\?\/?[ \t]*tool(?:_call)?[ \t]*>)(?=[ \t\r]*(?:```|~~~)?[ \t\r]*(?:\n|$))|(?=\s*(?:```|~~~)?\s*$))/
+const SLOPPY = /<tool>\s*(\{(?:(?!<\/?tool>)[\s\S])*?\})(?:\s*(?!<\/tool>)(<\\?\/?[ \t]*tool(?:_call)?[ \t]*>)(?=[ \t\r]*(?:(?:```|~~~)[ \t\r]*)?(?:\n|$))|(?=\s*(?:(?:```|~~~)\s*)?$))/
 const CALL = new RegExp(`${SLOPPY.source}|${BLOCK.source}`, 'g')
 
 // Where the code fence still open at the end of `head` starts. `wraps`: nothing but the fence precedes the call.
 function openFence(head: string): { at: number; wraps: boolean } | null {
   let open: { at: number; mark: string } | null = null
-  for (const m of head.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+  for (const m of head.matchAll(/^ {0,3}(?=(`{3,}|~{3,}))\1(.*)$/gm)) {
     if (!open) open = { at: m.index, mark: m[1]! }
     else if (m[1]!.startsWith(open.mark) && !m[2]!.trim()) open = null
   }
@@ -69,7 +69,7 @@ export const BROKEN_CALL_NOTE =
 
 // Replaces what is left of an unreadable call with plain words, so the raw block is never shown or saved.
 function hideBroken(text: string): string {
-  const open = /^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:)/g
+  const open = /(?:^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:))/g
   for (const m of text.matchAll(open)) {
     const head = text.slice(0, m.index + m[0].lastIndexOf('<tool>'))
     const fence = openFence(head)

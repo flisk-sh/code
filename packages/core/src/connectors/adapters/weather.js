@@ -3,7 +3,7 @@
 // The voice heuristics of chat (asksWeather, placeGuesses, the language word list) are not here: the model picks the place.
 // The fetch is the one the gateway passes in, so tests stub it. Redirects are never followed.
 
-import { readCappedText } from '../http.js';
+import { readCappedText, trimTrailingSlashes } from '../http.js';
 
 const GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST = 'https://api.open-meteo.com/v1/forecast';
@@ -75,7 +75,7 @@ const numArg = (v) => {
 // The base URLs may be overridden by platform env for staging (only https, never a secret).
 function base(env, key, fallback) {
   const v = env && typeof env[key] === 'string' ? env[key] : '';
-  return /^https:\/\/[^\s]+$/.test(v) ? v.replace(/\/+$/, '') : fallback;
+  return /^https:\/\/[^\s]+$/.test(v) ? trimTrailingSlashes(v) : fallback;
 }
 
 // Place names and countries are upstream text the model reads: control, bidi override, zero-width and BOM characters become

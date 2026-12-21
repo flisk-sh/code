@@ -21,7 +21,7 @@ const WRAPPERS = new Set([
   'awk', 'gawk', 'mawk', 'nawk', // awk programs can call system()
 ])
 // Interpreters, matched by family so versioned names (python3.12, node22) are covered. Group 1 is the family.
-const INTERPRETER = /^(node(?:js)?|bun|deno|python[\d.]*w?|pypy[\d.]*|ruby|jruby|perl[\d.]*|php[\d.]*|lua(?:jit)?|tclsh|jshell|groovy)[\d.]*$/
+const INTERPRETER = /^(node(?:js)?|bun|deno|python|pypy|ruby|jruby|perl|php|lua(?:jit)?|tclsh|jshell|groovy)[\d.]*w?$/
 const INLINE_LONG = /^--(eval|print|require|import|preload|loader|experimental-loader)(=|$)/
 // Long options that take a value as the next argv item (only when written without '=').
 const LONG_VALUED = new Set(['conditions', 'env-file', 'title', 'input-type'])
@@ -43,7 +43,7 @@ const SPECS: Record<string, InterpSpec> = {
 const specFor = (name: string): InterpSpec => {
   const fam = /^(python|pypy)/.test(name) ? 'python' : /^node/.test(name) ? 'node' : /^(ruby|jruby)/.test(name)
     ? 'ruby' : /^perl/.test(name) ? 'perl' : /^php/.test(name) ? 'php' : /^lua/.test(name) ? 'lua'
-    : /^(bun|deno)/.test(name) ? name.replace(/\d.*$/, '') : undefined
+    : /^(bun|deno)/.test(name) ? name.slice(0, name.search(/\d|$/)) : undefined
   return (fam !== undefined && SPECS[fam]) || DEFAULT_SPEC
 }
 // Walks only the interpreter's own options: stops at the first positional item (script, subcommand, module).

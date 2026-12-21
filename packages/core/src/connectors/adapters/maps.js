@@ -1,4 +1,4 @@
-import { readCappedText } from '../http.js';
+import { readCappedText, trimTrailingSlashes } from '../http.js';
 
 // Maps (maps.flisk.si, public and keyless, ADR 0107). Ported from chat's src/connectors.js (mcpCall, runMaps) and
 // src/widgets.js (dayout). Actions: find_place and directions (MCP tools/call on /mcp), day_out (GET /api/dayout).
@@ -51,7 +51,7 @@ const isHttpsLink = (u) => typeof u === 'string' && /^https:\/\//.test(u);
 // MAPS_URL (platform env, https only, for staging) replaces the default origin.
 function baseOf(env) {
   const v = env && typeof env.MAPS_URL === 'string' ? env.MAPS_URL : '';
-  return /^https:\/\/[^\s]+$/.test(v) ? v.replace(/\/+$/, '') : BASE;
+  return /^https:\/\/[^\s]+$/.test(v) ? trimTrailingSlashes(v) : BASE;
 }
 
 // The MAPS service binding (flisk-maps, ADR 0107) when the platform gives one: a Worker on the same zone cannot
@@ -173,7 +173,7 @@ export function cleanDayOut(input) {
   }
 
   // A number or a numeric string only: null and booleans are refused, the way km is.
-  const adults = input.adults === undefined ? 2 : typeof input.adults === 'number' ? input.adults : typeof input.adults === 'string' && input.adults.trim() !== '' ? Number(input.adults) : NaN;
+  const adults = input.adults === undefined ? 2 : typeof input.adults === 'number' ? input.adults : typeof input.adults === 'string' && input.adults.trim() !== '' ? Number(input.adults) : Number.NaN;
   if (!Number.isInteger(adults) || adults < 0 || adults > 20) throw badInput('adults must be a whole number, 0 to 20');
 
   // A bare number (kids: 5) is refused, not dropped: only text or a list says who is coming.

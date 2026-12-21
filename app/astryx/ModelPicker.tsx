@@ -98,7 +98,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
       const p = res?.ok && res.body.providers.find((x) => x.id === wanted.provider)
       if (!p || p.pending) return
       setWanted(null)
-      if (p.off) { setStatus(res.body); say(`${p.label} stays off.`) } else select(wanted)
+      if (p.off) { setStatus(res.body); say(`${p.label} stays off.`) } else void select(wanted)
     }, 1000)
     return () => clearInterval(timer)
   }, [wanted])

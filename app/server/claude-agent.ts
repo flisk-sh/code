@@ -643,7 +643,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
           if (use?.name === 'Agent') {
             running.delete(id)
             // Claude Code appends its own bookkeeping (an agent id and usage) to the answer.
-            const said = clean(refused ?? resultText(block.content).split(/\n+agentId: /)[0]!).slice(0, 8000)
+            const said = clean(refused ?? resultText(block.content).split('\nagentId: ')[0]!.trimEnd()).slice(0, 8000)
             t.say({ role: 'tool', content: '', parent: id, done: ran ? 'ok' : 'error', ...(said ? { detail: said } : {}) })
             continue
           }

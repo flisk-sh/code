@@ -38,7 +38,7 @@ const images = content.filter((b) => b.type === 'image').map((b) => ({ type: b.s
 const settings = JSON.parse(readFileSync(flag('--settings'), 'utf8'))
 const session = flag('--session-id') ?? flag('--resume')
 const mode = flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode')
-appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort(), prompt, cwd: process.cwd(), ...(json ? { json, images } : {}), pid: process.pid })}\n`)
+appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), prompt, cwd: process.cwd(), ...(json ? { json, images } : {}), pid: process.pid })}\n`)
 
 // Returns null when the hook failed: with onFailure "block" the call is then refused.
 async function hook(event, body) {

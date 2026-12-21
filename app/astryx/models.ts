@@ -129,7 +129,7 @@ export function searchRows(rows: Row[], query: string): Row[] {
 
 /** The composer command `/model`, whole message only: `null` when the text is something else. */
 export function modelCommand(text: string): { target: string } | null {
-  const hit = /^\/model(?:\s+(.*))?$/i.exec(text.trim())
+  const hit = /^\/model(?:\s(.*))?$/i.exec(text.trim())
   return hit ? { target: (hit[1] ?? '').trim() } : null
 }
 

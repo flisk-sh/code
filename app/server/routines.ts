@@ -75,7 +75,7 @@ export function nextRun(s: Schedule, after: number): number {
   return d.getTime()
 }
 
-const LOOP = /^\s*\/loop\s+(?:every\s+)?(\d{1,3})\s*(minutes?|mins?|m|hours?|hrs?|h)\b[\s,:;.-]*([\s\S]+?)\s*$/i
+const LOOP = /^\s*\/loop\s+(?:every\s+)?(\d{1,3})\s*(minutes?|mins?|m|hours?|hrs?|h)\b[\s,:;.-]*([\s\S]+)$/i
 
 /** `/loop 5m check CI` or `/loop every 2 minutes, say hello`: a routine to make, or null for anything else.
  *  Minutes below the shortest a routine can run are raised to it (`raised`); an interval a routine cannot hold is null. */
@@ -212,7 +212,7 @@ export function createRoutines(deps: RoutineDeps) {
         process.once('exit', () => { try { rmSync(lockPath) } catch { /* gone */ } })
         return true
       } catch {
-        let owner = NaN
+        let owner = Number.NaN
         try { owner = Number(readFileSync(lockPath, 'utf8')) } catch { /* vanished: retry */ }
         if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner)) return false
         try { rmSync(lockPath) } catch { /* another process took it */ }

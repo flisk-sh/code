@@ -95,7 +95,7 @@ function PanelTab({ id, selected, count, onClose }) {
   const { getContainerProps, getContentRevealProps } = useContainerReveal()
   const { label, icon } = TAB_META[id]
   return (
-    <span {...mergeProps(getContainerProps(), { className: selected ? 'fl-tabwrap is-on' : 'fl-tabwrap' })} title={label} onKeyDown={(e) => e.key === 'Delete' && onClose()}>
+    <span role="presentation" {...mergeProps(getContainerProps(), { className: selected ? 'fl-tabwrap is-on' : 'fl-tabwrap' })} title={label} onKeyDown={(e) => e.key === 'Delete' && onClose()}>
       <Tab
         value={id}
         label={count ? `${label}, ${count} running` : label}

@@ -59,7 +59,8 @@ const home = (p) => p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
 const TITLE = { Bash: 'Run a command?', Write: 'Create a file?', Edit: 'Change a file?', MultiEdit: 'Change a file?', NotebookEdit: 'Change a notebook?', WebFetch: 'Open a web page?', WebSearch: 'Search the web?' }
 const toolTitle = (tool) => {
   const name = String(tool ?? 'unknown')
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name)
+  const cut = name.startsWith('mcp__') ? name.indexOf('__', 6) : -1
+  const mcp = cut > 0 && name.length > cut + 2 ? [name, name.slice(5, cut), name.slice(cut + 2)] : null
   return TITLE[name] ?? (mcp ? `Use ${visible(mcp[1]).text}: ${visible(mcp[2]).text.replace(/_/g, ' ')}?` : visible(name).text)
 }
 

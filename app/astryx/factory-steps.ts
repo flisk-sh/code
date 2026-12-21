@@ -187,22 +187,32 @@ export const stripFactoryData = (text, { goalLine = false } = {}) => {
   const lines = String(text ?? '').split('\n')
   const out = []
   let changed = false
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0
+  while (i < lines.length) {
     const open = /^ {0,3}(`{3,}|~{3,})[ \t]*factory[ \t]*$/i.exec(lines[i])
     if (open) {
       let end = -1
       for (let j = i + 1; j < lines.length && end < 0; j++) if (new RegExp(`^ {0,3}\\${open[1][0]}{${open[1].length},}[ \\t]*$`).test(lines[j])) end = j
-      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end; changed = true; continue }
+      if (end > 0 && isFactoryData(lines.slice(i + 1, end).join('\n'))) { i = end + 1; changed = true; continue }
     }
     out.push(lines[i])
+    i++
   }
   if (goalLine) {
     let last = out.length - 1
     while (last >= 0 && !out[last].trim()) last--
     // The same line the server reads as a turn's outcome (ADR-164): a sentence that only starts with "goal:" stays.
-    if (last >= 0 && /^[ \t>*_-]*GOAL:[ \t*_]*(done|not done|needs owner)[ \t*_.]*(?:[-–—:]+[ \t*_]*(.*))?$/i.test(out[last])) { out.length = last; changed = true }
+    if (last >= 0 && isGoalLine(out[last])) { out.length = last; changed = true }
   }
   return changed ? out.join('\n').replace(/\n{3,}/g, '\n\n').trim() : String(text ?? '')
+}
+
+// The same line the server reads as a turn's outcome (goal-line.ts), written out because this file takes no imports.
+const isGoalLine = (line) => {
+  const hit = /^[ \t>*_-]*GOAL:[ \t*_]*(?:done|not done|needs owner)(.*)$/i.exec(line)
+  if (!hit) return false
+  const rest = hit[1].replace(/^[ \t*_.]+/, '')
+  return rest === '' || /^[-–—:]/.test(rest)
 }
 
 const isFactoryData = (body) => {

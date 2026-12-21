@@ -47,7 +47,7 @@ export function unquotePath(p: string): string {
   const bytes: number[] = []
   for (const tok of tokens) {
     if (tok.length === 4 && tok[0] === '\\' && /^[0-7]{3}$/.test(tok.slice(1))) {
-      bytes.push(parseInt(tok.slice(1), 8))
+      bytes.push(Number.parseInt(tok.slice(1), 8))
     } else if (tok[0] === '\\' && tok.length === 2) {
       const mapped = C_ESCAPES[tok[1]]
       if (mapped !== undefined) bytes.push(mapped)

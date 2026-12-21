@@ -24,7 +24,13 @@ export const APP_COMMANDS: Record<string, string> = {
 // All skill text of one message together, in characters.
 const MAX_TOTAL = 180_000
 // Quoted or pasted output is not the person naming a skill. First fence to last: output may hold fences of its own.
-const CODE = /```[\s\S]*```|```[\s\S]*$|`[^`\n]*`/g
+const INLINE_CODE = /`[^`\n]*`/g
+const withoutCode = (message: string): string => {
+  const first = message.indexOf('```')
+  const last = message.lastIndexOf('```')
+  const text = first < 0 ? message : `${message.slice(0, first)} ${last >= first + 3 ? message.slice(last + 3) : ''}`
+  return text.replace(INLINE_CODE, ' ')
+}
 
 export interface Skills {
   names: string[]
@@ -51,7 +57,7 @@ let loading: Promise<void> | null = null
 let failedAt = 0
 
 const strip = (text: string) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
-const named = (message: string) => new Set([...message.replace(CODE, ' ').matchAll(NAMED)].map((hit) => hit[1]!))
+const named = (message: string) => new Set([...withoutCode(message).matchAll(NAMED)].map((hit) => hit[1]!))
 /** One folder, or the folders to search in order (the project's first, then the person's own). */
 export type SkillDirs = string | readonly string[]
 const dirList = (dirs: SkillDirs): readonly string[] => (typeof dirs === 'string' ? [dirs] : dirs)
@@ -137,15 +143,15 @@ export function listSkills(dirs: SkillDirs): { name: string; description: string
     } catch {
       continue
     }
-    for (const name of names.sort()) {
+    for (const name of names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (!NAME.test(name) || seen.has(name)) continue
       try {
         const file = join(dir, name, 'SKILL.md')
         if (statSync(file).size > MAX_BYTES) continue
         const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
-        let description = /^description:[ \t]*(.*)$/m.exec(head)?.[1]?.trim() ?? ''
+        let description = /^description:(.*)$/m.exec(head)?.[1]?.trim() ?? ''
         // A folded description (> or |) starts on the next line.
-        if (/^[>|][-+]?$/.test(description)) description = /^description:.*\r?\n[ \t]+(.*)$/m.exec(head)?.[1]?.trim() ?? ''
+        if (/^[>|][-+]?$/.test(description)) description = /^description:.*\r?\n[ \t](.*)$/m.exec(head)?.[1]?.trim() ?? ''
         seen.add(name)
         list.push({ name, description: description.replace(/^["']|["']$/g, '').slice(0, 160) })
       } catch {

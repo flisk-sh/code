@@ -41,7 +41,7 @@ export function readDefinition(raw: unknown): AgentDefinition {
 }
 
 export function versionAtLeast(found: string, min: string): boolean {
-  const parts = /(\d+)\.(\d+)\.(\d+)/.exec(found)
+  const parts = /(\d{1,9})\.(\d{1,9})\.(\d{1,9})/.exec(found)
   if (!parts) return false
   const want = min.split('.').map(Number)
   for (let i = 0; i < 3; i++) {
@@ -134,8 +134,8 @@ const FLISK_TRAILER = `Co-Authored-By: flisk-code[bot] <${FLISK_EMAIL}>`
  * email only, so any other address (an old AGENTS.md said `Flisk Code <noreply@flisk.si>`) shows a blank avatar.
  */
 export function wrongFliskTrailer(text: string): string | null {
-  for (const m of text.matchAll(/co-authored-by:[ \t]*([^<\n]*flisk[^<\n]*)<([^>\n]*)>/gi)) {
-    if (m[2]!.trim().toLowerCase() !== FLISK_EMAIL) return m[0]
+  for (const m of text.matchAll(/co-authored-by:([^<\n]*)<([^>\n]*)>/gi)) {
+    if (/flisk/i.test(m[1]!) && m[2]!.trim().toLowerCase() !== FLISK_EMAIL) return m[0]
   }
   return null
 }

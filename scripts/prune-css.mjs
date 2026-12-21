@@ -15,23 +15,27 @@ function stringEnd(text, k) {
 // Index just past the block that opens at text[open] ('{'), skipping strings and comments.
 function blockEnd(text, open) {
   let depth = 0
-  for (let k = open; k < text.length; k++) {
+  let k = open
+  while (k < text.length) {
     const c = text[k]
     if (c === '/' && text[k + 1] === '*') k = text.indexOf('*/', k + 2) + 1
     else if (c === '"' || c === "'") k = stringEnd(text, k)
     else if (c === '{') depth++
     else if (c === '}' && --depth === 0) return k + 1
+    k++
   }
   return text.length
 }
 
 // Index of the next '{' at this level, or of a ';' that ends a statement, skipping strings and comments.
 function nextStop(text, from) {
-  for (let k = from; k < text.length; k++) {
+  let k = from
+  while (k < text.length) {
     const c = text[k]
     if (c === '/' && text[k + 1] === '*') k = text.indexOf('*/', k + 2) + 1
     else if (c === '"' || c === "'") k = stringEnd(text, k)
     else if (c === '{' || c === ';') return k
+    k++
   }
   return text.length
 }

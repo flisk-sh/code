@@ -15,7 +15,7 @@ const code = (a: ReturnType<typeof card>) => view(a).blocks.filter(([k]) => k ==
 
 describe('approval card', () => {
   test('spells out hidden characters and folds blank runs, with notes that say so', () => {
-    const a = bash({ command: `bun test${'\n'.repeat(60)}echo second ‮gnp.exe`, cwd: '/proj' })
+    const a = bash({ command: `bun test${'\n'.repeat(60)}echo second \u{202e}gnp.exe`, cwd: '/proj' })
     expect(code(a)[0]).toEqual(['code', 'bun test\n[59 blank lines]\necho second [U+202E]gnp.exe', 'Command (61 lines)'])
     const t = words(a)
     expect(t).toContain('Command (61 lines)')

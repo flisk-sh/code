@@ -150,7 +150,7 @@ export function SkillMenu({ value, forced, setForced, onCommand, children }) {
           </div>
           <div className="fl-skills-list" role="listbox" aria-label="Skills">
             {items.map((s, i) => (
-              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
+              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" tabIndex={-1} aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
                 <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
               </div>
             ))}

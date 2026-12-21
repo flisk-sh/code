@@ -60,7 +60,7 @@ const SECRET_EXCLUDE_GLOBS = [
 const SECRET_EXCLUDES = SECRET_EXCLUDE_GLOBS.map((g) => `:(exclude,glob,icase)${g}`)
 // Every name kept out of a list of changes: the deny list, and the two globs above that reach further (any name that
 // starts .env, a file name that starts "credentials"). git drops those from a diff; ls-files takes no excludes.
-export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(^|\/)\.env|(^|\/)credentials[^/]*$/i.test(p)
+export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(?:(?:^|\/)\.env|(?:^|\/)credentials[^/]*$)/i.test(p)
 
 // Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused. Not after
 // ':(literal)', where git globs nothing and a '[' is part of the name (app/[id]/page.tsx).
@@ -162,7 +162,7 @@ export function configRefusals(text: string): string[] {
 function commonGitDir(repo: string): string | null {
   const dotGit = join(repo, '.git')
   if (statSync(dotGit).isDirectory()) return dotGit
-  const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))
+  const m = /^gitdir:(.+)$/m.exec(readFileSync(dotGit, 'utf8'))
   if (!m) return null
   const gitdir = resolve(repo, m[1].trim())
   if (!existsSync(gitdir)) return null

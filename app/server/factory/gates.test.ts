@@ -81,6 +81,23 @@ describe('the merge gate (ADR-158)', () => {
     expect(needsPerson([{ status: 'M', path, removed: 0, skips: 0 }], [path], [])).toHaveLength(1)
   })
 
+  test.each([
+    'go.mod', 'go.sum', 'Cargo.toml', 'Cargo.lock', 'requirements.txt', 'requirements-dev.txt', 'pyproject.toml', 'poetry.lock', 'Gemfile.lock', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'pnpm-workspace.yaml', '.nvmrc', '.tool-versions', '.yarnrc.yml', 'svc/go.mod',
+  ])('a dependency or toolchain file, %s, waits for the person', (path) => {
+    expect(needsPerson([{ status: 'M', path, removed: 0, skips: 0 }], [path], [])).toEqual([`${path} is a dependency or toolchain file`])
+  })
+
+  test.each([
+    '.env', '.env.production', 'config/production.yml', 'credentials.json', 'docker-compose.yml', 'docker-compose.prod.yml', '.gitlab-ci.yml', 'Jenkinsfile', '.circleci/config.yml', 'azure-pipelines.yml', 'bitbucket-pipelines.yml',
+    '.pre-commit-config.yaml', 'nginx.conf', 'Procfile', 'vercel.json', 'netlify.toml', 'fly.toml', 'serverless.yml', 'helm/values.yaml', 'k8s/deployment.yaml', 'infra/main.tf',
+  ])('a secret, CI or deploy file, %s, waits for the person', (path) => {
+    expect(needsPerson([{ status: 'M', path, removed: 0, skips: 0 }], [path], [])).toHaveLength(1)
+  })
+
+  test('ordinary source and example files are not caught by those lists', () => {
+    for (const path of ['src/a.ts', 'src/environment.ts', '.env.example', 'docs/go-modules.md', 'src/config/app.ts']) expect(needsPerson([{ status: 'M', path, removed: 0, skips: 0 }], ['src/', 'docs/', '.env.example'], [])).toEqual([])
+  })
+
   test('so do weakened tests, a file a predicate runs, a file outside the item, and an unreadable change', () => {
     const c = (path: string, o = {}) => needsPerson([{ status: 'M', path, removed: 0, skips: 0, ...o }], ['src/', 'x*.ts'], [{ id: 'p', argv: ['bun', './src/proof.ts'] }])
     expect(c('src/a.test.ts', { removed: 1 })[0]).toContain('existing test lines')

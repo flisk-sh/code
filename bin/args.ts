@@ -130,6 +130,13 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
   return { ok: true, value: `${u.origin}${u.pathname.replace(/\/+$/, '')}` }
 }
 
+/** What the launcher prints about the launch link. The link works once, so opening it in a browser uses it up. */
+export function openNotice(open: boolean): string {
+  return open
+    ? 'opened the launch link in your browser; it is now used. To use another browser, stop and restart with --no-open'
+    : 'open the launch link above in your browser to continue'
+}
+
 /**
  * Parses `flisk-code` start argv: the start flags plus --no-open, --base-url, --model and one optional
  * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.

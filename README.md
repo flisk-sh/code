@@ -119,7 +119,7 @@ cd ~/your-project
 bun /path/to/flisk-code/bin/flisk-code.ts
 ```
 
-The launcher prints a one-time link and opens nothing until you ask it to:
+The launcher prints a one-time link. On macOS and Linux it also opens that link in your default browser, which uses it up; pass `--no-open` to only print it (for a script, a service, an ssh session or another browser). Elsewhere it opens nothing:
 
 ```text
 flisk-code listening on http://127.0.0.1:PORT
@@ -153,7 +153,7 @@ Open the launch link once, then paste your inference key in the app.
 - `start` (default), `doctor`, `version`, `help`: subcommands (`flisk-code --help` and `flisk-code help` print the full usage).
 - `[dir]`: optional project folder.
 - `--port <0-65535>`: listen port.
-- `--open` / `--no-open`: open the launch link in a browser, or only print it.
+- `--open` / `--no-open`: open the launch link in a browser, or only print it. The default is to open it on macOS and Linux.
 - `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.

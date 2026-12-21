@@ -73,6 +73,7 @@ export function cookieExchange(port: number, cookieName = `fc_session_${port}`) 
       const denied = checkHost(req, port) ?? checkOrigin(req, port)
       if (denied) return denied
       const body = (await req.json().catch(() => ({}))) as { token?: unknown }
+      if (launchToken === null && typeof body.token === 'string' && body.token !== '') return new Response('link used', { status: 403 })
       if (launchToken === null || typeof body.token !== 'string' || !eq(body.token, launchToken)) {
         return new Response('no token', { status: 403 })
       }

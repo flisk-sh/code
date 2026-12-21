@@ -480,6 +480,13 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(fresh.lostServerMessage(later, false)).toContain('restarted')
   })
 
+  test('a page whose launch link was already used says so', async () => {
+    const fresh = await import('./api.js?link-used')
+    const err = await fresh.listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e: unknown) => e)
+    fresh.markLinkUsed()
+    expect(fresh.lostServerMessage(err, false)).toBe('This link was already used. Restart flisk-code.')
+  })
+
   test('a launch link opened in the open tab is taken and the page reloads; a cleared hash does nothing', async () => {
     const { reloadOnLaunchLink } = await import('./api.js')
     const handlers: (() => Promise<void>)[] = []

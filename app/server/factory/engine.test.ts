@@ -1923,6 +1923,16 @@ describe('the repository lock says why a run does not move (#265)', () => {
     expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
   })
 
+  test.skipIf(process.platform !== 'linux')('a live pid whose recorded start time matches keeps the lock', async () => {
+    const t = world()
+    const started = readFileSync(`/proc/${process.ppid}/stat`, 'utf8').split(') ').pop()!.split(' ')[19]
+    writeFileSync(lock(t), `${process.ppid} someoneelse ${started}`)
+    await planning(t)
+    await t.tick(2)
+    expect((await t.get()).why).toContain(`Another flisk-code (pid ${process.ppid}) owns Factory`)
+    expect(readFileSync(lock(t), 'utf8')).toBe(`${process.ppid} someoneelse ${started}`)
+  })
+
   test('a git failure is reported as git, not as a lock', async () => {
     const t = world()
     const inner = t.deps.exec

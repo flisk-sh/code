@@ -1345,6 +1345,7 @@ export function createFactory(deps: FactoryDeps) {
       const what = body.do
       // The page sends this on the run's address; the queue belongs to no run, so it works whatever the run's state.
       if (what === 'unqueue') return unqueue(body.id)
+      if (what === 'stop' && (r.state === 'done' || r.state === 'stopped' || stopped(r))) return json({ error: `This run is already ${r.state === 'done' ? 'done' : 'stopped'}.` }, 409)
       if (what === 'stop') {
         mkdirSync(home, { recursive: true, mode: 0o700 })
         writeFileSync(stopFile(r), String(now()), { mode: 0o600 })

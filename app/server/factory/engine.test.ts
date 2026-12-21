@@ -1355,6 +1355,30 @@ describe('factory runs (ADR-158)', () => {
     expect(run).toMatchObject({ state: 'stopped', why: 'you pressed Stop' })
   })
 
+  test('Stop on a finished run changes nothing and answers 409', async () => {
+    const t = world({})
+    const id = await t.started()
+    await finish(t)
+    const before = await t.get()
+    expect(before.state).toBe('done')
+    const s = await t.call(`/api/factory/${id}`, { do: 'stop' })
+    expect(s.status).toBe(409)
+    const after = await t.get()
+    expect(after.state).toBe('done')
+    expect(after.why).toBe(before.why)
+    expect(after.journal).toEqual(before.journal)
+  })
+
+  test('Stop on a stopped run answers 409 and adds no second journal entry', async () => {
+    const t = world({})
+    const id = (await t.call('/api/factory', { goal: 'do it', mode: 'auto' })).body.id
+    expect((await t.call(`/api/factory/${id}`, { do: 'stop' })).status).toBe(200)
+    const before = (await t.call('/api/factory')).body.runs[0]
+    const s = await t.call(`/api/factory/${id}`, { do: 'stop' })
+    expect(s.status).toBe(409)
+    expect((await t.call('/api/factory')).body.runs[0].journal).toEqual(before.journal)
+  })
+
   test('screenshots sent with a goal reach the planner, and nothing else takes them', async () => {
     const t = world({})
     const shot = { name: 'shot.png', mediaType: 'image/png', base64: 'iVBORw0KGgo=' }

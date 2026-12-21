@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
+import { bin } from '../../../packages/core/src/bin'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
 import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
@@ -162,6 +163,18 @@ function shown(t: Thread, n: number, of: number): { block: string; whole: boolea
 }
 /** More open threads than one turn can be given whole go to the person. */
 const MAX_THREADS = 10
+
+/** When process `pid` started, as text, or '' when the system does not say. A recycled pid has another start time. */
+export function startedAt(pid: number, stat: (pid: number) => string = (n) => readFileSync(`/proc/${n}/stat`, 'utf8')): string {
+  try {
+    // /proc/<pid>/stat field 22 (after the closing parenthesis of the name) is the start time in clock ticks.
+    const after = stat(pid).split(') ').pop()!.split(' ')
+    return after[19] ?? ''
+  } catch {
+    const ps = spawnSync(bin('ps'), ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
+    return ps.status === 0 ? String(ps.stdout).trim().replace(/\s+/g, '_') : ''
+  }
+}
 
 export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; mergeSha?: string }
 export function parsePr(data: any): PrView | null {
@@ -1309,17 +1322,6 @@ export function createFactory(deps: FactoryDeps) {
     return null
   }
 
-  /** When process `pid` started, as text, or '' when the system does not say. A recycled pid has another start time. */
-  function startedAt(pid: number): string {
-    try {
-      // /proc/<pid>/stat field 22 (after the closing parenthesis of the name) is the start time in clock ticks.
-      const after = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop()!.split(' ')
-      return after[19] ?? ''
-    } catch {
-      const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' })
-      return ps.status === 0 ? String(ps.stdout).trim().replace(/\s+/g, '_') : ''
-    }
-  }
   const LOCKED = 'Another flisk-code'
   /** One app instance per repository: a lock file `pid runId startTime` in the common git folder. Null when this app owns it, else why not. */
   async function own(r: Run): Promise<string | null> {

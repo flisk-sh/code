@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planFrom } from './gates'
-import { createFactory, parsePr, picturesFrom, type FactoryDeps, type Ran } from './engine'
+import { createFactory, parsePr, startedAt, picturesFrom, type FactoryDeps, type Ran } from './engine'
 import { agentApi } from '../agent-api'
 import { exec } from './host'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
@@ -1923,6 +1923,16 @@ describe('the repository lock says why a run does not move (#265)', () => {
     expect(readFileSync(lock(t), 'utf8').startsWith(`${process.pid} `)).toBe(true)
   })
 
+  test.skipIf(process.platform !== 'linux')('a live pid whose recorded start time matches keeps the lock', async () => {
+    const t = world()
+    const started = readFileSync(`/proc/${process.ppid}/stat`, 'utf8').split(') ').pop()!.split(' ')[19]
+    writeFileSync(lock(t), `${process.ppid} someoneelse ${started}`)
+    await planning(t)
+    await t.tick(2)
+    expect((await t.get()).why).toContain(`Another flisk-code (pid ${process.ppid}) owns Factory`)
+    expect(readFileSync(lock(t), 'utf8')).toBe(`${process.ppid} someoneelse ${started}`)
+  })
+
   test('a git failure is reported as git, not as a lock', async () => {
     const t = world()
     const inner = t.deps.exec
@@ -1991,5 +2001,24 @@ describe('a failed step says what failed and when it tries again (#272)', () => 
     const r = await t.get()
     expect(r.state).toBe('paused')
     expect(r.why).toContain('failed 8 times in a row')
+  })
+})
+
+describe('a process start time without /proc', () => {
+  test.skipIf(process.platform === 'win32')('asks the ps of a fixed system folder, never one planted in the working folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ps-'))
+    writeFileSync(join(dir, 'ps'), '#!/bin/sh\necho PLANTED\n')
+    chmodSync(join(dir, 'ps'), 0o755)
+    const was = { cwd: process.cwd(), path: process.env.PATH }
+    try {
+      process.chdir(dir)
+      process.env.PATH = `.:${was.path}`
+      const started = startedAt(process.pid, () => { throw new Error('no /proc') })
+      expect(started).not.toContain('PLANTED')
+      expect(started).not.toBe('')
+    } finally {
+      process.chdir(was.cwd)
+      process.env.PATH = was.path
+    }
   })
 })

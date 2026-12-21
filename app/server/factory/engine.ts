@@ -10,7 +10,7 @@ import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { bin } from '../../../packages/core/src/bin'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
-import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, TEST_SKIP, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 
 /** How the planning turn must talk when it cannot plan. Each sentence answers a bad reply a person got: a guess dressed as a finding, and an ask for a path nobody could give. */
@@ -770,7 +770,7 @@ export function createFactory(deps: FactoryDeps) {
       if (l.startsWith('diff --git ')) { at = { removed: 0, skips: 0, weak: 0 }; body = false; if (head) count.set(head[1]!, at) }
       else if (l.startsWith('@@')) body = true
       else if (body && l.startsWith('-')) { at!.removed++; if (/^-\s*(?:(?:test|it|describe)\b|(?:[\w$.]+\s*=\s*|(?:return|await|void)\s+)*(?:expect|assert)\b)|\b(?:expect|assert\w*|XCTAssert\w*)\s*[.(]|#expect|^-\s*\.(?:not\.)?to[A-Z]\w*\(/.test(l)) at!.weak++ }
-      else if (body && /^\+.*(\b(test|it|describe)\.(skip|skipIf|todo|only)\b|XCTSkip)/.test(l)) at!.skips++
+      else if (body && TEST_SKIP.test(l)) at!.skips++
     }
     const parts = names.out.split('\0').filter(Boolean)
     const changed: Change[] = []

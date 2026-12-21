@@ -135,7 +135,11 @@ export function gelCovers(changed: readonly Change[], files: readonly string[], 
   return changed.every((c) => gelAnswers(c, files, predicates))
 }
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__)\/|Tests?\.swift$/
+/** Test files of JS/TS, Swift, Go, Python, Ruby, Java/Kotlin, C# and PHP. */
+export const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(tests?|__tests__|spec)\/|(^|\/)[^/]*\.Tests?\/|Tests?\.(swift|java|kt|cs|php)$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]*\.py$|_spec\.rb$|Specs?\.(cs|kt)$/
+
+/** An added line that switches a test off: JS/TS, Swift, Python, Go, JUnit, RSpec and xUnit/NUnit forms. */
+export const TEST_SKIP = /^\+\s*skip\b|^\+.*(\b(?:test|it|describe)\.(?:skip|skipIf|todo|only)\b|\b(?:xit|xdescribe|xtest|fit|fdescribe|pending)\s*\(|XCTSkip|@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.(?:skip|skipIf|skipUnless|expectedFailure)|Disabled|Ignore)\b|\bpytest\.(?:skip|xfail)\s*\(|\bself\.skipTest\s*\(|\bt\.Skip(?:f|Now)?\s*\(|\[(?:Fact|Theory)\s*\([^\])]*Skip\s*=|\[Ignore\b|\bAssume\.\w+\(|\bmarkTestSkipped\s*\()/
 
 export function inPaths(path: string, files: readonly string[]): boolean {
   return files.some((f) => path === f || path.startsWith(f.replace(/\/?$/, '/')) || (f.includes('*') && new RegExp(`^${f.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*\*\/?|\*/g, (m) => (m === '*' ? '[^/]*' : '.*'))}$`).test(path)))

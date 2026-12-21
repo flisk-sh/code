@@ -20,7 +20,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
-    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
+    statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
@@ -44,7 +44,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         return ok(`diff --git a/${path} b/${path}\n@@ -1 +1 @@\n+x${w.huge ? 'x'.repeat(1_950_000) : ''}`)
       }
       if (a[0] === 'diff' && w.cutFull && !a.includes('--name-status')) return { code: 0, out: '', err: '', cut: true }
-      if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n${/\.test\./.test(f) ? w.minus : ''}+x`).join('\n'))
+      if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n${/\.test\./.test(f) ? w.minus : ''}${w.plus}+x`).join('\n'))
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
@@ -383,6 +383,15 @@ describe('factory runs (ADR-158)', () => {
     for (const line of ['-  await expect(run()).resolves.toBe(1)', '-  return expect(a).toBe(1)', '-  expect.assertions(2)', '-  assert.equal(a, 1)']) {
       test(`a removed "${line.trim()}" goes to the person`, async () => {
         const t = world({ ...edit, gel: 'SUCCESS', minus: `${line}\n` })
+        await t.started()
+        await t.tick(6)
+        expect(merges(t.w.log)).toBe(0)
+        expect(t.w.cards.at(-1)).toMatchObject({ tool: 'factory-merge' })
+      })
+    }
+    for (const line of ['+@pytest.mark.skip(reason="x")', '+  t.Skip("later")', '+  xit("a", f)']) {
+      test(`an added "${line.trim()}" goes to the person`, async () => {
+        const t = world({ changed: ['src/a.ts'], gel: 'SUCCESS', plus: `${line}\n` })
         await t.started()
         await t.tick(6)
         expect(merges(t.w.log)).toBe(0)

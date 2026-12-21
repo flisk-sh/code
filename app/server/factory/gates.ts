@@ -337,6 +337,8 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
   if (outside) return `a file scope is refused: ${outside}`
   const unsafe = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(unsafeCheck).find(Boolean)
   if (unsafe) return unsafe
+  const bare = items.find((i) => !i.predicates.length)
+  if (bare) return `item ${bare.id} has nothing to prove it: give it at least one predicate`
   const broken = [...plan.predicates, ...items.flatMap((i) => i.predicates)].map(brokenCheck).find(Boolean)
   if (broken) return broken
   const ids = new Set<string>()

@@ -154,9 +154,11 @@ describe('limits, issues, ratchets and records', () => {
   })
 
   test('a plan needs predicates, usable items and dependencies that point back', () => {
-    const item = { id: 'a', title: 'A', files: ['src/'] }
+    const item = { id: 'a', title: 'A', files: ['src/'], predicates: [{ id: 'p', argv: ['true'] }] }
     const p = { predicates: [{ id: 'g', argv: ['true'] }], items: [item] }
     expect(planFrom(p)).toMatchObject({ items: [{ id: 'a', deps: [] }] })
+    expect(planFrom({ ...p, items: [{ ...item, predicates: [] }] })).toContain('item a has nothing to prove it')
+    expect(planFrom({ ...p, items: [{ id: 'a', title: 'A', files: ['src/'] }] })).toContain('item a has nothing to prove it')
     expect(planFrom({ ...p, predicates: [] })).toContain('predicate')
     expect(planFrom({ ...p, items: [{ ...item, files: [] }] })).toContain('no usable item')
     expect(planFrom({ ...p, items: [{ ...item, deps: ['b'] }] })).toContain('depends on b')

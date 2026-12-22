@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { basename, isAbsolute, resolve, sep } from 'node:path'
 import { childEnv } from './env'
 
 // run_command (ADR-114, ADR-119): argv array only, shell:false, cwd fixed to the project root,
@@ -169,6 +169,15 @@ function byteSink() {
 export function runCommand(argv: string[], opts: RunOptions): Promise<RunResult> {
   const verdict = validateCommand(argv, opts.root)
   if (!verdict.ok) return Promise.reject(new CommandDenied(verdict.reason))
+  const rootAbs = resolve(opts.root)
+  const exec = argv[0]
+  const hasPathSep = exec.includes('/') || exec.includes('\\') || exec.includes(sep)
+  if (hasPathSep || isAbsolute(exec)) {
+    const execAbs = resolve(exec)
+    if (execAbs !== rootAbs && !execAbs.startsWith(rootAbs + sep)) {
+      return Promise.reject(new CommandDenied('Executable path must be inside the project root'))
+    }
+  }
   return new Promise((done, fail) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd: resolve(opts.root),

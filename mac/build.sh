@@ -14,15 +14,9 @@ version="${FLISK_CODE_VERSION:-$(cd "$repo" && bun -p 'require("./package.json")
 version="${version#v}"
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$out/tmp"
 
-# icon
-rsvg-convert -w 1024 -h 1024 "$here/icon/prompt.svg" -o "$out/tmp/icon-1024.png"
-set_dir="$out/tmp/AppIcon.iconset"; rm -rf "$set_dir"; mkdir -p "$set_dir"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$out/tmp/icon-1024.png" --out "$set_dir/icon_${s}x${s}.png" >/dev/null
-  d=$((s*2)); sips -z $d $d "$out/tmp/icon-1024.png" --out "$set_dir/icon_${s}x${s}@2x.png" >/dev/null
-done
+# icon, delivered from flisk-sh/flisk-emoji (its docs/adr/0003), never built here
 cp "$here"/resources/*.png "$app/Contents/Resources/"
-iconutil -c icns "$set_dir" -o "$app/Contents/Resources/AppIcon.icns"
+cp "$here/icon/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 
 # binary (bake the repo dir)
 sed "s|__BAKED_REPO_DIR__|$repo|" "$here/FliskCode.swift" > "$out/tmp/main.swift"

@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { commandOutput, pasteable } from '../web/model.js'
 
 const KEY = 'flisk-terminal'
+let sessionSecret: string | null = null
 const note = document.getElementById('note')!
 const form = document.getElementById('link') as HTMLFormElement
 const field = form.querySelector('input')!
@@ -12,7 +13,7 @@ const say = (text: string) => { note.textContent = text; note.hidden = text === 
 // The launch link carries the secret as hex (app/server/terminal.ts); anything else in the address is not stored.
 const fromLink = /^#([0-9a-f]{16,128})$/i.exec(location.hash)?.[1]
 if (location.hash.length > 1) {
-  if (fromLink) localStorage.setItem(KEY, fromLink)
+  if (fromLink) sessionSecret = fromLink
   history.replaceState(null, '', location.pathname)
 }
 
@@ -53,7 +54,7 @@ function fit() {
 }
 
 function connect() {
-  const secret = localStorage.getItem(KEY)
+  const secret = sessionSecret
   form.hidden = !!secret
   if (!secret) return say('Connect this panel once: paste the "terminal:" link that flisk-code printed.')
   ws = new WebSocket(`ws://${location.host}/ws`)
@@ -78,7 +79,7 @@ function connect() {
     ready = false
     ws = null
     if (!refused) return say('Shell closed. Press Enter to start a new one.')
-    localStorage.removeItem(KEY)
+    sessionSecret = null
     connect()
   }
 }
@@ -89,7 +90,7 @@ form.addEventListener('submit', (e) => {
   const secret = field.value.trim().split('#').pop()!
   field.value = ''
   if (!secret) return
-  localStorage.setItem(KEY, secret)
+  sessionSecret = secret
   connect()
 })
 term.onData((data) => {
@@ -105,7 +106,6 @@ term.onData((data) => {
   if (enter) send({ t: 'watch' })
 })
 addEventListener('resize', fit)
-addEventListener('storage', (e) => { if (e.key === KEY && !ws) connect() })
 addEventListener('message', (e) => {
   if (e.source !== window.parent || !parents.includes(e.origin) || e.data?.type !== 'terminal-paste' || !ready) return
   const line = e.data.text

@@ -89,7 +89,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Ratchet: the native shell must still compile (render-icon.swift is a script, so it is not checked here).
+      # Ratchet: the native shell must still compile.
       - run: xcrun swiftc -typecheck mac/FliskCode.swift
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.

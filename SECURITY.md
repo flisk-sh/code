@@ -26,10 +26,9 @@ We will acknowledge the report, confirm whether we can reproduce it, and agree a
 
 | Version | Supported |
 |---|---|
-| `main` branch (pre-release, M0 to M2 work) | Yes, security fixes land here |
-| Tagged releases | None yet. This section will be updated when the first signed release ships. |
-
-Until a release exists, only the current `main` branch receives fixes.
+| `main` branch | Yes, security fixes land here |
+| The [latest release](https://github.com/flisk-sh/code/releases/latest) of the Mac app | Fixes come with the next release |
+| Older releases | No |
 
 ## In scope
 

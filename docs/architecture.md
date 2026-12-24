@@ -1,8 +1,6 @@
 # Architecture: module map and data flow
 
-Status: descriptive, current as of the Round-3 work. This document describes the code that exists in the repo and the decisions recorded in `docs/adr/` (ADR-101 to ADR-126). Where a module is planned but not wired, this document says so.
-
-This work is docs only. It does not edit `app/server/index.ts`, `app/server/guard.ts`, `app/server/provider.ts` (the provider lives in `packages/core/src/provider.ts`), or `gate.ts`, and it does not edit `ci.yml`. `app/server/index.ts` is owned by another team, and it is the owner-controlled wiring point for the server. The routes-agent factory is not yet wired into `index.ts`; that wiring is the other team's work.
+Status: descriptive. It names the modules that carry the design and how a message flows through them. The decisions are in [`docs/adr/`](adr/README.md), which lists every ADR with its status.
 
 ## 1. Layers at a glance
 
@@ -10,29 +8,30 @@ This work is docs only. It does not edit `app/server/index.ts`, `app/server/guar
 | --- | --- | --- |
 | Core logic | `packages/core/src/` | Pure state machines, policy, gate, and I/O adapters for files, git, commands and network |
 | Server | `app/server/` | Loopback HTTP surfaces: the main chat server, the approval origin, and the request guard |
-| Web | `app/web/` | Pure view-model (`model.js`) and the static UI shell (sibling item) |
+| Web | `app/astryx/`, `app/web/` | The React page (ADR-123), built by `scripts/build-astryx.mjs` into committed bundles in `app/web/`, and the pure view-model (`model.js`) |
 | Launcher | `bin/` | Argument parsing (`args.ts`) and the CLI entry point (`flisk-code.ts`) |
 
-The app runs as a local web app and CLI bound to 127.0.0.1 (ADR-101). There are no Electron or Tauri shells in scope.
+The app runs as a local web app and CLI bound to 127.0.0.1 (ADR-101). The Mac app (`mac/`) is a window around the same server; there is no Electron or Tauri shell.
 
 ## 2. Module map: `packages/core/src`
 
-Modules are grouped by responsibility. Every module has a matching `*.test.ts` (or `tools/*.test.ts`) beside it.
+Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 
 ### 2.1 Pure decision and state modules (no I/O)
 
 - `gate.ts`: the permission gate. Maps a tool class (`read`, `write`, `shell`) to `auto`, `card` or `deny`. The mode (`ask` or `autopilot`, ADR-126) is not an input: it only decides who answers a `card`. Gate is pure (ADR-103).
-- `modes.ts`: the tool list and the task taint model T1 to T5 (ADR-115). Provides `schemasFor` (the schema list sent to the model), taint state (`CLEAN`, `afterResult`, `clearTaint`) and `decideCall`, which combines the gate with taint to produce the final decision for one call.
+- `modes.ts`: the tool list and the task taint model T1 to T5 (ADR-115). Provides `schemasFor` (every tool, as the schema list sent to the model), taint state (`CLEAN`, `afterResult`, `clearTaint`) and `decideCall`, which combines the gate with taint to produce the final decision for one call.
 - `policy.ts`: provider egress guardrails (ADR-120, ADR-107). Output token clamp, response-model check, base-URL check, per-task token budget (`newBudget`, `charge`, `remaining`). These are client-side guardrails; gateway caps are the real limits.
 - `goal.ts`: a pure goal state machine. Each transition returns a new `Goal` and never mutates its input. Invalid transitions throw `GoalError` with a stable code. A verify command is stored as an argv array only.
 - `paths.ts`: path containment inside the project root, the secrets path deny list, and best-effort redaction (ADR-117).
 - `net.ts`: SSRF guard for `web_fetch` (ADR-113). Pure URL and IP checks, plus a resolve-then-pin helper. Fails closed.
 - `claude-code.ts`: the adapter for Claude (this computer): command line, environment allowlist and the verdict on each tool call (ADR-125). `app/server/claude-agent.ts` runs the program and `app/server/agent-hook.ts` takes its hook calls.
-- `env.ts`: the child-process environment allowlist (`PATH`, `LANG`, `TERM`, `TMPDIR`). Other variables, including provider keys and `GH_TOKEN`, are not passed to children.
+- `env.ts`: the child-process environment allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `TMPDIR`, `SSH_AUTH_SOCK`; ADR-139). Other variables, including provider keys and `GH_TOKEN`, are not passed to children.
 
 ### 2.2 Session orchestration
 
-- `session.ts`: the task session orchestrator. Holds messages, task-scoped taint (ADR-115), the per-task token ceiling (via `policy.ts`), and a promise-based approval queue (the ADR-105 shape). Tool execution and model calls are injected ports, so this module has no I/O imports. It defines the `Executor` port, `PendingApproval`, `RunResult`, and the errors `ApprovalExpired` and `TokenCeilingExhausted`.
+- `loop.ts`: the agent loop (`runAgent`) behind every turn of a hosted model. It fits the messages into a token budget, calls the model, decides each tool call with `decideCall`, asks for approval on a `card` and runs the tool. The chat function, the executor and the approval step are injected.
+- `session.ts`: the task session. The app uses it for the mode and the transcript of a task. It also holds task-scoped taint (ADR-115), the per-task token ceiling (via `policy.ts`), and a promise-based approval queue (the ADR-105 shape). Tool execution and model calls are injected ports, so this module has no I/O imports. It defines the `Executor` port, `PendingApproval`, `RunResult`, and the errors `ApprovalExpired` and `TokenCeilingExhausted`.
 
 ### 2.3 Tools
 
@@ -54,14 +53,19 @@ Modules are grouped by responsibility. Every module has a matching `*.test.ts` (
 
 - `command.ts`: validates an argv command (`validateCommand`, `CommandDenied`) and runs it (`runCommand`). Argv only, no shell, interpreter `-c` and `-e` denied, cwd fixed to the project root, process-group kill on cancel (ADR-114). The residual for approved commands is recorded in ADR-119.
 - `git.ts`: the only read path from the agent to git (ADR-116). A closed argv builder, forced config that stops repo-controlled execution, and a refusal when the repo's own config sets an execution key. Write operations go through the same wrapper and are carded.
-- `provider.ts`: OpenAI-compatible chat client for flisk-inference (`chat`, no streaming, up to 1024 output tokens). Sends the paste-key as a Bearer token only from this module (ADR-107, ADR-120). The key never reaches the UI.
+- `provider.ts`: OpenAI-compatible chat client for flisk-inference (`chat`; up to 1024 output tokens unless the caller asks for more, 8192 at most, which is what an agent turn asks for). `chatStream` exists, but no part of the app calls it. Sends the paste-key as a Bearer token only from this module (ADR-107, ADR-120). A saved key is never sent back to the UI.
 - `keystore.ts`: the paste-key file, mode 0600, atomic write (ADR-106). `loadKey`, `saveKey`, and `redact`. The key is never logged or returned by the server.
 
 ## 3. Module map: `app/server`
 
-- `index.ts`: owner-controlled wiring. Binds to 127.0.0.1, creates the per-launch token, and mounts the routes. Today it serves `/api/status`, `/api/key`, `/api/chat`, and `/`, behind `guard`. It does not import `routes-agent.ts`. This file is owned by another team and is not edited by this work.
-- `guard.ts`: loopback request guard. Exact Host, exact Origin when present, and the per-launch token (ADR-121). Owned by another team; not edited by this work.
-- `routes-agent.ts`: the route handler factory for `/api/tasks`, `/api/tasks/:id/messages`, `/api/approvals`, and `/api/undo`. Every dependency is an injected narrow port, so this module does not import the executor and does not touch the filesystem. It is mounted behind `guard()` by the caller. It is not yet wired into `index.ts`, which is the other team's work. Approval decisions are not made here; they happen on the approval origin (ADR-105).
+- `index.ts`: the wiring. Binds to 127.0.0.1, creates the per-launch token and the approval origin, and mounts every route behind `guard`: status, keys, settings, models, usage, git, changes, skills, and the agent routes of `routes-agent.ts`.
+- `agent-runtime.ts`: one agent per task. Joins the session, the loop, the tool executor and the approval step, answers a card itself in Autopilot (ADR-126, ADR-148), runs subagents and workflows (ADR-137, ADR-138) and saves the task.
+- `claude-agent.ts`: runs the person's own Claude Code for a turn (ADR-125).
+- `threads.ts`: tasks on disk (ADR-131). `worktrees.ts`: a worktree and branch per task (ADR-146).
+- `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158).
+- `terminal.ts`: the person's own shell, on its own origin (ADR-127). `agent-api.ts`: the key for one outside program (ADR-153).
+- `guard.ts`: loopback request guard. Exact Host, exact Origin when present, and the per-launch token (ADR-121).
+- `routes-agent.ts`: the route handler factory for `/api/tasks` and what hangs off a task (messages, mode, stop), `/api/autopilot`, `/api/approvals`, `/api/undo` and `/api/diff`. Every dependency is an injected narrow port, so this module does not import the executor. `index.ts` mounts it behind `guard()`. Approval decisions are not made here; they happen on the approval origin (ADR-105).
 - `approval.ts`: the approval route on the second loopback origin (ADR-105). It is the only minter of approvals. Each approval has a 128-bit id, is bound to the SHA-256 of the canonical payload, is single-use, and expires after 10 minutes. The approval origin ignores cookies; its only credential is the per-launch secret in `X-Approval-Nonce`. The loop and tool modules must not import it.
 
 Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit beside their modules. The guard's unit tests are in `hostile.test.ts`.
@@ -69,33 +73,33 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 ## 4. Module map: `app/web`
 
 - `model.js`: the pure UI view-model (backlog 7, part 1). Maps session, approval, change-summary, and goal data into render-ready plain objects. Exports `sidebarTasks`, `transcriptRows`, `argsSummary`, `approvalCards`, `changeSummaryCard`, `undoCard`, `gitPanel`, `goalCard`, plus `truncate`, `plural`, and `PREVIEW_MAX`. It has no DOM access and no HTML strings. Inputs are read, never mutated.
-- Static UI shell: the HTML, CSS, and rendering code that places `model.js` output on the page. It is the sibling item and is not described further here.
+- The page: `/` serves `astryx.html`, built from `app/astryx/`. `index.html` and `app.js` are the older page. `approvals.html` and `terminal.html` are served on their own origins.
 
 ## 5. Module map: `bin`
 
-- `args.ts`: pure argument parsing for the launcher. No I/O and no process access. Exports `parseArgs` and `USAGE`. Port `0` asks the OS for a free ephemeral port on each launch. The browser opens only with `--open`.
-- `flisk-code.ts`: the launcher. Calls `start()` from `app/server/index.ts`, prints the launch URL, and never prints or logs the bearer token.
+- `args.ts`: pure argument parsing for the launcher. No I/O and no process access. Exports `parseArgs` and `USAGE`. Port `0` asks the OS for a free ephemeral port on each launch. On macOS and Linux the browser opens by default; `--no-open` only prints the link.
+- `flisk-code.ts`: the launcher. Calls `start()` from `app/server/index.ts`, prints the one-time launch link and the approvals link to the terminal, and never prints or logs the bearer token.
 
 ## 6. Data flow
 
 ### 6.1 A user message, end to end
 
-1. The user sends a message from the static UI shell through the server. The request passes `guard()` (Host, Origin, token) and reaches the agent routes (`routes-agent.ts`, once wired).
-2. The route calls into the `Session` (`session.ts`), which appends the message and runs one step.
-3. The session asks the provider (`provider.ts`) for the next reply, with the tool schema list from `schemasFor`. The output token count is clamped by `policy.ts` and charged to the task budget.
-4. For each tool call the model emits, the executor (`tools/executor.ts`) calls `decideCall` (`modes.ts`), which reads the gate (`gate.ts`) against the live taint. In Autopilot the server answers a `card` itself (ADR-126). The result is `auto`, `card`, or `deny`.
+1. The user sends a message from the page. The request passes `guard()` (Host, Origin, session cookie or token) and reaches the agent routes (`routes-agent.ts`).
+2. The route hands it to the task's agent (`agent-runtime.ts`), which adds it to the session and starts a turn with `runAgent` (`loop.ts`). With Claude (this computer), `claude-agent.ts` runs the turn instead.
+3. The loop asks the provider (`provider.ts`) for the next reply, with the tool schema list from `schemasFor`. A turn stops after 50 replies.
+4. For each tool call the model emits, the loop calls `decideCall` (`modes.ts`), which reads the gate (`gate.ts`) against the live taint. In Autopilot the server answers a `card` itself (ADR-126). The result is `auto`, `card`, or `deny`.
    - `deny` returns a refusal result to the model.
    - `auto` runs immediately through the registry (`tools/registry.ts`) to the tool adapter.
-   - `card` creates a `PendingApproval` in the session queue. The card shows the exact arguments, for run_command the argv and cwd, and for web_fetch the URL.
-5. Approval for a card happens only on the approval origin (`approval.ts`, ADR-105). The user's decision mints a single-use approval bound to the call's payload hash. `Session.run` resolves the pending approval, and only then does the executor run the tool. Expired approvals reject with `ApprovalExpired`. The loop receives only `approved` or `denied` for each call.
+   - `card` waits for the approval step (`awaitApproval` in `agent-runtime.ts`). The card shows the exact arguments, for run_command the argv and cwd, and for web_fetch the URL.
+5. Approval for a card happens only on the approval origin (`approval.ts`, ADR-105). Each card is a single-use approval bound to the call's payload hash, and only after a yes does the executor run the tool. An expired card means the call is not run, and the next message asks that step again (ADR-167). The loop receives only `approved` or `denied` for each call.
 6. The tool adapter does its I/O under the path, net, command, or git guards (`paths.ts`, `net.ts`, `command.ts`, `git.ts`). A write goes through `journal.ts`, which records the pre-image first.
-7. Every call returns a result to the session, never a thrown exception. `afterResult` in `modes.ts` updates task taint (T1 to T5). Taint clears only through an explicit user action, which is logged, or by starting a new task. The model cannot clear it.
+7. Every call returns a result to the loop, never a thrown exception. `afterResult` in `modes.ts` updates task taint (T1 to T5). Taint clears only through an explicit user action, which is logged, or by starting a new task. The model cannot clear it.
 8. Decisions are appended to the decision log through `journal.ts` (`appendDecision`), by the main process.
-9. The session returns a `RunResult`. The server serializes it, and `app/web/model.js` maps it into transcript rows, the approval queue cards, the change summary, and the goal card for the UI.
+9. The task is saved (`threads.ts`). The page polls the transcript, and `app/web/model.js` maps it into transcript rows, the approval queue cards, the change summary, and the goal card for the UI.
 
 ### 6.2 Approval queue
 
-- The session holds pending approvals in a promise-based queue (ADR-105 shape).
+- The task's agent holds its open cards, and the page lists them (`GET /api/approvals`).
 - The approval origin (`approval.ts`) is a separate loopback origin with its own secret. The UI for approvals is served there, so approval decisions do not travel through the chat origin. The card is built with Astryx like the rest of the app (`app/astryx/approvals.tsx`, its own bundle `app/web/approvals.js` from `scripts/build-astryx.mjs`); the few run-time style rules Astryx injects pass the approval origin's CSP by hash (`ASTRYX_STYLE_HASHES`), never `unsafe-inline`.
 - Entries expire after 10 minutes. Expired entries are reported as `expired`, and the call is not run.
 
@@ -118,39 +122,12 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 - Commands run as argv with `shell:false`, a fixed cwd, and an env allowlist. Approved commands can still reach same-user secrets until an OS sandbox exists (ADR-119).
 - Git reads and writes use the single wrapper in `git.ts` (ADR-116).
 - Journal writes are atomic and made only by `journal.ts` (ADR-118).
-- The server binds to 127.0.0.1 with Host and Origin checks, a per-launch token, and cookie exchange (ADR-121). The launch token is never placed in a URL or query string.
+- The server binds to 127.0.0.1 with Host and Origin checks, a per-launch token, and cookie exchange (ADR-121). The one-time launch token is only ever in the URL fragment of the printed link, never in a path or query string.
 
-## 8. ADR index
+## 8. Decisions
 
-| ADR | Topic | Where it lands |
-| --- | --- | --- |
-| 101 | Local web app and CLI on 127.0.0.1 | `bin/`, `app/server/index.ts` |
-| 102 | Budgets in `budget.json`, maintainer-gated | `budget/`, `scripts/check-budget.mjs` |
-| 103 | Two tool classes and a pure gate | `gate.ts` |
-| 104 | Plan mode read-only schema (superseded by 126) | none |
-| 126 | Co-pilot and Autopilot | `approval.ts`, `agent-runtime.ts` |
-| 105 | Approval UI on a second origin | `approval.ts`, `session.ts` |
-| 106 | Paste-key in a 0600 file | `keystore.ts` |
-| 107 | Inference contract, Workers AI shim | `provider.ts`, `policy.ts` |
-| 108 | Connectors deferred, no app-held tokens | not in MVP code |
-| 109 | M5 approval and login model | future milestone |
-| 110 | Repo visibility and distribution | release process |
-| 111 | Node LTS and Vitest, no Bun in the app | see open question in section 9 |
-| 112 | No skills in MVP | not in MVP code |
-| 113 | `web_fetch` pinned DNS and deny ranges | `net.ts`, `tools/web-fetch.ts` |
-| 114 | `run_command` argv, no PTY | `command.ts`, `tools/run-command.ts` |
-| 115 | Autonomous auto writes and taint T1 to T5 | `modes.ts`, `session.ts` |
-| 116 | Git helper wrapper and refusal list | `git.ts`, `tools/git-read.ts` |
-| 117 | Secrets path deny list and redaction | `paths.ts` |
-| 118 | Decision log and journal | `journal.ts`, `undo.ts` |
-| 119 | Same-user secrets residual for approved commands | `command.ts` |
-| 120 | Egress and model routing, no silent fallback | `provider.ts`, `policy.ts` |
-| 121 | Host, Origin and cookie exchange | `guard.ts`, `index.ts` |
-| 122 | Optional Playwright egress driver for image-egress test | test tooling |
+[docs/adr/README.md](adr/README.md) lists every ADR with its status. A copy of that list used to be here and stopped at ADR-126.
 
-## 9. Open questions
+## 9. Open question
 
-- Runtime: ADR-111 records "Node LTS, Vitest, no Bun in the app", but this repo runs `bun test` and has no Vitest in its test scripts. Which of these is current needs an owner decision, and this document does not resolve it.
-- Wiring: `routes-agent.ts` is not mounted in `index.ts`. The mount point, and the order relative to `guard()`, are the other team's decision.
-- UI shell: the static shell is the sibling item. Only `app/web/model.js` is in the tree at the time of writing, so the shell's file names and render entry point are not yet fixed here.
-- Launcher and server: `flisk-code.ts` depends on `index.ts` exports (`start`). If the other team changes that signature, this section of the doc needs an update.
+- Runtime: ADR-111 records "Node LTS, Vitest, no Bun in the app", but this repo runs on Bun and tests with `bun test`. Which is current needs an owner decision.

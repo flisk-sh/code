@@ -16,10 +16,6 @@ The launcher uses the working directory as the project root unless you pass one 
 
 `bun bin/smoke.ts --mock` runs one Co-pilot task against `scripts/mock-inference.ts` on a temp project, approves the `write_file` card on the approval origin, checks `NOTES.md`, and verifies undo. The full unattended readiness checks are `bun test`, `bun bin/smoke.ts --mock`, `node scripts/check-budget.mjs`, `bun bin/flisk-code.ts doctor` and `node scripts/m0-gates.mjs`.
 
-### `version` exits 1
-
-`package.json` has no `version` field, so `bun bin/flisk-code.ts version` exits 1 with `no version field`.
-
 ### Inference key by environment variable
 
 `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report of `scripts/m0-gates.mjs`. The key is pasted in the UI or stored in `~/.flisk-code/key` (mode 0600).
@@ -52,7 +48,7 @@ Off until you pick one of its models in the model picker and confirm on the appr
 
 ### Streaming UI
 
-Replies are not streamed. The provider call returns the whole reply (`packages/core/src/provider.ts`), with a 60 second timeout and up to 3 attempts. A long answer appears only when it is finished.
+Replies are not streamed. The provider call returns the whole reply (`packages/core/src/provider.ts`), with a 180 second timeout and up to 3 attempts (5 when the provider says to slow down). A long answer appears only when it is finished.
 
 ### Long context
 
@@ -64,7 +60,7 @@ Text files are pasted into the message as text, under the 20,000-character messa
 
 ### Turn length
 
-A turn stops after 6 model steps by default (`app/server/agent-runtime.ts`, `maxSteps`), where each step is one model call that may request tools, and reports `max_steps`. Long, multi-step refactors need several turns.
+A turn stops after 50 model steps by default (`app/server/agent-runtime.ts`, `MAX_STEPS`), where each step is one model call that may request tools, and reports `max_steps`. Long, multi-step refactors need several turns.
 
 ### Output size
 
@@ -72,7 +68,7 @@ Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per strea
 
 ### Skills, MCP, subagents, hooks
 
-Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). A local skill's own folder is readable for the rest of the task, so its `references/` and `scripts/` can be used; the rest of the home folder is not (ADR-140). A remote skill has no folder. Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in a Worker thread (a never-ending loop is terminated at the 10-minute limit or on Stop, and its sub-agents are aborted with it), and its call is always an approval card, even in Autopilot. The Worker keeps the app responsive; it is not a security sandbox, which is why a person must approve every script. Claude is asked to end commits, pull requests, issues and their comments with a Flisk Code line and link (Settings, "Say Flisk Code made it", on by default); this is an instruction, not a check. Hosted-model providers have no commit or issue tool of their own and get no such line, and not a cryptographic signature. MCP: one server can be forwarded to Claude via `--mcp <name>` (behind approval cards in Co-pilot; auto-allowed in Autopilot); there is no built-in MCP client for other providers and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). A local skill's own folder is readable for the rest of the task, so its `references/` and `scripts/` can be used; the rest of the home folder is not (ADR-140). A remote skill has no folder. Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in a Worker thread (a never-ending loop is terminated at the 10-minute limit or on Stop, and its sub-agents are aborted with it), and its call is an approval card in Co-pilot; Autopilot runs it without asking (ADR-148). The Worker keeps the app responsive; it is not a security sandbox, which is why a person approves every script in Co-pilot. In Autopilot nobody reads it first. Claude is asked to end commits, pull requests, issues and their comments with a Flisk Code line and link (Settings, "Say Flisk Code made it", on by default); this is an instruction, not a check. Hosted-model providers have no commit or issue tool of their own and get no such line, and not a cryptographic signature. MCP: one server can be forwarded to Claude via `--mcp <name>` (behind approval cards in Co-pilot; auto-allowed in Autopilot); there is no built-in MCP client for other providers and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 
@@ -87,8 +83,8 @@ In Autopilot:
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
 - **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
-- `web_fetch` still asks. In Autopilot, Claude's WebFetch and WebSearch still ask too.
-- **Stop** works for every model. For a hosted model it aborts the request in flight; a tool call already running is not interrupted. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
+- **The one exception:** Claude's own WebFetch and WebSearch still ask. `web_fetch`, the tool of every other model, does not.
+- **Stop** works for every model. For a hosted model it aborts the request in flight and kills a running command; another tool call already running, such as `web_fetch`, ends on its own. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 
 ### Model and provider
 
@@ -126,7 +122,7 @@ What is recorded is which subagents one reply started (Claude's own, or a provid
 - **Approval residuals.** The second-origin approval and the 0600 key file carry accepted residuals (ADR-105, ADR-106).
 - **`web_fetch`** resolves once, denies private and reserved ranges, pins the IP, and re-checks each redirect (ADR-113).
 - **Reporting.** [SECURITY.md](../SECURITY.md) asks reporters not to open a public issue. Its private reporting channel is still an owner placeholder.
-- **Stop and hosted models.** Stop ends a running command and starts nothing new. A model request already sent is left to end, and its answer is dropped. A `web_fetch` already running ends on its own.
+- **Stop and hosted models.** Stop ends a running command, aborts a model request in flight and starts nothing new. A `web_fetch` already running ends on its own.
 - **Allowed commands** (ADR-132) match the command line, not what it runs. A shell command that fetches from the network does not count as outside content.
 - **Read-only commands without a card** (docs/known-limits.md): a fixed list (`cat ls head tail grep cut sort uniq wc`; `ps` still asks because process lists show other programs' arguments, filters after `|`) on paths in the project only. `~`, `~/Library/Logs`, the app data folder and everything else still ask. The path is checked when Claude Code asks, not when the command runs, and the person's own shell aliases are not seen. Flisk Code's own `run_command` (other models) still asks for every command.
 

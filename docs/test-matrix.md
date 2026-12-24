@@ -71,7 +71,7 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Panel connects (link opened, or pasted in the panel) | `[~]` | `[ ]` | n/a |
 | Hiding the panel keeps the shell | `[~]` | `[ ]` | n/a |
 
-## Connectors (ADR-128, not built)
+## Connectors through the gateway (ADR-128, not built; maps and weather run in the app, ADR-133)
 
 | Connector group | Flisk inference | OpenCode Go | Nexus (Fireworks) | Claude (this computer) |
 |---|---|---|---|---|

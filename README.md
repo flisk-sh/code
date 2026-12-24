@@ -110,6 +110,7 @@ bun install --frozen-lockfile   # dev dependencies only, needed by the tests
 bun test                        # run the test suite (bun:test)
 node scripts/check-budget.mjs   # check the budget caps in budget/budget.json
 bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the key file permissions
+bun bin/flisk-code.ts version   # print the version
 bun bin/flisk-code.ts start     # start the local server on 127.0.0.1 (start is the default command)
 ```
 
@@ -251,13 +252,13 @@ The composer has two modes. The default is **Co-pilot**. Read tools are `read_fi
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |
 
-Autopilot needs one confirmation on the approvals page per launch, and is never saved. `web_fetch` asks in both modes. Path and secret refusals hold in both, but commands are not sandboxed ([ADR-126](docs/adr/0126-co-pilot-and-autopilot.md), [known limits](docs/known-limits.md)).
+Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or delete `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
 
 ![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
 
 <sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
 
-In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. You can deny and say what to do instead, or allow one exact command for the rest of the task ([ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md)). Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only. When Claude (this computer) needs a folder outside the project, a card there asks you to allow it for that task, in both modes ([ADR-135](docs/adr/0135-another-folder-for-one-task.md)).
+In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. You can deny and say what to do instead, or allow one exact command for the rest of the task ([ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md)). Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only. When Claude (this computer) needs a folder outside the project, a card there asks you to allow it for that task; in Autopilot it is allowed without a card ([ADR-135](docs/adr/0135-another-folder-for-one-task.md)).
 
 <div align="right">
 
@@ -284,7 +285,7 @@ When a task finishes, the transcript shows which files changed and by how much, 
 - **Approval card.** Anything the gate cards waits for an explicit user decision. The card shows the exact arguments (argv and cwd for commands, the URL for web fetches). Approval happens only on a second loopback origin, and each approval is single-use and expires. Source: `packages/core/src/approval-card.ts`, `app/server/approval.ts`. Decision: [ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md).
 - **Secrets deny list.** File access checks every segment of the resolved path against a secret-path deny list, and output is redacted on a best-effort basis. Source: `packages/core/src/paths.ts`, `packages/core/src/redact.ts`. Decision: [ADR-117](docs/adr/0117-secrets-path-deny-list-redaction-residual.md).
 - **Key file 0600.** The provider key is stored in one file, written atomically with mode 0600, and refused when its permissions are too open. The key is sent only by the provider client and is never returned by the server or shown in the UI. Source: `packages/core/src/keystore.ts`. Decision: [ADR-106](docs/adr/0106-paste-key-in-0600-file.md).
-- **No tokens in logs.** The launcher never prints or logs the bearer token, and the launcher prints the one-time launch link `http://127.0.0.1:PORT/index.html#token` to the terminal only. The token sits in the URL fragment and works once. Source: `bin/flisk-code.ts`.
+- **No tokens in logs.** The launcher never prints or logs the bearer token, and the launcher prints the one-time launch link `http://127.0.0.1:PORT/astryx.html#token` to the terminal only. The token sits in the URL fragment and works once. Source: `bin/flisk-code.ts`.
 - **Known residual.** Approved commands can still reach same-user secrets until an OS sandbox exists. See [ADR-119](docs/adr/0119-run-command-residual-same-user-secrets.md) and [SECURITY.md](SECURITY.md).
 
 <div align="right">
@@ -398,7 +399,6 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 | The launch link opens a `403` page | The link works once, and the bare `http://127.0.0.1:<port>/` URL returns `403` by design. Restart the launcher to get a new link. |
 | `unexpected argument` or `not a project folder` (exit 2) | The launcher takes at most one optional `[dir]`, and it must be a folder. `cd` into the project first, or pass the folder. |
 | `doctor` reports a FAIL for the key file | The key file mode is too wide. Run `chmod 600 ~/.flisk-code/key`. |
-| `bun bin/flisk-code.ts version` exits 1 with `no version field` | It prints the version from `package.json`, which has no `version` field yet. Expected until it gets one. |
 | `bun bin/smoke.ts --mock` fails | Check that `scripts/mock-inference.ts` loads and no port is blocked; run `bun test` and `doctor` as well. |
 
 <div align="right">

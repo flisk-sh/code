@@ -1,6 +1,6 @@
 # Runbook: operating the local app
 
-This runbook covers running Flisk Code on your own machine. The app listens on `127.0.0.1` only. It is a pre-release build, so the steps below describe the current M0 to M2 behaviour and will change with the release.
+This runbook covers running Flisk Code on your own machine. The app listens on `127.0.0.1` only. The steps are for a checkout of `main`.
 
 ## 1. Start the app
 
@@ -13,8 +13,8 @@ bun bin/flisk-code.ts start --port 7777 --open
 ```
 
 - With no port, the launcher picks a free port for each launch.
-- `--open` opens the browser. Without it, copy the URL printed in the terminal.
-- The launch token is one-time and lives in the URL fragment. It is not printed to the terminal. If the page says the link is used or expired, stop the app and start it again.
+- On macOS and Linux the launcher opens the link in your browser, which uses it up. With `--no-open`, copy the link printed in the terminal.
+- The launch token is one-time and lives in the URL fragment of that link, which is printed to the terminal only. If the page says the link is used or expired, stop the app and start it again.
 - The app refuses requests whose Host or Origin is not loopback. Do not put it behind a reverse proxy or bind it to `0.0.0.0`.
 
 To check the setup before starting, run the doctor (section 2).
@@ -45,7 +45,8 @@ The app data directory is `~/.flisk-code` by default. The launcher and server re
 | Paste-key | `~/.flisk-code/key` | Mode `600`, written atomically (ADR-106). The UI never shows it. |
 | Decision log | `decisions.jsonl` in the app data directory | Append-only JSON lines, written only by the main process (ADR-118). Records approvals, payload hashes, run_command argv and cwd, web_fetch targets and mode changes. |
 | Undo journal | `journal/` in the app data directory | Pre-images for `write_file` and `edit_file`, used by undo. |
-| Task transcripts | `transcripts/` in the app data directory | One JSON file per task. |
+| Tasks | `threads/` in the app data directory | One JSON file per task (ADR-131). |
+| Server log | `flisk-code.log` in the app data directory | 1 MB, one old file. Saved keys are cut out. |
 
 Notes for operators:
 
@@ -55,11 +56,9 @@ Notes for operators:
 
 ## 4. Rotate the paste-key
 
-There is no rotation screen yet (ADR-106, open question). Rotate by replacing the file contents and revoking the old key:
-
-1. Stop the app (section 5).
-2. In the flisk-inference console, create a new key. Do not paste it into chat, a terminal history or a commit.
-3. Start the app and paste the new key where the app asks for it. The app validates it with `GET /v1/models` and then replaces the file atomically with mode `600`.
+1. In the flisk-inference console, create a new key. Do not paste it into chat, a terminal history or a commit.
+2. In the app, open Settings, Providers and paste the new key over the saved one. The app checks only its format, then replaces the file atomically with mode `600`. Say that it is the same account to keep one usage count.
+3. Send a message. The provider refuses a wrong key at that point, not when you save it.
 4. If you cannot start the app, remove the old file (`rm ~/.flisk-code/key`) and paste the new key on the next start. Do not write the key into a file by hand with a looser mode.
 5. Revoke the old key in the console. Revoking is the step that stops the old key working, even if a copy of it leaked.
 6. Run `bun bin/flisk-code.ts doctor` and confirm `key` is `ok`.
@@ -68,7 +67,7 @@ If you suspect the key leaked, also check the decision log for the approved comm
 
 ## 5. Stop a running task and stop the app
 
-- **Stop the current task:** use the stop control in the UI if the screen shows one. The agent loop and the goal runner take an abort signal and stop at the next checkpoint. A running command is killed with its process group on cancel. If no stop control is visible, stop the app as described below.
+- **Stop the current task:** press Stop, or Esc outside a text field. It aborts a model request in flight and kills a running command with its process group.
 - **Stop the app:** press Ctrl-C in the terminal running the launcher. The launcher sends the server a stop and exits. Send SIGTERM from another shell if the terminal is gone (`kill <pid>`).
 - **Stuck process:** find the PID that holds the port (`lsof -iTCP:<port> -sTCP:LISTEN`), then stop it with SIGTERM. Use SIGKILL only if SIGTERM does not work, and then run the doctor to check the port is free.
 - After any forced stop, check the last entries of `decisions.jsonl` and run undo on the task if files changed that you did not expect.

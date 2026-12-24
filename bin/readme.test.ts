@@ -118,6 +118,40 @@ describe('the documented open default matches the code', () => {
   })
 })
 
+describe('docs state the values the code uses', () => {
+  const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8')
+  const limits = read('docs', 'known-limits.md')
+  const architecture = read('docs', 'architecture.md')
+
+  test('the step limit and the request timeout of a turn', () => {
+    const steps = read('app', 'server', 'agent-runtime.ts').match(/const MAX_STEPS = (\d+)/)![1]
+    expect(limits).toContain(`stops after ${steps} model steps`)
+    expect(architecture).toContain(`stops after ${steps} replies`)
+    const ms = read('app', 'server', 'index.ts').match(/maxTokens: MAX_TOKENS_CAP, timeoutMs: ([\d_]+)/)![1]!
+    expect(limits).toContain(`with a ${Number(ms.replaceAll('_', '')) / 1000} second timeout`)
+  })
+
+  test('the variables a command inherits', () => {
+    const allow = read('packages', 'core', 'src', 'env.ts').match(/const ALLOW = \[([^\]]+)\]/)![1]!.replaceAll("'", '').split(',').map((v) => v.trim())
+    expect(architecture).toContain(`(${allow.map((v) => `\`${v}\``).join(', ')}; ADR-139)`)
+  })
+
+  test('what Autopilot asks and remembers (ADR-148, ADR-163)', () => {
+    expect(read('app', 'server', 'index.ts')).toContain("join(dataDir, 'autopilot')")
+    expect(read('app', 'server', 'agent-runtime.ts')).toContain("const sendsOut = call.name === 'WebFetch' || call.name === 'WebSearch'\n")
+    for (const [name, md] of [['README', text], ['known-limits', limits], ['quickstart', read('docs', 'quickstart.md')]] as const) {
+      expect({ name, stale: md.match(/is never saved|after a launch|`web_fetch` (still )?asks|even in Autopilot/g) }).toEqual({ name, stale: null })
+    }
+    expect(text).toContain('`~/.flisk-code/autopilot`')
+  })
+
+  test('the launch link and the page it opens', () => {
+    const page = read('app', 'server', 'index.ts').match(/\$\{s\.url\}\/([\w.]+)#/)![1]
+    expect(text).toContain(`http://127.0.0.1:PORT/${page}#token`)
+    expect(architecture).toContain(`\`/\` serves \`${page}\``)
+  })
+})
+
 describe('docs do not hard-code test counts', () => {
   test('README and quickstart tell a fresh clone to install the dev dependencies before bun test', () => {
     for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {

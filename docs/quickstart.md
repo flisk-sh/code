@@ -81,8 +81,6 @@ Run these in order. Each one is a real command in this repo.
 | Launcher doctor | `bun bin/flisk-code.ts doctor` | Budget, port and key file checks are `ok`. Exit 0. |
 | M0 gates report | `node scripts/m0-gates.mjs` | Shows `T` (tests), `G2`, `G3`, `G4` as PASS. `G1` is BLOCKED without `FLISK_INFERENCE_KEY`, and with it set `G1` reports FAIL because the spike runner is not wired in. `G5` (owner decisions) is always BLOCKED. A FAIL exits 1. |
 
-`bun bin/flisk-code.ts version` currently exits 1 with `no version field in package.json`. That is expected until `package.json` gets a `version` field.
-
 `bun bin/smoke.ts --mock` runs an unattended mock smoke (Co-pilot task, approval card on the approval origin, file write, and undo). Use the table above for the full check list.
 
 ## 7. Permission modes
@@ -94,7 +92,7 @@ The composer has two modes. The default is **Co-pilot**.
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |
 
-Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The first time you pick **Autopilot** after a launch, confirm it on the approvals page (the `approvals:` link in your terminal; in the macOS app, Shift-Command-A). Read the [Autopilot limits](known-limits.md#modes) first.
+Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The first time you pick **Autopilot**, confirm it on the approvals page (the `approvals:` link in your terminal; in the macOS app, Shift-Command-A). The confirmation is remembered across restarts. Read the [Autopilot limits](known-limits.md#modes) first.
 
 ## 8. Approvals
 

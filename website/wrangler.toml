@@ -16,3 +16,8 @@ routes = [
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
+
+# Stored logs: errors and console lines, not a record of every request (invocation_logs).
+[observability.logs]
+enabled = true
+invocation_logs = false

@@ -1391,6 +1391,36 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const current = providers.find((p) => p.id === tab) ?? providers[0]
+  // Sign in with Flisk (ADR-170): the page in the browser and this card show the same code until the person answers there.
+  const [login, setLogin] = useState(null)
+  const signIn = async () => {
+    setMessage('')
+    setBusy(true)
+    const r = await call(keyFetch, '/api/flisk-login', { method: 'POST' }).catch(() => null)
+    setBusy(false)
+    if (r?.body?.state !== 'waiting') { setMessage(r?.body?.error ?? 'Could not start the sign-in. Try again.'); return }
+    setLogin(r.body)
+    window.open(r.body.url, '_blank', 'noopener')
+  }
+  const stopSignIn = () => {
+    setLogin(null)
+    call(keyFetch, '/api/flisk-login', { method: 'DELETE' }).catch(() => {})
+  }
+  // Settings were closed while the browser page was still open: show the code again.
+  useEffect(() => {
+    if (!DEMO) call(keyFetch, '/api/flisk-login').then((r) => { if (r?.body?.state === 'waiting') setLogin(r.body) }).catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (!login) return
+    const timer = setInterval(async () => {
+      const r = await call(keyFetch, '/api/flisk-login').catch(() => null)
+      if (!r?.ok || r.body?.state === 'waiting') return
+      setLogin(null)
+      if (r.body?.state === 'done') onSaved()
+      else setMessage(r.body?.error ?? 'The sign-in stopped. Try again.')
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [login])
   const draft = drafts[tab] ?? { baseUrl: current?.baseUrl ?? '', model: current?.model ?? '' }
   const setDraft = (patch) => setDrafts((d) => ({ ...d, [tab]: { ...draft, ...patch } }))
 
@@ -1452,16 +1482,17 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
   const askRemoveKey = () => confirm.show({
-    title: `Remove the saved ${current.label} key?`,
-    description: 'Tasks already running on it will stop being able to call it.',
-    actionLabel: 'Remove',
+    title: current.signedIn ? 'Sign out of Flisk?' : `Remove the saved ${current.label} key?`,
+    description: current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
+    actionLabel: current.signedIn ? 'Sign out' : 'Remove',
     onAction: () => { confirm.hide(); void removeKey() },
   })
   const removeKey = async () => {
     const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
     setModels((m) => ({ ...m, [tab]: undefined }))
-    onSaved()
+    if (r.body?.stillConnected) setMessage('The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
+    onSaved(!r.body?.stillConnected)
   }
   const turnOff = async () => {
     const r = await call(keyFetch, '/api/ai-login', { method: 'DELETE' }).catch(() => null)
@@ -1489,10 +1520,21 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
           <Divider />
+          {current?.signIn && <>
+            <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+              <VStack gap={0}>
+                <Text type="label" weight="semibold">Flisk account</Text>
+                <Text type="supporting" color="secondary">{login ? 'Tick "Flisk AI" on the page in your browser, then press Allow.' : current.signedIn ? 'Signed in.' : 'Free. No key to copy.'}</Text>
+              </VStack>
+              {login ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={signIn} />}
+            </HStack>
+            {login && <Text role="status">The page must show the code <strong>{login.code}</strong>. <a href={login.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
+            <Divider />
+          </>}
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
-              <Text type="label" weight="semibold">API key</Text>
-              <Text type="supporting" color="secondary">{current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
+              <Text type="label" weight="semibold">{current?.signIn ? 'Or an API key' : 'API key'}</Text>
+              <Text type="supporting" color="secondary">{current?.signedIn ? 'Comes from your sign-in. A pasted key replaces it.' : current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
           </HStack>
@@ -1516,7 +1558,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
-        {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={askRemoveKey} />}
+        {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={askRemoveKey} />}
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>

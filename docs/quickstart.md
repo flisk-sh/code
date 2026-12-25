@@ -46,10 +46,9 @@ The launcher prints a one-time link of the form `http://127.0.0.1:<port>/index.h
 
 ## 5. Get an inference key and save it
 
-flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`). You need a key from your flisk-inference account. This repo does not cover how to get one.
+flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`). You need a key of your own for it. Get and save it in one of these ways:
 
-Save the key in one of these ways:
-
+- **Sign in with Flisk.** Press the button on the first screen. Your browser opens connectors.flisk.si: check that it shows the same code as the app, tick "Flisk AI" and press Allow. The app saves the key by itself. "Sign out" in Settings, or disconnecting the app on account.flisk.si, ends the key (ADR-170).
 - **Key screen.** On first run the UI shows a paste screen. Paste the key and save. The server writes it to `~/.flisk-code/key` with mode 0600 and never returns it.
 - **File.** Write the key to `~/.flisk-code/key` yourself, with `chmod 600`. `doctor` reports a FAIL for a file with wider permissions, and the server refuses to read it.
 

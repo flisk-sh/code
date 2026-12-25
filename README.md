@@ -136,7 +136,7 @@ one-time launch link (works once; printed to this terminal only): http://127.0.0
 approvals: http://127.0.0.1:PORT2/#SECRET  (terminal only; open to approve or deny agent actions)
 ```
 
-Open the launch link once, then paste your inference key in the app.
+Open the launch link once, then press **Sign in with Flisk** in the app, or paste an inference key.
 
 | [![Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/qMu5Xn8Kaq) | Join the Flisk Discord to ask a question, get help picking a task, or talk to other people running Flisk. |
 | :--- | :--- |
@@ -186,7 +186,8 @@ In the message box, `/model` opens the model picker and `/model nexus` switches 
 | `FLISK_KEY_FILE` | env, or `--key-file` | Key file path. Must be mode 600. |
 | `--model <id>` | flag | Model id to request. Default `flisk-wolf-chat`. |
 | `~/.flisk-code/provider.json` | file, saved from the app | Wins over `--base-url` and `--model` once saved. |
-| `~/.flisk-code/key` | file, mode 600 | The inference key, or paste it in the app. |
+| `~/.flisk-code/key` | file, mode 600 | The inference key. The app writes it when you sign in with Flisk or paste a key. |
+| `~/.flisk-code/flisk-login` | file, mode 600 | Only after "Sign in with Flisk": what the app needs to sign out again. |
 
 ### Claude (this computer)
 
@@ -389,6 +390,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-167](docs/adr/0167-an-expired-approval-card-waits-for-the-person.md) A task whose approval card expired is waiting for you, and the next message asks that step again (proposed)
 - [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card (proposed)
 - [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000 (accepted)
+- [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one (proposed)
 
 </details>
 

@@ -2,6 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-12-02
+**Decided further by:** ADR-170 (sign-in for the Flisk key: authorization code with PKCE)
 
 ## Context
 

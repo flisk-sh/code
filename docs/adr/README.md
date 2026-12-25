@@ -73,3 +73,4 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0167 | A task whose approval card expired is waiting for you, and the next message asks that step again | Proposed | [0167-an-expired-approval-card-waits-for-the-person.md](0167-an-expired-approval-card-waits-for-the-person.md) |
 | 0168 | A chat task can ask with options: an `ask` block at the end of a message becomes a card | Proposed | [0168-chat-ask-block-becomes-a-question-card.md](0168-chat-ask-block-becomes-a-question-card.md) |
 | 0169 | The production line cap goes from 19500 to 21000 | Accepted by the owner | [0169-prod-loc-cap-21000.md](0169-prod-loc-cap-21000.md) |
+| 0170 | "Sign in with Flisk" gets the key, so nobody has to paste one | Proposed | [0170-sign-in-with-flisk.md](0170-sign-in-with-flisk.md) |

@@ -1139,6 +1139,7 @@ function TerminalView({ agent, focus, onReveal }) {
           </Terminal>
         </div>
       ))}
+      {!shown.length && agent.status.terminal && <Text type="supporting" color="secondary">{tab === 'terminal' ? 'No commands from the agent yet.' : 'No problems.'}</Text>}
       {!shown.length && !agent.status.terminal && <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title={tab === 'terminal' ? 'No commands yet' : 'No problems'} description="Commands the agent runs are listed here." />}
     </Pane>
   )

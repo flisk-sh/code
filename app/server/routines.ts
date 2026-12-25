@@ -37,7 +37,6 @@ interface Saved {
 export const MAX_ROUTINES = 50
 export const MAX_NAME_CHARS = 100
 const MAX_DISMISSED = 100
-const MAX_KEY_CHARS = 300
 const TICK_MS = 30_000
 const MIN_INTERVAL = 5 // minutes: a run starts a whole task, so not faster than this
 
@@ -264,7 +263,7 @@ export function createRoutines(deps: RoutineDeps) {
       if (one![1] === 'dismiss' && !one![2]) {
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         const key = (await body(req))?.key
-        if (typeof key !== 'string' || key.trim() === '' || key.length > MAX_KEY_CHARS) return json({ error: 'key must be short text' }, 400)
+        if (typeof key !== 'string' || key.trim() === '' || key.length > MAX_MESSAGE_CHARS) return json({ error: `key must be text of at most ${MAX_MESSAGE_CHARS} characters` }, 400)
         if (!state.dismissed.includes(key)) state.dismissed = [...state.dismissed, key].slice(-MAX_DISMISSED)
         return saved(json({ dismissed: state.dismissed }))
       }

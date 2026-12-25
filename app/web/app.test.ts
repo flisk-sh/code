@@ -50,6 +50,8 @@ const el = (id: string) => {
 
 // While set, every request for task A waits on this promise, which keeps A's refresh in flight.
 let gateA: Promise<void> | null = null
+// While set, a sent message gets no answer: its turn is still running.
+let gateTurn: Promise<void> | null = null
 const confirms: string[] = []
 let confirmAnswer = false
 // Every request URL in arrival order, and the refresh callback app.js registers with setInterval.
@@ -114,6 +116,7 @@ beforeAll(async () => {
     const match = u.match(/task=([AB])|tasks\/([AB])/)
     const task = match?.[1] ?? match?.[2]
     if (task === 'A' && gateA) await gateA
+    if (gateTurn && init?.method === 'POST' && u.endsWith('/messages')) await gateTurn
     return new Response(JSON.stringify(routeBody(u)), { status: 200, headers: { 'content-type': 'application/json' } })
   }) as typeof fetch
   // app.js starts a 3 s refresh interval on import; stub it so the tests control every refresh.
@@ -244,6 +247,30 @@ describe('task selection during an in-flight refresh', () => {
     await settle()
 
     expect(posts.filter((u) => u === '/api/tasks/A/messages')).toHaveLength(1)
+  })
+
+  test('while a turn runs, both forms still take the next task or message', async () => {
+    let end = () => {}
+    gateTurn = new Promise((resolve) => (end = resolve))
+    posts.length = 0
+    for (const text of ['one', 'two']) {
+      el('new-task-text').value = text
+      void el('new-task-form').listeners.submit[0]({ preventDefault: () => undefined })
+      await settle()
+    }
+    for (const id of ['A', 'B']) {
+      await clickTask(id)
+      el('composer-text').value = 'hello'
+      void el('composer').listeners.submit[0]({ preventDefault: () => undefined })
+      await settle()
+    }
+    end()
+    gateTurn = null
+    await settle()
+
+    expect(posts.filter((u) => u === '/api/tasks')).toHaveLength(2)
+    expect(posts).toContain('/api/tasks/A/messages')
+    expect(posts).toContain('/api/tasks/B/messages')
   })
 
   test('undo confirmation names the task whose changes will be undone', async () => {

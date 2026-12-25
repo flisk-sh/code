@@ -156,11 +156,15 @@ export function useAsk(agent, owned) {
   const card = askCardOf(agent.rows, { hidden }, picks)
   const shown = JSON.stringify(card ? [agent.activeId, card.items.map((x) => [x.q, x.options])] : null)
   useEffect(() => { setPicks({}); setError('') }, [shown])
+  const at = useRef(agent.activeId)
+  at.current = agent.activeId
+  // agent.send settles when the whole turn has ended, so it is not waited for: the box is emptied now, not over what the
+  // person types meanwhile, and another task's card stays usable. A refused message comes back to the box (agent.retry).
   const send = async (text) => {
+    const from = agent.activeId
     setError('')
-    const ok = await agent.send(text, [], { words: text, names: [] })
-    if (!ok) setError('The answer could not be sent. Try again, or type it below.')
-    return ok
+    void agent.send(text, [], { words: text, names: [] }).then((ok) => { if (!ok && at.current === from) setError('The answer could not be sent. Try again, or type it below.') })
+    return true
   }
   return {
     card,
@@ -169,11 +173,7 @@ export function useAsk(agent, owned) {
     pick: (i, option) => setPicks((p) => ({ ...p, [i]: p[i] === option ? undefined : option })),
     recard: (typed) => askCardOf(agent.rows, { hidden }, picks, typed),
     answerWith: send,
-    answer: async (typed) => {
-      const ok = await send(answerMessage(askCardOf(agent.rows, { hidden }, picks, typed), typed))
-      if (ok) setPicks({})
-      return ok
-    },
+    answer: (typed) => send(answerMessage(askCardOf(agent.rows, { hidden }, picks, typed), typed)),
   }
 }
 
@@ -217,7 +217,8 @@ export function QuestionCard({ factory, value, onType, onSent }) {
 export function FactoryProgress({ factory, busy }) {
   const { run, act } = factory
   const to = (what, extra) => () => act(run.id, what, extra)
-  const hits = run.ratchets.filter((x) => x.hits.length > 0)
+  // A run the person stopped takes no label any more: the server refuses it.
+  const hits = run.stopped ? [] : run.ratchets.filter((x) => x.hits.length > 0)
   return (
     <VStack gap={1} hAlign="stretch">
       <Text type="supporting" color="secondary">{run.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · {run.state} · {run.items.filter((i) => i.state === 'done').length} of {run.items.length} merged</Text>

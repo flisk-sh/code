@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { isoOrEmpty, renderTasks } from './panels.js'
-import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
+import { ageLabel, buildTaskList, keepsWorktree, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
 import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, repeatTasks, scheduleFields, similar, typedText } from './routines.js'
@@ -294,6 +294,9 @@ describe('converting a task prefills the dialog', () => {
     // The title of an unnamed task is its goal text, so an attachment marker must not leak into the name.
     expect(draftOf({ title: 'Fix the login bugAttached image: shot.png', goal: { text: 'Fix the login bug\n\nAttached image: shot.png' } }, []).name).toBe('Fix the login bug')
     expect(draftOf({ title: 'Attached image: Screenshot 1.png', goal: { text: 'Attached image: Screenshot 1.png' } }, [])).toEqual({ name: '', prompt: '' })
+    // The server takes a name of at most 100 characters.
+    const goal = 'word '.repeat(60).trim()
+    expect(draftOf({ title: goal, goal: { text: goal } }, [])).toEqual({ name: goal.slice(0, 99), prompt: goal })
   })
 })
 
@@ -361,5 +364,20 @@ describe('repeat hint', () => {
     const q = hintQuote('Summarize the open issues in this repo and list which ones are ready for an agent to pick up today')
     expect(q).toBe('Summarize the open issues in this repo and list which ones are ready for an agent to pick...')
     expect(hintQuote('x'.repeat(200))).toBe(`${'x'.repeat(90)}...`)
+  })
+})
+
+describe('keepsWorktree (ADR-162)', () => {
+  const wt = { path: '/w/a', name: 'a', branch: 'claude/a' }
+  test('only a task that is not archived and alone in a worktree on disk is held', () => {
+    expect(keepsWorktree('1', [{ id: '1', worktree: wt }])).toBe(true)
+    expect(keepsWorktree('1', [{ id: '1', worktree: wt, archived: true }])).toBe(false)
+    expect(keepsWorktree('1', [{ id: '1', worktree: { ...wt, missing: true } }])).toBe(false)
+    expect(keepsWorktree('1', [{ id: '1' }])).toBe(false)
+    expect(keepsWorktree('2', [{ id: '1', worktree: wt }])).toBe(false)
+  })
+  test('a fork in the same folder keeps it, so either one can go', () => {
+    const both = [{ id: '1', worktree: wt }, { id: '2', worktree: { ...wt, shared: true } }]
+    expect(both.map((t) => keepsWorktree(t.id, both))).toEqual([false, false])
   })
 })

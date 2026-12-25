@@ -61,8 +61,8 @@ body { background: var(--color-background-body); }
 /* Sidebar */
 .fl-sidehead { position: fixed; top: 8px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
 .fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
-button[aria-label="Collapse sidebar"], button[aria-label*="bottom" i] { display: none; }
-nav[aria-label="Side navigation"] * { min-width: 0; }
+button[aria-label="Collapse sidebar"] { display: none; }
+nav[aria-label="Side navigation"] *, .astryx-mobile-nav * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
 nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 12px; }
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
@@ -154,6 +154,11 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 nav[aria-label="Side navigation"] { padding-top: 52px; }
 /* Collapsed sidebar: the pill stays put, so push the main header clear of it */
 body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }
+body:has(button[aria-label="Expand sidebar"]) :is(.fl-usage, .fl-scheduled) { padding-top: 60px !important; }
+/* The collapsed rail is 48px wide: what would be cut off there goes, and the settings gear stays in reach. */
+body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] :is(.astryx-field, .astryx-side-nav-section > div > .astryx-text, .astryx-item:has(.fl-gear) > span:not(:has(.fl-gear))) { display: none; }
+/* On a narrow window the rail is a drawer with its own close button on the left. */
+.astryx-mobile-nav .fl-sidehead { left: 32px; }
 
 /* Spec item 7: effort picker */
 .fl-effort-menu { padding: 6px; }
@@ -207,7 +212,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-mp-meta { color: var(--color-text-secondary); font-size: var(--fl-menu-meta); white-space: nowrap; }
 .fl-mp-end { color: var(--color-text-secondary); flex: none; }
 .fl-mp-check { color: var(--color-accent); flex: none; }
-.fl-mp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
+.fl-mp-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
+.fl-mp-foot button { flex-shrink: 0; }
 .fl-mark { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px; background: var(--color-overlay-hover); color: var(--color-text-primary); }
 .fl-mark svg { fill: currentColor; }
 .fl-mark svg.is-line { fill: none; stroke: currentColor; stroke-width: 4.5; stroke-linecap: round; }
@@ -505,8 +511,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .wt-chip.is-gone, .wt-branch.is-gone { cursor: default; opacity: 0.7; }
 .wt-branch { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chips shrink (with an ellipsis, full text in the tooltip) before the branch is folded into the ... menu. */
-.fl-topleft > .wt-chip, .fl-topleft > .wt-branch { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
-.fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .wt-branch .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-topleft > .wt-chip, .fl-topleft > .s20-branch-chip { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
+.fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .s20-branch-chip .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The project's own name is short and says where you are: the long title gives way to it, not the other way round. */
 .fl-topleft > .astryx-badge { flex: none; max-width: 160px; }
 .wt-workin { white-space: nowrap; }

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { composerKey, followUps } from './followup'
+import { composerKey, followUps, withSuggestion } from './followup'
 import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
-import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -248,6 +248,9 @@ test('matchOffsets finds every match, ignoring case, without overlap', () => {
   expect(matchOffsets('Foo foo FOO', 'foo')).toEqual([0, 4, 8])
   expect(matchOffsets('aaaa', 'aa')).toEqual([0, 2])
   expect(matchOffsets('abc', '')).toEqual([])
+  // İ is two units in lower case: an offset past the end of the text threw and took the whole page down.
+  expect(matchOffsets('İİ abc istanbul İstanbul', 'abc')).toEqual([3])
+  expect(matchOffsets('istanbul İstanbul', 'İstanbul')).toEqual([0, 9])
 })
 test('liveMessage: errors and waiting approvals are urgent, a running turn is polite', () => {
   expect(liveMessage({ running: true, title: 'Fix' })).toEqual({ text: 'Working on Fix', urgent: false })
@@ -297,7 +300,7 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
   const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
   const steps = await Bun.file(new URL('./Steps.tsx', import.meta.url)).text()
   expect(steps).not.toContain('function CommandLine')
-  expect(steps).toContain("s20Action('Copy'")
+  expect(steps).toContain("() => copy(call.target)")
   expect(steps).toContain('<div className="fl-detail">')
   expect(css).not.toMatch(/\.fl-(working|now|quiet|plantag|cmd)\b|\.s20-command-(box|text)/)
   // One surface: a rule for the container, and no uppercase tag or pill in the working state.
@@ -310,6 +313,24 @@ test('task header folds Report a bug, Open in, folder, branch away in that order
   expect([680, 650, 600, 560, 520, 400].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
   const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
   expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
+  // Folded away, the folder of a task still opens; a project folder has nothing to open.
+  const openFolder = () => {}
+  expect(topbarItems(4, { folder: 'wt', openFolder, branch: 'main' })[2]).toEqual({ label: 'Folder: wt', onClick: openFolder, isDisabled: false })
+  expect(topbarItems(4, { folder: 'proj', openFolder: null, branch: 'main' })[2]?.isDisabled).toBe(true)
+})
+
+test('the branch and folder names are the same on the chip, in the ... menu and under Environment', async () => {
+  const { branchLabel, folderLabel } = await import('./topbar')
+  const agent = (over: object) => ({ activeId: '1', active: null, branch: 'main', workIn: 'worktree', status: { gitRepo: true }, ...over })
+  expect(branchLabel(agent({ activeId: null }))).toBe('new worktree')
+  expect(branchLabel(agent({ activeId: null, workIn: 'folder' }))).toBe('checkout: main')
+  expect(branchLabel(agent({ active: { madeBranch: 'feat' } }))).toBe('feat')
+  expect(branchLabel(agent({ branch: '' }))).toBe(null)
+  const gone = agent({ active: { worktree: { name: 'wt', branch: 'b', missing: true } } })
+  expect([branchLabel(gone), folderLabel(gone, 'proj'), folderLabel(agent({}), 'proj')]).toEqual(['folder gone: b', 'wt (folder gone)', 'proj'])
+})
+
+test('the task header has no Share button', async () => {
   const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
   expect(app).not.toMatch(/shareTask|Sharing is not available|label="Share"/)
 })
@@ -553,7 +574,10 @@ describe('the default mode for new tasks', () => {
     expect(app.match(/defaultMode: value/g)).toHaveLength(2)
     expect(app).toContain('Default mode for new tasks')
     expect(app).toContain('Auto-Factory starts its own plans')
-    expect(app).toContain('factoryAutoStart: value')
+    expect(app).toContain("change('factoryAutoStart', v, autoStart)")
+    // A token limit is saved on Enter or on leaving the field: a half-typed "100" would stop a running task at 1M.
+    expect(app).toContain('onBlur={() => saveCeiling(key)}')
+    expect(app).not.toContain('onChange={(v) => saveCeiling')
     const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
     expect(pick).not.toContain('/api/settings')
   })
@@ -570,4 +594,20 @@ test('a one-task override of a Babysit default does not lose the default for the
 test('a failed confirmation request does not let the task be made in Autopilot', () => {
   const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
   expect(agent).toContain("(await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false")
+})
+
+test('a landing card keeps the words already typed, and another card only swaps the prompt', () => {
+  const prompts = ['Fix the bug in', 'Write tests for']
+  expect(withSuggestion('', prompts[0]!, prompts)).toBe('Fix the bug in: ')
+  expect(withSuggestion('the login page', prompts[0]!, prompts)).toBe('Fix the bug in: the login page')
+  expect(withSuggestion('Fix the bug in: the login page', prompts[1]!, prompts)).toBe('Write tests for: the login page')
+})
+
+test('a message that did not get through comes back with its images attached, not only named', () => {
+  const image = { name: 'a.png', mediaType: 'image/png', base64: 'AA==' }
+  const sent = withFiles('look at this', [{ name: 'n.txt', text: 'hi' }, { name: 'a.png', image }])
+  const back = takeBack(sent, [image])
+  expect(back.files).toEqual([{ name: 'a.png', image }])
+  expect(back.text).toBe('look at this\n\nAttached file: n.txt\n```\nhi\n```')
+  expect(takeBack('plain')).toEqual({ text: 'plain', files: [] })
 })

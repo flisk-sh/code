@@ -149,6 +149,8 @@ export function useAgent() {
   // What the transcript holds and which task it belongs to, so a poll asks only for what came after.
   const heldRef = useRef({ id: null, messages: [] })
   heldRef.current = { id: shown, messages }
+  // Set after a pin: a poll asks only for the end of the transcript, so an older message would keep its old mark.
+  const wholeRef = useRef(false)
   const lostRef = useRef(false)
   lostRef.current = lost !== ''
   const setNotice = useCallback((text, task = activeRef.current) => setNotices((n) => ({ ...n, [task ?? '']: text })), [])
@@ -219,7 +221,9 @@ export function useAgent() {
         commit('shown', null, setShown)
         return
       }
-      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id, heldRef.current.id === id ? heldRef.current.messages : []), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
+      const have = heldRef.current.id === id && !wholeRef.current ? heldRef.current.messages : []
+      wholeRef.current = false
+      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id, have), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
       if (id !== activeRef.current) return
       // All in one render. A task that stops "working" before its reply is drawn shrinks the transcript and grows it
       // again before the scroll event arrives, which ChatLayout takes for the reader scrolling up.
@@ -373,6 +377,11 @@ export function useAgent() {
           setMade(made)
           autopilotState(fetchImpl).then((v) => v === 'on', () => false).then((on) => startOn(defaultRef.current, on))
           setNotice('', null)
+          // An Autopilot pick not confirmed yet was for this task, which started without it: it must not reach the next one.
+          if (confirmRef.current && !confirmRef.current.id) {
+            dropConfirm()
+            setNotice('Autopilot was not turned on.', made)
+          }
           return t
         }),
         select,
@@ -383,11 +392,11 @@ export function useAgent() {
         // postToTask tracks that itself.
         onRunning: () => {},
         onDone: refresh,
-        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
+        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: { content: text, images } })),
       })
       })()
     },
-    [effort, newMode, setMode, startOn, refresh, select, postToTask, workIn, status.gitRepo],
+    [effort, newMode, setMode, startOn, dropConfirm, refresh, select, postToTask, workIn, status.gitRepo],
   )
 
   // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.
@@ -416,7 +425,7 @@ export function useAgent() {
         // the queue, or this task's composer, even if the person has moved to another task meanwhile.
         if (err?.status !== 502) {
           if (queued) setQueue(putBack(queuesRef.current, id, item, true))
-          else setRetry((r) => ({ ...r, [id]: item.content }))
+          else setRetry((r) => ({ ...r, [id]: item }))
         }
         return false
       }
@@ -519,24 +528,28 @@ export function useAgent() {
   }, [refresh])
   const stop = useCallback(() => stopThread(activeRef.current), [stopThread])
 
+  // Resolves to why it failed, or ''.
   const update = useCallback(
     async (id, patch) => {
-      if (DEMO) return
+      if (DEMO) return ''
       try {
         await updateTask(fetchImpl, id, patch)
         // An archived task leaves the screen with its row.
         if (patch.archived === true && activeRef.current === id) select(null)
         else await refresh()
+        return ''
       } catch (err) {
         setNotice(describeError(err))
+        return describeError(err)
       }
     },
     [refresh, select],
   )
   // One at a time, so one that is refused (still working) does not stop the others.
-  // Returns the tasks whose worktree holds uncommitted files: they stay until the person agrees (`force`).
+  // `held` are the tasks whose worktree holds uncommitted files: they stay until the person agrees (`force`). `failed` is
+  // why another one was refused, or ''.
   const remove = useCallback(async (ids, force = false) => {
-    if (DEMO) return []
+    if (DEMO) return { held: [], failed: '' }
     let failed
     const held = []
     for (const id of ids) {
@@ -552,7 +565,7 @@ export function useAgent() {
     }
     await refresh()
     if (failed) setNotice(describeError(failed))
-    return held
+    return { held, failed: failed ? describeError(failed) : '' }
   }, [refresh, select])
   // Fork opens the new task; Pin shows with the next poll. `index` is the message's place in the transcript.
   const mark = useCallback(async (change) => {
@@ -567,7 +580,7 @@ export function useAgent() {
     }
   }, [refresh])
   const fork = useCallback((index) => mark(async (id) => select((await forkTask(fetchImpl, id, index)).id)), [mark, select])
-  const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); await refresh() }), [mark, refresh])
+  const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); wholeRef.current = true; await refresh() }), [mark, refresh])
   const fileDiff = useCallback((path) => (DEMO || !activeRef.current ? Promise.resolve('') : getDiff(fetchImpl, activeRef.current, path)), [])
   // Everything the branch changed, for the Changes tab. The demo page never asks the server.
   const branchChanges = useCallback(() => (DEMO ? Promise.resolve({ ok: false, reason: 'The demo has no repository to compare.' }) : getBranchChanges(fetchImpl, activeRef.current)), [])

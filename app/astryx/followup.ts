@@ -32,3 +32,9 @@ export function composerKey(key: string, value: string, suggestion: string | und
   }
   return null
 }
+
+// A landing card starts the message with its prompt. Words already typed stay after it, and another card swaps the prompt.
+export function withSuggestion(value: string, prompt: string, prompts: readonly string[]): string {
+  const had = prompts.find((p) => value.startsWith(`${p}:`))
+  return `${prompt}: ${(had ? value.slice(had.length + 1) : value).trimStart()}`
+}

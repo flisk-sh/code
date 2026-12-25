@@ -58,6 +58,16 @@ test('damaged settings send nothing until a provider is picked, and a key file o
     expect(await say()).toContain('chmod 600')
   } finally { a.server.stop(true) }
 })
+test('Claude on this computer has no key file, so none is reported as broken', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'fcr-claude-'))
+  writeFileSync(join(dataDir, 'provider.json'), '{"active":"claude-local"}')
+  const a = start(0, { keyPath: join(dataDir, 'key'), dataDir })
+  try {
+    const status = await (await fetch(`${a.url}/api/status`, { headers: { authorization: `Bearer ${a.token}`, origin: a.url } })).json()
+    expect(status).toMatchObject({ active: 'claude-local', hasKey: true })
+    expect(status.keyProblem).toBeUndefined()
+  } finally { a.server.stop(true) }
+})
 test('default mode: PUT saves it, status serves it, an unknown value is 400', async () => {
   expect((await call('/api/settings', 'PUT', { defaultMode: 'yolo' })).status).toBe(400)
   expect((await call('/api/settings', 'PUT', { defaultMode: 'factory-co' })).status).toBe(200)

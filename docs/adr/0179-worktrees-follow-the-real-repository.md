@@ -1,6 +1,6 @@
 # ADR-179: A task's worktree starts from a fresh default branch and says what it cannot hold
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-116 (git refusals), ADR-146 (worktrees), ADR-162 (when a worktree is kept)
 

@@ -1,6 +1,6 @@
 # ADR-181: An ADR status says whether the decision is in force, and one rule governs budgets
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-102 (budgets)
 

@@ -1,6 +1,6 @@
 # ADR-171: The production line cap goes from 21000 to 24000
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-102 (budgets in budget.json), ADR-169
 

@@ -1,6 +1,6 @@
 # ADR-177: A Factory run always has a next step that a person can choose
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-158 (Factory)
 

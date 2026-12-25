@@ -1,6 +1,6 @@
 # ADR-176: Babysit and Factory respect reviews, and a stranger's comment is data
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-156 (Babysit), ADR-158 (Factory, point 7)
 

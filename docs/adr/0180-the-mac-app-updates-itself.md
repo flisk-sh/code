@@ -1,6 +1,6 @@
 # ADR-180: The installed Mac app offers an update and installs it after a click
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Extends:** ADR-110 (distribution)
 

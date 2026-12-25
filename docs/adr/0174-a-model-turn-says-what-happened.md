@@ -1,6 +1,6 @@
 # ADR-174: The model gets the history its context allows, and a turn never ends without saying why
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Extends:** ADR-107 (inference contract), ADR-120 (no silent fallback), ADR-137 (subagents)
 

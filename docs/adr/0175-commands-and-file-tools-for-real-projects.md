@@ -1,6 +1,6 @@
 # ADR-175: Commands get a time limit you can see, more of the environment, and file tools that handle large and Windows files
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-114 (run_command), ADR-139 (environment)
 

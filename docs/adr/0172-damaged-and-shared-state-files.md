@@ -1,6 +1,6 @@
 # ADR-172: A damaged state file is set aside, never overwritten, and a lock names its owner
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Extends:** ADR-118 (decision log and journal), ADR-131 (threads on disk), ADR-144 (routines)
 

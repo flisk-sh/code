@@ -1,6 +1,6 @@
 # ADR-173: One list says which paths are secret, and which run code or guard access
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Extends:** ADR-117 (secret paths), ADR-114 (run_command), ADR-158 (Factory, point 7)
 

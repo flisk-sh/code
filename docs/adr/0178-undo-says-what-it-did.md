@@ -1,6 +1,6 @@
 # ADR-178: Undo works per turn and per file, has a size limit, and says what it could not bring back
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Amends:** ADR-118 (journal)
 

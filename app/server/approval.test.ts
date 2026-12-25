@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start } from './index'
 import { startTerminal } from './terminal'
-import { commandOutput, pasteable, shellLines } from '../web/model.js'
+import { argvLine, commandOutput, keepEnds, pasteable, shellLines } from '../web/model.js'
 import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
 
 const SECRET = 'a'.repeat(64)
@@ -406,6 +406,38 @@ describe('terminal origin', () => {
     })
     ws.close()
     expect(Date.now() - started).toBeGreaterThan(1200)
+  })
+
+  test('it says whether the shell is at its prompt, and in which folder (issues 410 and 411)', async () => {
+    const ws = new WebSocket(`${t.url.replace('http', 'ws')}/ws`, { headers: { origin: t.url } } as any)
+    const said: { idle: boolean; cwd: string }[] = []
+    await new Promise<void>((resolve) => {
+      const send = (m: object) => ws.send(JSON.stringify(m))
+      ws.onopen = () => send({ t: 'auth', secret })
+      ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') return
+        if (e.data === 'ready') return void (send({ t: 'in', data: 'cd / && sleep 1.5\n' }), setTimeout(() => send({ t: 'where' }), 700), setTimeout(() => send({ t: 'where' }), 2500))
+        if (said.push(JSON.parse(e.data)) === 2) resolve()
+      }
+    })
+    ws.close()
+    expect(said).toEqual([{ idle: false, cwd: '/' }, { idle: true, cwd: '/' }])
+  })
+
+  test('long output keeps its start and its end, and says how much is missing (issue 412)', () => {
+    const cut = keepEnds(`ERROR first\n${'x'.repeat(9000)}\nlast line`, 4000)
+    expect(cut).toStartWith('ERROR first')
+    expect(cut).toEndWith('last line')
+    expect(cut).toContain('[... 5,022 characters cut here ...]')
+    expect(keepEnds('short', 4000)).toBe('short')
+  })
+
+  test('an argument list is shown as a shell reads it back (issue 431)', () => {
+    expect(argvLine(['sh', '-c', 'echo hi && rm -rf ./build'])).toBe("sh -c 'echo hi && rm -rf ./build'")
+    expect(argvLine(['git', 'commit', '-m', "it's", '', '--a=b'])).toBe("git commit -m 'it'\\''s' '' --a=b")
+    expect(argvLine(['A=b', 'x'])).toBe("'A=b' x")
+    const odd = ['printf', '%s|', '$HOME', '`id`', '*', '~', 'a\\b', '"q"']
+    expect(Bun.spawnSync(['sh', '-c', argvLine(odd)]).stdout.toString()).toBe(`${odd.slice(2).join('|')}|`)
   })
 
   test('the result keeps the output, not the command line or the prompt', () => {

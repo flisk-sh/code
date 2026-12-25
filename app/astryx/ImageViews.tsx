@@ -53,12 +53,13 @@ function SentImage({ src, name, onOpen }) {
 export function MessageBody({ text, pics, task }) {
   const viewer = useViewer()
   const { words, shown } = sentImages(text, pics)
-  if (!shown.length) return text
+  const said = <span className="fl-words">{shown.length ? words : text}</span>
+  if (!shown.length) return said
   const route = (id) => `/api/tasks/${task}/images/${id}`
   const live = shown.filter((s) => s.id).map((s) => ({ name: s.name, src: route(s.id) }))
   return (
     <>
-      {words}
+      {said}
       <HStack gap={2} wrap="wrap" className="fl-sent-images">
         {shown.map((s, i) => s.id
           ? <SentImage key={s.id} src={route(s.id)} name={s.name} onOpen={(e) => viewer.open(live.findIndex((l) => l.src === route(s.id)), e)} />

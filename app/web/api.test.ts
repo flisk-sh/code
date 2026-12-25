@@ -495,7 +495,11 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     reloadOnLaunchLink(win, async () => { log.push('exchange') })
     await handlers[0]()
     expect(log).toEqual([])
-    win.location.hash = '#abc'
+    // "Skip to content" is a place on the page: a reload there lost the unsent message (issue 443).
+    win.location.hash = '#astryx-app-shell-main'
+    await handlers[0]()
+    expect(log).toEqual([])
+    win.location.hash = `#${'ab12'.repeat(12)}`
     await handlers[0]()
     expect(log).toEqual(['exchange', 'reload'])
   })

@@ -30,7 +30,7 @@ const BRANCH = /^claude\/[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{6}$/
 const NAME = /^[\w./-]{1,200}$/
 
 /** The words of a task title as one safe path and branch segment: [a-z0-9] and single dashes, never empty. */
-export const slug = (title: string): string => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40).split('-').filter(Boolean).join('-') || 'task'
+export const slug = (title: string): string => title.replace(/https?:\/\/\S*/gi, ' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40).split('-').filter(Boolean).join('-') || 'task'
 
 export const isGitRepo = (repo: string): boolean => existsSync(join(repo, '.git'))
 

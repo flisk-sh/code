@@ -6,6 +6,9 @@ const STEPS = [660, 620, 580, 540, 500]
 export const topbarHidden = (width) => (width ? STEPS.filter((s) => width < s).length : 0)
 
 // What the folder chip says, and what its menu entry says once it is folded away.
+// A new task's folder and branch have the same name: one chip says it, and the folder button opens the folder.
+export const sameNames = (wt) => !!wt && !wt.missing && wt.branch === `claude/${wt.name}`
+
 export function folderLabel(agent, project) {
   const wt = agent.active?.worktree
   return wt ? (wt.missing ? `${wt.name} (folder gone)` : wt.name) : project

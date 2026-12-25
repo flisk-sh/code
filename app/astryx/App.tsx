@@ -1346,13 +1346,13 @@ export function Details({ agent, factory, onOpen }) {
     <VStack gap={0} className="fl-details">
       <VStack gap={1} className="fl-card">
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
-        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
+        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={!hasTask ? 'Working tree changes' : agent.active.worktree ? 'Changes' : 'Changes in the project folder'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
         <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? 'Git' : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
         {git?.error && <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.error}</Text>}
         {git?.error && git.hint ? <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.hint}</Text> : null}
         {prs.map((pr) => (
-          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
+          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? <span title={`Found by this task's branch ${pr.branch}`}>{pr.title}</span> : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
         {open && <Text type="supporting" color="secondary">{git?.error ? 'Git could not list uncommitted files.' : loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
@@ -1360,7 +1360,7 @@ export function Details({ agent, factory, onOpen }) {
           <Fragment key={r.key}>
             {i > 0 && loose[i - 1].conflicted && !r.conflicted && <Text type="supporting" color="secondary">Other changes</Text>}
           <Collapsible className="fl-step" isOpen={opened[r.path] === true} onOpenChange={() => flip(r.path)} trigger={
-            <span className="fl-line" title={r.path}><FileMark path={r.path} /><span className="fl-line-text">{r.path}</span><span className="fl-took">{r.statusLabel}</span></span>
+            <span className="fl-line" title={r.path}><FileMark path={r.path} /><span className="fl-line-text fl-base">{r.path.split('/').pop()}</span><span className="fl-line-text fl-dir">{r.path.split('/').slice(0, -1).join('/')}</span><span className="fl-took">{r.statusLabel}</span></span>
           }>
             {opened[r.path] === true && <VStack gap={1} hAlign="stretch">{diffsOf(agent)(r.path)}<HStack><Button label="Open in Changes" variant="ghost" size="sm" onClick={() => onOpen('changes', r.path)} /></HStack></VStack>}
           </Collapsible>

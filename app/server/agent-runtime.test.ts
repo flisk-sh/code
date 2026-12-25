@@ -819,6 +819,22 @@ describe('TaskAgent hosted turns', () => {
     expect(agent.busy()).toBe(false)
   })
 
+  test('the row after a card says how long the card waited, once, also when two cards were open together', async () => {
+    let state = 'pending'
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => 'c', status: () => state as 'pending' }, pollMs: 5 }, 'task-waited', 'ask')
+    const ask = () => (agent as any).awaitApproval({ id: 'w', name: 'write_file', args: { path: 'a.txt', content: 'x' } })
+    const cards = [ask(), ask()]
+    await new Promise((r) => setTimeout(r, 120))
+    state = 'approved'
+    await Promise.all(cards)
+    ;(agent as any).say({ role: 'assistant', content: 'one' })
+    ;(agent as any).say({ role: 'assistant', content: 'two' })
+    const [one, two] = agent.messages.slice(-2)
+    expect(one!.waited!).toBeGreaterThanOrEqual(110)
+    expect(one!.waited!).toBeLessThan(220)
+    expect(two!.waited).toBeUndefined()
+  })
+
   test('a call with a string longer than the approval card shows is refused without a card', async () => {
     let cards = 0
     const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'approved' }, pollMs: 1 }, 'task-long', 'ask')
@@ -1135,6 +1151,11 @@ describe('task worktrees', () => {
     const err = await createWorktree(bare, dataDir, 'nothing').catch((e) => e as Error & { branch?: string })
     expect(err).toBeInstanceOf(Error)
     expect((err as Error & { branch?: string }).branch).toBe('main')
+  })
+
+  test('a web address in the title is left out of the branch name', async () => {
+    const { slug } = await import('./worktrees')
+    expect([slug('Fix https://github.com/a/b/issues/12 now'), slug('https://github.com/a/b')]).toEqual(['fix-now', 'task'])
   })
 
   test('a new task gets its own folder and branch, and the main checkout is untouched', async () => {

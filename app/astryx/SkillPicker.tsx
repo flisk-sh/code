@@ -103,6 +103,13 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
 
   const close = () => { setForced(false); setClosed(keyOf(wordAtCaret(host.current) ?? word)) }
   toggle.current = () => (isOpen ? close() : setForced(true))
+  // A press anywhere else closes it. Its own button and the message box are inside the host.
+  useEffect(() => {
+    if (!isOpen) return
+    const away = (e) => { if (!host.current?.contains(e.target)) close() }
+    document.addEventListener('pointerdown', away)
+    return () => document.removeEventListener('pointerdown', away)
+  })
   // The caret goes on the /word, so the browser's own insertText keeps the rest of the message and undo.
   const selectWord = () => {
     const box = host.current.querySelector('[contenteditable]')

@@ -144,11 +144,10 @@ function RoutineCard({ r, now, onOpen, onRun, onToggle, onDelete }) {
             <Text type="label" weight="semibold">{r.name}</Text>
             {r.running && <Badge label="Starting" />}
             {!r.running && r.active && <Badge label={r.waiting ? 'Waiting for your approval' : 'Task still working'} />}
-            {!r.enabled && <Badge label="Paused" />}
           </HStack>
           <Switch label={r.enabled ? 'On' : 'Off'} value={r.enabled} onChange={(on) => onToggle(r, on)} />
         </HStack>
-        <Text type="supporting" color="secondary" maxLines={2}>{r.prompt}</Text>
+        {r.prompt.trim() !== r.name && <Text type="supporting" color="secondary" maxLines={2}>{r.prompt}</Text>}
         <Text type="supporting" color="secondary">{describeSchedule(r.schedule)} · {lastRunLabel(r.lastRun, now)} · {nextRunLabel(r, now)}</Text>
         {r.lastError && <Text type="supporting" color="error">Last run did not finish: {r.lastError}</Text>}
         {skippedLabel(r, now) && <Text type="supporting" color="secondary">{skippedLabel(r, now)}</Text>}

@@ -322,7 +322,9 @@ test('task header folds Report a bug, the folder button, folder, branch away in 
 })
 
 test('the branch and folder names are the same on the chip, in the ... menu and under Environment', async () => {
-  const { branchLabel, folderLabel } = await import('./topbar')
+  const { branchLabel, folderLabel, sameNames } = await import('./topbar')
+  // One chip when the folder and the branch share a name, two when they do not or the folder is gone.
+  expect([{ name: 'a-1', branch: 'claude/a-1' }, { name: 'a-1', branch: 'feat' }, { name: 'a-1', branch: 'claude/a-1', missing: true }, undefined].map(sameNames)).toEqual([true, false, false, false])
   const agent = (over: object) => ({ activeId: '1', active: null, branch: 'main', workIn: 'worktree', status: { gitRepo: true }, ...over })
   expect(branchLabel(agent({ activeId: null }))).toBe('new worktree')
   expect(branchLabel(agent({ activeId: null, workIn: 'folder' }))).toBe('main')

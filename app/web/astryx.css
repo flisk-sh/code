@@ -3993,6 +3993,9 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-line b { color: var(--color-text-primary); font-weight: 600; flex: none; }
 .fl-summary .fl-line-text { white-space: normal; overflow-wrap: anywhere; }
 .fl-line-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The name keeps its room; the folder after it is what gives way. */
+.fl-line-text.fl-base { flex: none; max-width: 70%; }
+.fl-line-text.fl-dir { color: var(--color-text-secondary); font-size: 12px; }
 .fl-nest { margin: 2px 0 6px 6px; padding-left: 14px; border-left: 1px solid var(--color-border); }
 .fl-agents-body { flex: 1; min-width: 0; }
 .fl-elapsed { flex: none; font-size: 12px; white-space: nowrap; }

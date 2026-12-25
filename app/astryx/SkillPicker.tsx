@@ -7,6 +7,7 @@ import { Item } from '@astryxdesign/core/Item'
 import { Text } from '@astryxdesign/core/Text'
 import { BoltIcon, CpuChipIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
 import { DEMO } from './agent'
+import { skillKey } from './factory-steps'
 
 const DEMO_SKILLS = ['commit', 'code-review', 'pr-fast-lane', 'pr-reviewer', 'pr-opener', 'flisk-build', 'flisk-doctor', 'flisk-release'].map((name) => ({ name, description: 'A skill from your own folder.' }))
 
@@ -28,7 +29,7 @@ function wordAtCaret(host) {
   const sel = window.getSelection()
   const node = sel?.anchorNode
   if (!sel?.isCollapsed || node?.nodeType !== 3 || !host?.querySelector('[contenteditable]')?.contains(node)) return null
-  const hit = /(^|\s)\/([\w-]*)$/.exec(node.textContent.slice(0, sel.anchorOffset))
+  const hit = /(^|\s)\/([\w:-]*)$/.exec(node.textContent.slice(0, sel.anchorOffset))
   return hit && { node, start: sel.anchorOffset - hit[2].length - 1, end: sel.anchorOffset, query: hit[2].toLowerCase() }
 }
 const keyOf = (w) => w && `${w.start}:${w.query}`
@@ -86,9 +87,10 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
   const { of, list } = useMemo(() => familiesOf(skills ?? []), [skills])
   // A typed search looks through every family, names first, then descriptions.
   const shown = useMemo(() => {
-    const all = [...(skills ?? [])].sort((a, b) => list.indexOf(of(a)) - list.indexOf(of(b)))
+    // One that cannot be used comes last, with the reason.
+    const all = [...(skills ?? [])].sort((a, b) => Boolean(a.why) - Boolean(b.why) || list.indexOf(of(a)) - list.indexOf(of(b)))
     if (!query) return rail === 'all' ? all : all.filter((s) => of(s) === rail)
-    const rank = (s) => (s.name === query ? 0 : s.name.startsWith(query) ? 1 : s.name.includes(query) ? 2 : s.description.toLowerCase().includes(query) ? 3 : 4)
+    const rank = (s) => (s.name.toLowerCase() === query ? 0 : s.name.toLowerCase().startsWith(query) ? 1 : s.name.toLowerCase().includes(query) ? 2 : s.description.toLowerCase().includes(query) ? 3 : 4)
     return all.filter((s) => rank(s) < 4).sort((a, b) => rank(a) - rank(b))
   }, [skills, list, of, rail, query])
   // "/mod", "/model" and the like list the command first, so the skills list does not open on its own for them.
@@ -113,6 +115,8 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
     else { sel.selectAllChildren(box); sel.collapseToEnd() }
     return { sel, now }
   }
+  // Opened by a button: the arrow keys and Enter work in the message box, so the caret goes there.
+  useEffect(() => { if (forced && !wordAtCaret(host.current)) selectWord() }, [forced])
   const pick = (name) => {
     setForced(false)
     const { sel, now } = selectWord()
@@ -126,15 +130,20 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
     document.execCommand('insertText', false, '')
     onCommand?.(name)
   }
-  const choose = (item) => (item.command ? run(item.name) : pick(item.name))
+  const choose = (item) => (item.why ? undefined : item.command ? run(item.name) : pick(item.name))
   const keys = (e) => {
     // Keys that finish an input-method composition belong to the input method.
     if (!isOpen || e.nativeEvent.isComposing || e.keyCode === 229) return
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (step) setAt((i) => (i + step + items.length) % (items.length || 1))
     else if (e.key === 'Escape') close()
-    else if (items[at] && (e.key === 'Tab' || e.key === 'Enter' && !e.shiftKey && (items[at].command ? items[at].name === query : items[at].name.includes(query)))) choose(items[at])
-    else return
+    else {
+      const does = skillKey(e, items[at], word)
+      // Tab with nothing typed for the list leaves it, like Tab anywhere else.
+      if (does === 'leave') close()
+      if (does !== 'choose') return
+      choose(items[at])
+    }
     e.preventDefault()
     e.stopPropagation()
   }
@@ -152,11 +161,11 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
           </div>
           <div className="fl-skills-list" role="listbox" aria-label="Skills">
             {items.map((s, i) => (
-              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" tabIndex={-1} aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
-                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
+              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" tabIndex={-1} aria-selected={i === at} aria-disabled={s.why ? true : undefined} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
+                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.why ? `Cannot be used: ${s.why}` : s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary" className="fl-skill-source">{s.source}</Text> : undefined} />
               </div>
             ))}
-            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills in the project’s .claude/skills or ~/.claude/skills.'}</p>}
+            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills or commands in the project’s .claude or in ~/.claude.'}</p>}
           </div>
         </div>
       )}

@@ -8,7 +8,7 @@ import { loadThreads } from './threads'
 // @ts-ignore plain JavaScript
 import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
-import { listSkills, loadSkills } from './skills'
+import { listSkills, loadSkills, wantsRemote } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -557,7 +557,7 @@ describe('loadSkills', () => {
     expect(loadSkills('/bad go', join(own, 'all'), (_, w) => why.push(w))).toBeNull()
     expect(why[0]).toContain('link to another file')
     expect(loadSkills('/good go', join(own, 'all'))?.names).toEqual(['good'])
-    expect(listSkills(join(own, 'all')).map((x) => x.name)).toEqual(['good'])
+    expect(listSkills(join(own, 'all'))).toEqual([{ name: 'bad', description: '', why: 'SKILL.md is a link to another file' }, expect.objectContaining({ name: 'good' })])
     rmSync(own, { recursive: true, force: true })
   })
 
@@ -631,6 +631,71 @@ test('lists the skills with a one-line description', () => {
   mkdirSync(join(dir, 'empty'))
   expect(listSkills(dir)).toEqual([{ name: 'fast', description: '' }, { name: 'folded', description: 'Does a folded thing.' }])
   expect(listSkills(join(dir, 'nope'))).toEqual([])
+})
+
+describe('skills and commands are found, or refused aloud', () => {
+  const claude = join(mkdtempSync(join(tmpdir(), 'skills-found-')), '.claude')
+  const all = join(claude, 'skills')
+  const put = (path: string, text: string) => { mkdirSync(join(claude, path, '..'), { recursive: true }); writeFileSync(join(claude, path), text) }
+  put('skills/deploy/SKILL.md', 'Deploy $ARGUMENTS. First $0, then $ARGUMENTS[1], price \\$1, column $7.')
+  put('skills/Release-Notes/SKILL.md', '\uFEFF---\r\nname: x\r\ndescription: From Windows.\r\nallowed-tools: Bash\r\n---\r\n# Notes\r\n')
+  put('skills/lint/SKILL.md', '---\ndescription: >\n  Reviews a pull request for\n  security problems.\nmodel: x\n---\n# Lint')
+  put('skills/plain/SKILL.md', `---\ndescription: "Starts here\n  and goes on ${'x'.repeat(200)}"\n---\nbody`)
+  put('skills/release notes/SKILL.md', 'spaced')
+  put('skills/huge/SKILL.md', 'x'.repeat(100_001))
+  put('skills/no-file/README.md', 'not a skill')
+  put('commands/ship.md', '---\ndescription: Ships it.\n---\nShip $0 now')
+  put('commands/deploy.md', 'the skill of this name wins')
+  put('commands/team/release.md', 'Team release')
+  const load = (message: string) => { const why: string[] = []; const s = loadSkills(message, all, (n, w) => why.push(`${n}: ${w}`)); return { names: s?.names ?? [], prompt: s?.prompt ?? '', folders: s?.folders, why } }
+
+  test('arguments are filled in as Claude Code does (issue 376)', () => {
+    expect(load('/deploy billing-api "eu west"').prompt).toContain('Deploy billing-api "eu west". First billing-api, then eu west, price $1, column $7.')
+    expect(load('/deploy').prompt).toContain('Deploy . First $0, then $ARGUMENTS[1], price $1, column $7.')
+    // The arguments end where the next skill is named, and are text: a $0 in them is not filled in again.
+    expect(load('/deploy $0 /lint').prompt).toContain('Deploy $0. First $0,')
+  })
+  test('arguments repeated by a skill cannot grow it without end', () => {
+    put('skills/many/SKILL.md', '$ARGUMENTS '.repeat(5000))
+    expect(load(`/many ${'y'.repeat(50_000)}`).prompt.length).toBeLessThan(400_000)
+  })
+  test('command files load, also from a folder, and bring no folder with them (issues 377, 380)', () => {
+    expect(load('/ship billing')).toMatchObject({ names: ['ship'], folders: [], why: [] })
+    expect(load('/ship billing').prompt).toContain('Ship billing now')
+    expect(load('/team:release now').prompt).toContain('Team release')
+    expect(load('/deploy x').prompt).not.toContain('the skill of this name wins')
+    expect(load('/team:gone').why[0]).toContain('team:gone: there is no .claude/commands/team/gone.md')
+    expect(wantsRemote('/team:gone', all)).toBe(false)
+  })
+  test('capitals, brackets, quotes and a name between two code blocks are read (issue 378)', () => {
+    expect(load('/Release-Notes please').names).toEqual(['Release-Notes'])
+    for (const m of ['Run it (/lint).', 'Run "/lint" on it', 'Run ‘/lint’', '```\na\n```\nRun /lint on it\n```js\nb\n```']) expect(load(m).names).toEqual(['lint'])
+    expect(load('/Nope').why[0]).toStartWith('Nope: ')
+    // Pasted data and quoted output name nothing.
+    for (const m of ['{"path": "/api"}', '```\n/lint\n```', '```\n```js\nx\n```\nrun /lint\n```', '"/etc/passwd"']) expect(load(m)).toMatchObject({ names: [], why: [] })
+  })
+  test('a byte order mark hides nothing (issue 379)', () => {
+    expect(load('/Release-Notes').prompt).toContain('# Notes')
+    expect(load('/Release-Notes').prompt).not.toContain('allowed-tools')
+  })
+  test('the list has whole descriptions, commands, and what cannot be used with the reason (issues 466, 467)', () => {
+    const list = new Map(listSkills(all).map((s) => [s.name, s]))
+    expect(list.get('lint')!.description).toBe('Reviews a pull request for security problems.')
+    expect(list.get('Release-Notes')!.description).toBe('From Windows.')
+    expect(list.get('plain')!.description).toMatch(/^"?Starts here and goes on x+…$/)
+    expect(list.get('plain')!.description.length).toBe(160)
+    expect(list.get('ship')).toEqual({ name: 'ship', description: 'Ships it.' })
+    expect([...list.keys()]).toContain('team:release')
+    expect(list.get('huge')!.why).toBe('it is larger than 100 KB')
+    expect(list.get('release notes')!.why).toContain('only letters')
+    expect(list.has('no-file')).toBe(false)
+  })
+  test('a usable skill of the person\'s own is listed over one of the project that cannot be used', () => {
+    const mine = mkdtempSync(join(tmpdir(), 'skills-mine-'))
+    mkdirSync(join(mine, 'huge'))
+    writeFileSync(join(mine, 'huge', 'SKILL.md'), 'small')
+    expect(listSkills([all, mine]).find((s) => s.name === 'huge')!.why).toBeUndefined()
+  })
 })
 
 test('the project\'s skills are searched before the person\'s own', () => {

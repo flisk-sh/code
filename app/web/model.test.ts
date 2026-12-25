@@ -60,6 +60,8 @@ describe('toolLineView', () => {
     expect(toolLineView('Not done: Write NEW.md (not approved)')).toMatchObject({ verb: 'Not done', rest: 'Write NEW.md (not approved)', files: [], refused: true })
     expect(toolLineView('Wrote NEW.md')).toMatchObject({ verb: 'Wrote', files: ['NEW.md'], failed: false, refused: false })
     expect(toolLineView('Ran ls Failed')).toMatchObject({ verb: 'Ran', rest: 'ls', failed: true })
+    expect(toolLineView('Ran make x Failed (exit 3)')).toMatchObject({ verb: 'Ran', rest: 'make x', failed: true })
+    expect(toolLineView('Ran echo Failed (exit 3) now')).toMatchObject({ rest: 'echo Failed (exit 3) now', failed: false })
     expect(toolLineView('Updated deep/a.txt +1 -1')).toMatchObject({ files: ['deep/a.txt'], added: '+1', removed: '-1' })
     expect(toolLineView('some output', 'Other')).toMatchObject({ verb: 'Other', rest: 'some output' })
   })

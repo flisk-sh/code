@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { GEL_PROOF, LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, rateIssues, refusedCall, reply, type GateFacts } from './gates'
+import { GEL_PROOF, LIMITS, defuse, prBody, mergeGate, needsPerson, overLimit, planFrom, promote, parseRemote, rateIssues, readsTitle, refusedCall, reply, styledTitle, titleStyle, type GateFacts } from './gates'
 
 const green = { name: 'test', app: 'github-actions', status: 'COMPLETED', conclusion: 'SUCCESS' }
 const facts = (over: Partial<GateFacts> = {}, pr: Partial<GateFacts['pr']> = {}): GateFacts => ({
@@ -103,10 +103,10 @@ describe('the merge gate (ADR-158)', () => {
     expect(c('src/a.test.ts', { removed: 1 })[0]).toContain('existing test lines')
     expect(c('src/a.test.ts')).toEqual([])
     expect(c('src/b.ts', { skips: 1 })[0]).toContain('skipped test')
-    expect(c('src/proof.ts')[0]).toContain('predicate')
+    expect(c('src/proof.ts')[0]).toContain('run by the check')
     // A new file in the item's paths that its approved predicate runs: the item's own test, judged by the verifier.
     expect(c('src/proof.ts', { status: 'A' })).toEqual([])
-    expect(needsPerson([{ status: 'A', path: 'other/proof.ts', removed: 0, skips: 0 }], ['src/'], [{ id: 'p', argv: ['bun', 'other/proof.ts'] }])[0]).toContain('predicate')
+    expect(needsPerson([{ status: 'A', path: 'other/proof.ts', removed: 0, skips: 0 }], ['src/'], [{ id: 'p', argv: ['bun', 'other/proof.ts'] }])[0]).toContain('run by the check')
     expect(c('other.ts')[0]).toContain('outside')
     expect(c('xy.ts')).toEqual([])
     expect(needsPerson([], [], [])).toHaveLength(1)
@@ -306,4 +306,58 @@ describe('the pull request body', () => {
     expect(defuse('disclosed #1, prefixes #2, see #3')).toBe('disclosed #1, prefixes #2, see #3')
     expect(defuse('CLOSED: #4 and fixed o/r#5')).toBe('Part of #4 and Part of o/r#5')
   })
+})
+
+describe('what a run needs from a repository (ADR-177)', () => {
+  test.each([
+    ['git@github.com:o/r.git', 'github.com', 'o/r'], ['https://github.com/o/r', 'github.com', 'o/r'], ['https://github.com/o/r.git/', 'github.com', 'o/r'],
+    ['ssh://git@ssh.github.com:443/o/r.git', 'github.com', 'o/r'], ['https://github.mycorp.com/o/r.git', 'github.mycorp.com', 'o/r'], ['work:o/r.git', 'work', 'o/r'],
+    ['https://notgithub.com/o/r', 'notgithub.com', 'o/r'],
+  ])('%s is on %s', (url, host, name) => expect(parseRemote(url)).toEqual({ host, name }))
+  test.each(['https://evil.com/github.com/o/r', '/srv/git/r.git', 'https://github.com/o'])('%s is no repository gh knows', (url) => expect(parseRemote(url)).toBeNull())
+
+  test('commands that only read git or name gh are allowed, the ones that change it are not', () => {
+    for (const command of ['git remote -v', 'git remote get-url origin', 'git config --get user.name', 'grep -rn "gh" src', 'git log -S push']) expect([command, refusedCall('Bash', { command })]).toEqual([command, null])
+    for (const command of ['git remote add x https://h/o/r', 'git config user.name x', 'git config --unset core.editor', 'gh pr list', 'cd a && gh api x', 'git remote set-url origin x', 'echo "$(gh auth token)"']) expect([command, typeof refusedCall('Bash', { command })]).toEqual([command, 'string'])
+  })
+
+  test('issues are found for a goal that only says bugs, and in any script', () => {
+    const now = Date.parse('2026-12-25')
+    const issue = (number: number, title: string, labels: string[] = []) => ({ number, title, body: '', labels, createdAt: now })
+    const all = [issue(1, 'Crash on save', ['bug']), issue(2, 'Data lost', ['bug', 'P0']), issue(3, 'A nicer icon', ['enhancement']), issue(4, 'Экспорт падает на больших файлах'), issue(5, 'Le menu dépassé clignote')]
+    expect(rateIssues(all, 'fix the top bugs', now).map((i) => i.number)).toEqual([2, 1])
+    expect(rateIssues(all, 'почини экспорт файлов', now)[0]?.number).toBe(4)
+    expect(rateIssues(all, 'corrige le menu dépassé', now)[0]?.number).toBe(5)
+  })
+
+  test('a file a check only reads needs no click; one it runs does, and the check is named', () => {
+    const why = (argv: string[], path: string) => { const g = mergeGate(facts({ files: [path], predicates: [{ id: 'p', argv }], changed: [{ status: 'M', path, removed: 0, skips: 0 }] })); return [g.do, 'why' in g ? g.why : ''] }
+    for (const argv of [['test', '-f', 'NOTES.md'], ['grep', '-q', 'x', 'NOTES.md']]) expect(why(argv, 'NOTES.md')[0]).toBe('merge')
+    expect(why(['bun', 'scripts/a.ts'], 'scripts/a.ts')).toEqual(['person', expect.stringContaining('is run by the check `bun scripts/a.ts`')])
+    expect(why(['grep', '-f', 'words.txt', 'a'], 'words.txt')[0]).toBe('person')
+  })
+
+  test('a check that runs for hours is waited for, and a moved base is not taken in while it runs', () => {
+    const running = { checks: [{ ...green, status: 'IN_PROGRESS', conclusion: null }] }
+    expect(mergeGate(facts({ age: 6 * 3_600_000 }, running as never)).do).toBe('wait')
+    expect(mergeGate(facts({ age: 6 * 3_600_000, behind: true }, running as never)).do).toBe('wait')
+  })
+
+  test('titles follow the last merged ones, and only a title check is settled by a title', () => {
+    expect([titleStyle(['feat: a', 'fix(x): b', 'chore: c', 'Merge d']), titleStyle(['AB-1: a', 'AB-2 b', 'AB-3: c']), titleStyle(['One', 'Two', 'Three'])]).toEqual(['conventional', 'ticket', undefined])
+    expect(styledTitle('Fix the menu', 'conventional', { goal: '', files: ['src/'] })).toBe('fix: the menu')
+    expect(styledTitle('Explain it', 'conventional', { goal: '', files: ['docs/a.md'] })).toBe('docs: explain it')
+    expect(styledTitle('Add it', 'ticket', { goal: 'do AB-7', files: [] })).toBe('AB-7: Add it')
+    expect(styledTitle('Add it', 'ticket', { goal: 'no ticket', files: [] })).toBe('Add it')
+    expect(['PR title', 'Semantic Pull Request', 'conventional-commits'].every(readsTitle)).toBe(true)
+    expect(['test', 'subtitles', 'e2e semantic search', 'expression lint'].some(readsTitle)).toBe(false)
+  })
+})
+
+test('a template\'s comments never reach the pull request, also nested or never closed', async () => {
+  const { fillTemplate } = await import('./gates')
+  const out = fillTemplate('## Summary\n<!-- say <!-- what --> it does -->\n<!<!-- x -->-- hidden -->\n## Notes\n<!-- never closed\n## Gone', 'BODY', 'lint')
+  expect(out).toContain('BODY')
+  expect(out).not.toContain('<!--')
+  expect(out).not.toContain('Gone')
 })

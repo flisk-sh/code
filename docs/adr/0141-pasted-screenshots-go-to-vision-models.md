@@ -1,6 +1,6 @@
 # ADR-141: A pasted screenshot reaches a vision model as an image
 
-**Status:** Proposed (item 6 amended 2026-12-09)
+**Status:** Accepted (item 6 amended 2026-12-09)
 **Date:** 2026-12-08
 
 ## Context

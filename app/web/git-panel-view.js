@@ -38,11 +38,14 @@ export function statsText(added, deleted, binary = false) {
 export function fileRow(file) {
   const path = text(file?.path)
   const binary = file?.binary === true
+  const from = text(file?.from)
   return {
     key: path,
     path,
+    ...(from ? { from } : {}),
     statusLabel: statusLabel(file?.status),
-    stats: statsText(file?.added, file?.deleted, binary),
+    // A new file whose lines were not counted says new, never +0.
+    stats: file?.added === null && !binary ? 'new' : statsText(file?.added, file?.deleted, binary),
     added: count(file?.added),
     deleted: count(file?.deleted),
     binary,
@@ -70,7 +73,6 @@ export const TOO_LARGE_TEXT = 'There are too many changes to show.'
 // Flisk Code's own sentences (packages/core/src/git-panel.ts), shown word for word. Matched in full, never by part.
 export const OWN_SENTENCES = new Set([
   'This repository has no commits yet.',
-  'Open the repository root to see changes. This folder has no .git.',
   'Open the repository root to see changes. git works on another folder here (core.worktree).',
 ])
 

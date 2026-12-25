@@ -1,6 +1,6 @@
 # ADR-162: A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-146 (lifecycle), ADR-160 (stopped reasons).
 
@@ -23,7 +23,8 @@ folder of a task that was not archived, and with "Delete anyway" one with commit
    not block the delete.
 2. **A worktree with commits on no remote is kept, also with "Delete anyway".** Counted over the folder's `HEAD` and the
    task's branch, against the remote-tracking refs. If git cannot say, the folder is kept. A repository with no remote
-   has nowhere to push, so this check does not apply there; the branch stays.
+   has nowhere to push, so this check does not apply there; the branch stays. Changed by ADR-179: work that is already
+   in the default branch does not count, and the person can agree to delete the folder while the branch stays.
 3. **Under 500 MB free on the data folder's volume, no turn starts.** The task shows "Stopped: disk almost full,
    N MB free" (ADR-160), and the message route answers with code `disk-full`. When free space cannot be read, the turn
    starts.

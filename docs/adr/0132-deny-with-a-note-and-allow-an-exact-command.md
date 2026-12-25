@@ -1,6 +1,6 @@
 # ADR-132: Deny with a note, and allow one exact command for a task
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 **Narrows:** ADR-105 (one card, one call) for repeats of one command. **Reads ADR-115's taint narrowly** for this rule only.
 

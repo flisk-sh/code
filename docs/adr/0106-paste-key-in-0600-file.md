@@ -1,6 +1,6 @@
 # ADR-106: Paste-key stored in a 0600 file under the app data dir
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 **Extended by:** ADR-170 (the key can also come from "Sign in with Flisk"; same file, same rules)
 

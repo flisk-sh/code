@@ -8,9 +8,10 @@ export type GitRead = (call: ReadCall) => Promise<GitReadResult>
 
 export type FileChange = {
   path: string
+  from?: string // the old path of a renamed file
   status: string // modified, added, deleted, renamed, copied, conflicted, type changed, untracked, unknown
-  added: number
-  deleted: number
+  added: number | null // null: not counted (an untracked file the server did not read)
+  deleted: number | null
   binary: boolean
   untracked: boolean
 }
@@ -60,7 +61,7 @@ export function unquotePath(p: string): string {
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
-export type StatusEntry = { path: string; status: string; untracked: boolean }
+export type StatusEntry = { path: string; from?: string; status: string; untracked: boolean }
 
 // Parses `git status -s -b`. The "## " header carries branch sync counts; each other line is "XY path".
 export function parseStatus(text: string): { ahead: number; behind: number; entries: StatusEntry[] } {
@@ -85,26 +86,29 @@ export function parseStatus(text: string): { ahead: number; behind: number; entr
     // Unmerged pairs: DD AU UD UA DU AA UU. Every one is a conflict, whatever its letters say.
     const conflicted = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
     const code = conflicted ? 'U' : x !== ' ' ? x : y
-    let path = rest
-    const arrow = rest.indexOf(' -> ')
-    if ((x === 'R' || x === 'C') && arrow >= 0) path = rest.slice(arrow + 4)
-    entries.push({ path: unquotePath(path), status: CODE_WORDS[code] ?? 'unknown', untracked: false })
+    const arrow = x === 'R' || x === 'C' ? rest.indexOf(' -> ') : -1
+    entries.push({ path: unquotePath(arrow < 0 ? rest : rest.slice(arrow + 4)), ...(arrow < 0 ? {} : { from: unquotePath(rest.slice(0, arrow)) }), status: CODE_WORDS[code] ?? 'unknown', untracked: false })
   }
   return { ahead, behind, entries }
 }
 
 export type NumstatRow = { added: number; deleted: number; binary: boolean }
 
-// Parses `git diff --numstat` lines: "added<TAB>deleted<TAB>path". Binary files show "-" for both counts.
+// Parses `git diff --numstat`: "added<TAB>deleted<TAB>path" lines. Binary files show "-" for both counts. With -z the
+// entries end in NUL, paths are not quoted, and a rename has an empty path followed by the old and the new one.
 export function parseNumstat(text: string): Map<string, NumstatRow> {
   const out = new Map<string, NumstatRow>()
-  for (const line of text.split('\n')) {
-    const parts = line.split('\t')
+  const z = text.includes('\0')
+  const rows = text.split(z ? '\0' : '\n')
+  for (let i = 0; i < rows.length; i++) {
+    const parts = rows[i]!.split('\t')
     if (parts.length < 3) continue
+    if (z && parts[2] === '') { parts[2] = rows[i + 2] ?? ''; i += 2 }
     const binary = parts[0] === '-' || parts[1] === '-'
     const added = binary ? 0 : Number(parts[0]) || 0
     const deleted = binary ? 0 : Number(parts[1]) || 0
-    out.set(unquotePath(parts.slice(2).join('\t')), { added, deleted, binary })
+    const path = parts.slice(2).join('\t')
+    out.set(z ? path : unquotePath(path), { added, deleted, binary })
   }
   return out
 }
@@ -123,13 +127,14 @@ export function buildCommitDraft(files: FileChange[]): string {
   if (files.length === 0) return ''
   const verb = pickVerb(files)
   const subject = files.length === 1 ? `${verb} ${files[0].path}` : `${verb} ${files.length} files`
-  const body = files.map((f) => `- ${f.status} ${f.path} (+${f.added} -${f.deleted})`)
+  const body = files.map((f) => `- ${f.status} ${f.from ? `${f.from} to ` : ''}${f.path}${f.added === null ? '' : ` (+${f.added} -${f.deleted})`}`)
   return `${subject}\n\n${body.join('\n')}`
 }
 
 export type BranchFile = {
   path: string
-  status: 'modified' | 'added' | 'deleted' | 'type changed' | 'untracked' | 'conflicted'
+  from?: string // the old path of a renamed file
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'type changed' | 'untracked' | 'conflicted'
   added: number | null // null: not counted (a binary file, a link, or an untracked file the server did not read)
   deleted: number | null
   binary: boolean
@@ -139,12 +144,19 @@ export type BranchChanges =
   | { ok: true; base: string; branch: string | null; files: BranchFile[]; truncated: boolean }
   | { ok: false; reason: string }
 
-const FALLBACK_BASES = ['origin/main', 'origin/master', 'main', 'master']
-const BRANCH_STATUS: Record<string, BranchFile['status']> = { A: 'added', D: 'deleted', T: 'type changed' }
+const MAX_NAMED = 500 // untracked files the panel names one by one
+const FALLBACK_BASES = ['origin/main', 'origin/master', 'origin/develop', 'origin/trunk', 'main', 'master', 'develop', 'trunk']
+const BRANCH_STATUS: Record<string, BranchFile['status']> = { A: 'added', D: 'deleted', R: 'renamed', T: 'type changed' }
+
+// The paths of a call that looks at one folder of a repository only, and the name a file has inside that folder.
+const only = (under: string) => (under ? { paths: [`:(literal)${under}`] } : {})
+const inside = (path: string, under: string) => (under && path.startsWith(`${under}/`) ? path.slice(under.length + 1) : path)
+const within = <T extends { path: string; from?: string }>(f: T, under: string): T => ({ ...f, path: inside(f.path, under), ...(f.from === undefined ? {} : { from: inside(f.from, under) }) })
 
 // Everything that differs from where the branch left the default branch (committed, staged and not staged), then the
-// untracked files. No file is opened here, so those carry no counts.
-export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
+// untracked files. No file is opened here, so those carry no counts. `read` runs at the repository root; `under` names
+// the project's folder in it when that is not the root, and paths are then given from that folder (ADR-179).
+export async function loadBranchChanges(read: GitRead, under = ''): Promise<BranchChanges> {
   const run = async (call: ReadCall): Promise<GitReadResult> => {
     try {
       return await read(call)
@@ -175,17 +187,17 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
   }
   base ||= 'HEAD'
 
-  const flags = ['--merge-base', '--no-renames', '--no-color']
+  const flags = ['--merge-base', '--find-renames', '--no-color']
   const compare = () => Promise.all([
-    run({ sub: 'diff', flags: [...flags, '--numstat'], revs: [base] }),
-    run({ sub: 'diff', flags: [...flags, '--name-status'], revs: [base] }),
+    run({ sub: 'diff', flags: [...flags, '--numstat', '-z'], revs: [base], ...only(under) }),
+    run({ sub: 'diff', flags: [...flags, '--name-status'], revs: [base], ...only(under) }),
   ])
   let [[numstat, names], branch, others, state] = await Promise.all([
     compare(),
     run({ sub: 'branch', flags: ['--show-current'] }),
-    run({ sub: 'ls-files', flags: ['--others', '--exclude-standard', '-z'] }),
+    run({ sub: 'ls-files', flags: ['--others', '--exclude-standard', '-z'], ...only(under) }),
     // A diff against the base lists an unmerged path as added or modified. Only status says it is a conflict.
-    run({ sub: 'status', flags: ['-s', '--untracked-files=no'] }),
+    run({ sub: 'status', flags: ['-s', '--untracked-files=no'], ...only(under) }),
   ])
   // A partial clone has to download the base's files to compare, and that can fail. HEAD is checked out already.
   if (base !== 'HEAD' && !(numstat.ok && names.ok)) {
@@ -204,21 +216,23 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
   for (const line of names.stdout.split('\n')) {
     const tab = line.indexOf('\t')
     if (tab < 1) continue
-    const path = unquotePath(line.slice(tab + 1))
+    const [old, moved] = line.slice(tab + 1).split('\t').map(unquotePath)
+    const path = moved ?? old!
     const n = counts.get(path)
     const counted = n && !n.binary ? n : null
-    files.set(path, { path, status: conflicted.has(path) ? 'conflicted' : (BRANCH_STATUS[line[0]!] ?? 'modified'), added: counted?.added ?? null, deleted: counted?.deleted ?? null, binary: n?.binary ?? false })
+    files.set(path, { path, ...(moved === undefined ? {} : { from: old }), status: conflicted.has(path) ? 'conflicted' : (BRANCH_STATUS[line[0]!] ?? 'modified'), added: counted?.added ?? null, deleted: counted?.deleted ?? null, binary: n?.binary ?? false })
   }
   // A file dropped from the index but still on disk is in both lists; it stays listed once.
   for (const path of others.ok ? others.stdout.split('\0') : []) {
     if (path && !files.has(path)) files.set(path, { path, status: 'untracked', added: null, deleted: null, binary: false })
   }
-  return { ok: true, base, branch: branch.stdout.trim() || null, files: [...files.values()], truncated: !others.ok }
+  return { ok: true, base, branch: branch.stdout.trim() || null, files: [...files.values()].map((f) => within(f, under)), truncated: !others.ok }
 }
 
 // Loads the panel: status (-s -b), branch (--show-current) and diff --numstat, in that order.
-// A failed call stops the load with its reason. Sensitive paths from every call are collected.
-export async function loadGitPanel(read: GitRead): Promise<GitPanelData> {
+// A failed call stops the load with its reason. Sensitive paths from every call are collected. `under` is as in
+// loadBranchChanges; `count` may fill in the line counts of untracked files, which git does not give.
+export async function loadGitPanel(read: GitRead, under = '', count = (f: FileChange): FileChange => f): Promise<GitPanelData> {
   const sensitive = new Set<string>()
   const run = async (label: string, call: ReadCall): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> => {
     let r: GitReadResult
@@ -233,9 +247,11 @@ export async function loadGitPanel(read: GitRead): Promise<GitPanelData> {
 
   // The three reads are independent, so they run concurrently; the first failure in call order still decides the reason.
   const [status, branch, diff] = await Promise.all([
-    run('status', { sub: 'status', flags: ['-s', '-b'] }),
+    // Every untracked file by name, as Changes has them. Too many to list: git's own short form, with folders.
+    run('status', { sub: 'status', flags: ['-s', '-b', '--untracked-files=all'], ...only(under) }).then((r) => ((r.ok ? r.stdout.split('\n?? ').length <= MAX_NAMED : !r.reason.endsWith('output too large')) ? r : run('status', { sub: 'status', flags: ['-s', '-b'], ...only(under) }))),
     run('branch', { sub: 'branch', flags: ['--show-current'] }),
-    run('diff', { sub: 'diff', flags: ['--numstat', '--no-renames'] }),
+    // Against the last commit, so staged changes count too. Without a commit yet, what is not staged.
+    run('diff', { sub: 'diff', flags: ['--numstat', '--find-renames', '-z'], revs: ['HEAD'], ...only(under) }).then((r) => (r.ok || !/revision|unknown/.test(r.reason) ? r : run('diff', { sub: 'diff', flags: ['--numstat', '-z'], ...only(under) }))),
   ])
   if (!status.ok) return { ok: false, reason: status.reason, sensitive: [...sensitive] }
   if (!branch.ok) return { ok: false, reason: branch.reason, sensitive: [...sensitive] }
@@ -245,17 +261,19 @@ export async function loadGitPanel(read: GitRead): Promise<GitPanelData> {
   const stats = parseNumstat(diff.stdout)
   const files: FileChange[] = parsed.entries.map((e) => {
     const s = stats.get(e.path)
-    return {
+    const none = e.untracked ? null : 0
+    return count(within({
       path: e.path,
+      ...(e.from === undefined ? {} : { from: e.from }),
       status: e.status,
-      added: s?.added ?? 0,
-      deleted: s?.deleted ?? 0,
+      added: s?.added ?? none,
+      deleted: s?.deleted ?? none,
       binary: s?.binary ?? false,
       untracked: e.untracked,
-    }
+    }, under))
   })
   const totals = files.reduce(
-    (t, f) => ({ files: t.files + 1, added: t.added + f.added, deleted: t.deleted + f.deleted }),
+    (t, f) => ({ files: t.files + 1, added: t.added + (f.added ?? 0), deleted: t.deleted + (f.deleted ?? 0) }),
     { files: 0, added: 0, deleted: 0 },
   )
   return {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, undoQuestion, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -71,7 +71,24 @@ describe('transcriptRows', () => {
   test('a task without its own worktree says so outside the folded steps (issue 402)', () => {
     const rows = transcriptRows([{ role: 'tool', content: 'WARNING, no worktree was made: disk full. This task works in the SHARED project folder.' }, { role: 'user', content: 'go' }, { role: 'tool', content: 'Read a.ts' }])
     expect(rows.map((r) => [r.kind, r.role])).toEqual([['message', 'notice'], ['message', 'user'], ['steps', undefined]])
-    expect(turns(rows)[0].work).toHaveLength(1)
+    // The person's message comes first, and what the app says about the folder goes under it.
+    expect(turns(rows)).toMatchObject([{ ask: { text: 'go' }, work: [{ role: 'notice' }, { kind: 'steps' }] }])
+  })
+  test('where a new task works is a notice under the first message, also in a thread saved before it was marked (issue 434)', () => {
+    const line = 'Worktree fix-ab12cd: branch claude/fix-ab12cd, cut from main. Folder: /x'
+    for (const mark of [{}, { notice: true }]) {
+      const [first, ...rest] = turns(transcriptRows([{ role: 'tool', content: line, ...mark }, { role: 'user', content: 'go' }, { role: 'assistant', content: 'ok' }]))
+      expect(rest).toEqual([])
+      expect(first).toMatchObject({ ask: { text: 'go' }, work: [{ role: 'notice', text: line }], answer: [{ text: 'ok' }] })
+    }
+  })
+  test('time a card waited for the person is not time worked (issue 441)', () => {
+    const [turn] = turns(transcriptRows([{ role: 'user', content: 'go', at: 1000 }, { role: 'tool', content: 'Ran ls', at: 500_000, waited: 480_000 }, { role: 'assistant', content: 'ok', at: 507_000, waited: 1000 }]))
+    expect(turn).toMatchObject({ ms: 25_000, waited: 481_000 })
+  })
+  test('a folder listing and a git read are not called searches (issue 437)', () => {
+    expect(['Listed .', 'Listed src', 'Explored TODO', 'Git read log'].map((text) => say(toolCalls([{ key: 'k', text }])[0]))).toEqual(['listed the project folder', 'listed src', 'searched for TODO', 'read git log'])
+    expect(stepGroups(toolCalls(['Read a.ts', 'Listed .', 'Explored x', 'Git read log'].map((text, i) => ({ key: String(i), text }))))[0].summary).toBe('1 file, 1 folder, 1 git read, 1 search')
   })
   test('groups consecutive tool messages into one steps row', () => {
     const rows = transcriptRows([
@@ -170,6 +187,31 @@ describe('changeSummaryCard and undoCard', () => {
       title: 'Undo refused',
       reason: 'b.ts changed',
     })
+  })
+
+  test('a refusal says each reason once and names every file once (#266)', () => {
+    const skipped = [{ path: 'a.ts', reason: 'it was changed after the agent wrote it' }, { path: 'b.ts', reason: 'the last write to it did not finish' }]
+    expect(undoCard({ status: 'refused', reason: skipped[0].reason, summary, skipped })?.text).toBe('Undo refused. Not undone: a.ts (it was changed after the agent wrote it), b.ts (the last write to it did not finish).')
+    expect(undoCard({ status: 'partial', summary, skipped: skipped.slice(1) })?.text).toBe('Undone, 1 file skipped. Put back: a.ts. Not undone: b.ts (the last write to it did not finish).')
+    expect(undoCard({ status: 'partial', summary, skipped: [{ path: 'a.ts', reason: 'cut', partly: true }] })?.text).toBe('Undone, but not all the way back. Put back: a.ts, b.ts. Partly undone: a.ts (cut).')
+    expect(undoCard({ status: 'refused', reason: 'Press Stop first.', summary })?.text).toBe('Undo refused: Press Stop first.')
+    expect(undoCard({ status: 'undone', summary, commands: ['gen.txt'] })?.text).toBe('Changes undone. Put back: a.ts, b.ts. This task also ran commands. What a command changed is not undone. Git still shows changes in: gen.txt.')
+  })
+
+  test('the question before Undo lists the files and what it covers (#406)', () => {
+    const files = [...Array.from({ length: 14 }, (_, i) => ({ path: `f${i}.ts`, will: 'restored' })), { path: 'new.ts', will: 'removed' }, { path: 'b.ts', will: 'kept', reason: 'it was changed after the agent wrote it' }]
+    const all = undoQuestion({ files, commands: [] }, 'Fix it')
+    expect(all.title).toBe('Undo all changes of "Fix it"?')
+    expect(all.lines).toEqual([
+      'This covers the whole task, not only its last reply.',
+      `Restored (14): ${files.slice(0, 12).map((f) => f.path).join(', ')} and 2 more.`,
+      'Removed, because the task created them (1): new.ts.',
+      'Left as they are (1): b.ts (it was changed after the agent wrote it).',
+      'This task also ran commands. What a command changed is not undone.',
+    ])
+    expect(undoQuestion({ files, turn: 5 }, 'Fix it').title).toBe('Undo the last turn of "Fix it"?')
+    expect(undoQuestion({ files: files.slice(0, 1), path: 'f0.ts' }, 'Fix it').title).toBe('Undo the changes to f0.ts?')
+    expect(undoQuestion({ files: files.slice(-1) }, 'Fix it')).toMatchObject({ nothing: true, title: 'Nothing can be undone' })
   })
 
   test('null input gives null', () => {

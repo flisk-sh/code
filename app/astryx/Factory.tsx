@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
 import { startMode } from './default-mode'
-import { answerMessage, askCardOf, asksCard, cannotTake, cardOf, heldNote, modeName, modeOf, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, waitsOn, waitsOnCard } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, canPause, cannotTake, cardOf, dependentsOf, heldNote, modeName, modeOf, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn, waitsOnCard, stoppedNote }
@@ -33,22 +33,28 @@ export function useFactory(taskId, select, defaultMode) {
   const [notice, setNotice] = useState('')
   // The option picked per question while a run asks several (index -> option text); cleared when the questions change.
   const [picks, setPicks] = useState({})
+  const at = useRef(taskId)
+  at.current = taskId
+  const liveRef = useRef(false)
+  liveRef.current = started !== null || runs.some((r) => !['done', 'stopped'].includes(r.state))
   const load = useCallback(async () => {
     if (DEMO) return
-    try { setRuns((await call('/api/factory')).runs); setError('') } catch (err) { setError(describeError(err)) }
+    // The list holds the latest ended runs; the open task's own run comes however old it is.
+    const task = at.current
+    try { setRuns((await call(`/api/factory${task == null ? '' : `?task=${encodeURIComponent(task)}`}`)).runs); setError('') } catch (err) { setError(describeError(err)) }
   }, [])
   useEffect(() => {
     load()
-    const timer = setInterval(load, 5_000)
+    // Nothing runs: a look every half minute is enough. Nobody looks: none.
+    let n = 0
+    const timer = setInterval(() => { if (!document.hidden && (liveRef.current || ++n % 6 === 0)) load() }, 5_000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [load, taskId])
   const act = useCallback(async (id, what, extra) => {
     try { await call(`/api/factory/${id}`, { do: what, ...extra }); await load(); return true } catch (err) { setError(describeError(err)); return false }
   }, [load])
   // The person typed to a live run that takes no message: the note follows the run, so it never outlives what it says.
   const [typedTo, setTypedTo] = useState(null)
-  const at = useRef(taskId)
-  at.current = taskId
   // The planner's task is made on the app's next pass; the new run's thread opens as soon as it exists.
   const mine = runs.find((r) => r.id === started)
   const planTask = mine?.planTask
@@ -217,16 +223,28 @@ export function QuestionCard({ factory, value, onType, onSent }) {
 export function FactoryProgress({ factory, busy }) {
   const { run, act } = factory
   const to = (what, extra) => () => act(run.id, what, extra)
+  const mine = run.stopped || !['running', 'paused'].includes(run.state) ? [] : run.items.filter((i) => i.state === 'person' && !i.mergedAt)
+  const also = (i) => dependentsOf(run, i.id).map((d) => d.title).join(', ')
   // A run the person stopped takes no label any more: the server refuses it.
   const hits = run.stopped ? [] : run.ratchets.filter((x) => x.hits.length > 0)
   return (
     <VStack gap={1} hAlign="stretch">
-      <Text type="supporting" color="secondary">{run.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · {run.state} · {run.items.filter((i) => i.state === 'done').length} of {run.items.length} merged</Text>
+      <Text type="supporting" color="secondary">{run.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · {run.state} · {run.items.filter((i) => i.state === 'done' && !i.dropped).length} of {run.items.length} merged{tokensUsed(run) && ` · ${tokensUsed(run)}`}</Text>
       {run.items.length ? <Checklist items={stepsOf(run)} busy={busy && run.state === 'running'} /> : <Text color="secondary">{run.state === 'planning' ? 'Writing the plan.' : 'No plan yet.'}</Text>}
       {run.state === 'asking' && run.questions.map((q) => <Text key={q}>{q}</Text>)}
-      {waitsOn(run) && <Text type="supporting">{waitsOn(run)}</Text>}
+      {mine.map((i) => (
+        <VStack key={i.id} gap={1} hAlign="stretch">
+          <Text type="supporting">{i.title}: do it again on a new pull request, or drop it{also(i) && `, which also drops ${also(i)}`}.</Text>
+          <HStack gap={1} wrap="wrap">
+            <Button label="Do it again" size="sm" variant="secondary" onClick={to('redo', { item: i.id })} />
+            <Button label="Drop" size="sm" variant="secondary" onClick={to('drop', { item: i.id })} />
+          </HStack>
+        </VStack>
+      ))}
+      {waitsOn(run, !!openApprovals) && <Text type="supporting">{waitsOn(run, !!openApprovals)}</Text>}
       {stoppedNote(run) && <Text type="supporting" color="secondary">{stoppedNote(run)}</Text>}
-      {run.why && (run.state !== 'paused' || run.why !== 'you pressed Pause') && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
+      {run.why && run.state !== 'paused' && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
+      {run.kept?.length > 0 && <Text type="supporting" color="secondary">Kept because nothing else has their work: {run.kept.join(', ')}</Text>}
       {hits.map((x) => (
         <HStack key={x.rule} gap={1} vAlign="center" wrap="wrap">
           <Text type="supporting">Check: {x.rule}</Text>
@@ -244,11 +262,29 @@ export function FactoryProgress({ factory, busy }) {
       {factory.error && <Text type="supporting" color="error">{factory.error}</Text>}
       <HStack gap={1} wrap="wrap">
         {asksCard(run) && !run.stopped && run.state !== 'done' && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
-        {run.state === 'running' && <Button label="Pause" variant="secondary" size="sm" onClick={to('pause')} />}
+        {canPause(run) && <Button label="Pause" variant="secondary" size="sm" onClick={to('pause')} />}
         {run.why?.startsWith('Retrying: ') && <Button label="Retry now" variant="secondary" size="sm" onClick={to('retry')} />}
         {run.state === 'paused' && <Button label="Resume" variant="secondary" size="sm" onClick={to('resume')} />}
         {!run.stopped && run.state !== 'done' && <Button label="Stop" variant="destructive" size="sm" onClick={to('stop')} />}
       </HStack>
     </VStack>
+  )
+}
+
+/** A goal another program proposed, in full, with the two answers to it. Nothing runs until Plan is pressed. */
+export function ProposedGoal({ factory }) {
+  const { proposed, planProposed, act } = factory
+  if (!proposed) return null
+  return (
+    <section role="group" aria-label="Proposed Factory goal" className="fl-question">
+      <VStack gap={1} hAlign="stretch">
+        <Text weight="semibold">Another program proposes a goal for {proposed.mode === 'co' ? 'Co-Factory' : 'Auto-Factory'}</Text>
+        <Text>{proposed.goal}</Text>
+        <HStack gap={1} wrap="wrap">
+          <Button label="Plan it" size="sm" variant="primary" onClick={planProposed} />
+          <Button label="Dismiss" size="sm" variant="secondary" onClick={() => act(proposed.id, 'stop')} />
+        </HStack>
+      </VStack>
+    </section>
   )
 }

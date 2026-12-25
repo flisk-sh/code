@@ -1,6 +1,6 @@
 # ADR-125: The person's own Claude Code runs as the agent, behind Flisk Code's approvals
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-06
 
 ## Context

@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   UndoRefused,
+  allEntries,
   appendDecision,
   beginWrite,
   canonical,
+  compactTask,
   endWrite,
   journaledWrite,
   payloadSha256,
+  preBytes,
   setAsideIn,
+  sweepBlobs,
   readDecisions,
   recover,
   undo,
@@ -58,7 +62,7 @@ test('the pre-image is journaled before the target changes', () => {
   writeFileSync(path, 'before')
   const entry = beginWrite(app, 'task:3', path, 'after')
   expect(entry.preHash).not.toBeNull()
-  expect(Buffer.from(entry.preImage, 'base64').toString()).toBe('before')
+  expect(String(preBytes(app, entry))).toBe('before')
   writeAtomic(path, 'after')
   endWrite(app, 'task:3')
   undo(app, 'task:3')
@@ -163,7 +167,7 @@ test('200 random write and edit calls over four files undo byte-identical', () =
     if (original[i] === null) expect(existsSync(p)).toBe(false)
     else expect(readFileSync(p).equals(original[i] as Buffer)).toBe(true)
   })
-  expect(readdirSync(join(app, 'journal'))).toEqual([])
+  expect(readdirSync(join(app, 'journal'))).toEqual(['blobs'])
 }, 15_000)
 
 function readBytesOrEmpty(path: string): Buffer {
@@ -343,3 +347,64 @@ test('decision log: two processes that append at the same time keep one chain (A
   expect(await Promise.all(runs.map((r) => r.exited))).toEqual([0, 0, 0])
   expect(readDecisions(app).length).toBe(180)
 }, 20_000)
+
+const blobsOf = (app: string) => readdirSync(join(app, 'journal', 'blobs'))
+
+test('the same content is stored once, and removed when no write names it (ADR-178)', () => {
+  const { app, file } = setup()
+  const path = file('a.txt')
+  writeFileSync(path, 'A')
+  ;['B', 'A', 'B', 'A', 'B'].forEach((v, i) => journaledWrite(app, `t:${i}`, path, v))
+  expect(blobsOf(app).length).toBe(2)
+  for (const i of [4, 3, 2, 1, 0]) undo(app, `t:${i}`)
+  expect(readFileSync(path, 'utf8')).toBe('A')
+  sweepBlobs(app)
+  expect(blobsOf(app).length).toBe(2) // new ones stay: another window may be about to name them
+  sweepBlobs(app, 0)
+  expect(blobsOf(app)).toEqual([])
+})
+
+test('an entry with its content inside, from an older version, can still be undone', () => {
+  const { app, file } = setup()
+  const path = file('old.txt')
+  journaledWrite(app, 't:1', path, 'new')
+  const { e, file: at } = allEntries(app)[0]!
+  const h = (v: string) => new Bun.CryptoHasher('sha256').update(v).digest('hex')
+  writeFileSync(at, JSON.stringify({ key: 't:1', path, preHash: h('was'), preImage: Buffer.from('was').toString('base64'), postHash: e.postHash, intendedHash: e.intendedHash, seq: 3 }))
+  undo(app, 't:1')
+  expect(readFileSync(path, 'utf8')).toBe('was')
+})
+
+test('a write reads no earlier entry, and two windows on one folder do not hand out the same number (#298)', async () => {
+  const { app, file } = setup()
+  journaledWrite(app, 't:1', file('a.txt'), '1')
+  const first = allEntries(app)[0]!
+  writeFileSync(first.file, 'not json')
+  journaledWrite(app, 't:2', file('b.txt'), '2')
+  expect(readFileSync(first.file, 'utf8')).toBe('not json') // reading it would have set it aside
+  rmSync(first.file)
+  const code = `import { journaledWrite } from ${JSON.stringify(join(import.meta.dir, 'journal.ts'))}; journaledWrite(${JSON.stringify(app)}, 't:3', ${JSON.stringify(file('c.txt'))}, '3')`
+  expect(await Bun.spawn(['bun', '-e', code]).exited).toBe(0)
+  journaledWrite(app, 't:4', file('d.txt'), '4')
+  expect(allEntries(app).sort((a, b) => a.e.seq! - b.e.seq!).map((s) => s.e.key)).toEqual(['t:2', 't:3', 't:4'])
+}, 15_000)
+
+test('compactTask keeps a task under its limit and the first content of every file (#297)', () => {
+  const { app, file } = setup()
+  const big = file('big.bin')
+  const small = file('small.txt')
+  const content = (i: number) => Buffer.alloc(20_000, i)
+  writeFileSync(big, content(0))
+  for (let i = 1; i <= 100; i++) journaledWrite(app, `t:${i}`, big, content(i))
+  journaledWrite(app, 't:s', small, 'x')
+  journaledWrite(app, 'other:1', file('o.txt'), 'x')
+  expect(compactTask(app, 't', 200_000)).toBeLessThanOrEqual(200_000)
+  const disk = blobsOf(app).length * 20_000
+  expect(disk).toBeLessThanOrEqual(200_000)
+  const left = allEntries(app).filter((s) => s.e.path === big).map((s) => s.e).sort((a, b) => a.seq! - b.seq!)
+  expect(preBytes(app, left[0]!)!.equals(content(0))).toBe(true)
+  expect(left.at(-1)!.key).toBe('t:100')
+  for (const e of left.reverse()) undo(app, e.key)
+  expect(readFileSync(big).equals(content(0))).toBe(true)
+  expect(allEntries(app).map((s) => s.e.key).sort()).toEqual(['other:1', 't:s'])
+})

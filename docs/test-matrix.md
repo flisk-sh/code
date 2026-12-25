@@ -37,7 +37,7 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Babysit in the mode picker after Autopilot; the watch-length select shows on hover and when chosen | `[ ]` |
 | Choosing Babysit asks the Autopilot confirmation, then lists the task's open PRs as planned checks; nothing runs before Start | `[ ]` |
 | First check at opened + 3 min; a failed check starts a fix turn in the PR's own task, which pushes to the PR branch | `[x]` real claude 2.1.332 on flisk-sh/code#198, 2026-12-12, fix turn in Co-pilot with the owner approving each card; CI green, watch "green" |
-| An open review comment is fixed or answered, replied to and resolved; a merge conflict is merged, not rebased | `[ ]` |
+| An open review comment is fixed or answered and replied to, and resolved only when bots alone wrote it; a merge conflict is merged, not rebased | `[ ]` |
 | The same problem on the same commit shows "needs you" instead of a second fix turn | `[ ]` |
 | Green, merged or closed ends the watch; nothing is ever merged by Babysit | `[ ]` |
 | The Schedules page lists the Babysit watches | `[x]` browser with demo watches, 2026-12-12 |
@@ -63,6 +63,11 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | One click on an option of a single chat question sends it as your message; with several, "Send answer" sends one message | `[ ]` |
 | The chat card is gone once you send any message, and while the task runs a turn | `[ ]` |
 | A Factory planning task never shows a "Question" card from its plan block | `[ ]` |
+| On a plan card, Ask for changes with a text gives a new card that shows what changed; Do not start stops the run | `[ ]` |
+| Pause while a plan waits, then Resume: the card is back | `[ ]` |
+| An item that needs you can be dropped (the text names what falls with it) or done again on a new pull request | `[ ]` |
+| A goal proposed by another program shows in full above the box in every mode, with Plan it and Dismiss | `[ ]` |
+| After a run ends its worktrees are gone from `git worktree list`, and kept branches are named in the Progress list | `[ ]` |
 
 ## Terminal, any model
 

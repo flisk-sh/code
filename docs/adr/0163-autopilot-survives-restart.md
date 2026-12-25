@@ -18,4 +18,4 @@ ADR-126 forgot the Autopilot confirmation and every task's mode at each launch, 
 
 - A process or page that can write the file can turn Autopilot on at the next start (see known-limits). Deleting the file turns the confirmation off again.
 - A task left in Autopilot runs without asking after a restart, including a turn that goes on.
-- There is still no control to withdraw the confirmation in the app: switch tasks to Co-pilot, or delete the file.
+- Amended 2026-12-25: Settings, Profile has **Turn off Autopilot**. It deletes the file and moves every task to Co-pilot at once, also one that is working. It needs no card, because it only makes the app ask more. When an earlier launch left Autopilot on, the first screen says so, with the date and the same button.

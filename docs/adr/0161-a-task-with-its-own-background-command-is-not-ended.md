@@ -1,6 +1,6 @@
 # ADR-161: A task whose own background command is still running is not ended after the follow-up window
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Builds on:** ADR-160 (a turn that stops for the machine is shown as stopped with a reason).
 

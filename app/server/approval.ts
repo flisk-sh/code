@@ -10,12 +10,17 @@ export const CARD_MAX_CHARS = 100_000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 export type Switch = 'off' | 'pending' | 'on'
 
+/** One decided card, for the decision log. `expired`: nobody answered in time. `withdrawn`: the asker gave up. */
+export interface Decision { approvalId: string; payloadSha256: string; decision: 'approved' | 'denied' | 'expired' | 'withdrawn'; always?: true; payload: unknown }
+
 export interface ApprovalOpts {
   port: number; secret: string; now?: () => number; ttlMs?: number
   /** Claude (this computer) was left on by the person, and what to do when they turn it on here (ADR-125). */
   aiLogin?: boolean; onAiLogin?: () => void
   /** Autopilot was left confirmed by the person, and what to do when they confirm it here (ADR-163). */
   autopilot?: boolean; onAutopilot?: () => void
+  /** Hears each card's end exactly once (ADR-118). When it throws, an approval is refused and the card stays open. */
+  onDecision?: (d: Decision) => void
 }
 interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; task?: string; note?: string; always?: boolean }
 /** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
@@ -100,7 +105,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   // Drop records once they have been expired for one more TTL. Decided records keep their 409 until then.
   function sweep(): void {
     const t = now()
-    for (const [id, r] of records) if (t >= r.expiresAt + ttlMs) records.delete(id)
+    for (const [id, r] of records) if (t >= r.expiresAt + ttlMs) { status(id); records.delete(id) }
   }
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
@@ -113,16 +118,27 @@ export function startApprovalServer(opts: ApprovalOpts) {
     return { approvalId, payloadSha256 }
   }
 
+  // Nothing runs on an end that is not an approval, so a log that cannot be written does not keep such a card open.
+  function end(id: string, r: Entry, decision: 'denied' | 'expired' | 'withdrawn'): void {
+    r.state = decision === 'denied' ? 'denied' : 'expired'
+    try {
+      tell(id, r, decision)
+    } catch (e) {
+      console.error(`the decision log could not be written: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  const tell = (id: string, r: Entry, decision: Decision['decision']) => opts.onDecision?.({ approvalId: id, payloadSha256: r.payloadSha256, decision, ...(decision === 'approved' && r.always ? { always: true } : {}), payload: r.payload })
+
   function status(id: string): Status {
     const r = records.get(id)
     if (!r) return 'unknown'
-    if (r.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
+    if (r.state === 'pending' && now() >= r.expiresAt) end(id, r, 'expired')
     return r.state
   }
 
   // The asker gave up (stopped run, hook timeout): the card can no longer be decided.
   function cancel(id: string): void {
-    if (status(id) === 'pending') records.get(id)!.state = 'expired'
+    if (status(id) === 'pending') end(id, records.get(id)!, 'withdrawn')
   }
 
   // Settings the main origin may only ask for: Autopilot (ADR-126, remembered by ADR-163) and Claude (this
@@ -182,7 +198,12 @@ export function startApprovalServer(opts: ApprovalOpts) {
       if (typeof body.note !== 'string' || body.note.length > NOTE_MAX_CHARS) return json({ error: `note must be text of at most ${NOTE_MAX_CHARS} characters` }, 400)
       r.note = body.note.trim() || undefined
     }
-    r.state = want
+    if (want === 'denied') end(body.approvalId, r, 'denied')
+    else {
+      // Written first: an approval that is not in the log starts nothing.
+      try { tell(body.approvalId, r, 'approved') } catch { r.always = undefined; return json({ error: 'The decision log could not be written, so nothing was approved. Check the disk, then try again.' }, 500) }
+      r.state = 'approved'
+    }
     if (want === 'approved') for (const turnOn of asked) turnOn(body.approvalId)
     return json({ ok: true, decision: want })
   }
@@ -226,6 +247,7 @@ export function startApprovals(opts: ApprovalOpts) {
     cancel: s.cancel,
     autopilot: s.autopilot.state,
     requestAutopilot: s.autopilot.request,
+    withdrawAutopilot: s.autopilot.off,
     aiLogin: s.aiLogin,
     extra: s.extra,
     open: (payload: unknown, exact?: boolean, task?: string): string => s.mint(payload, exact, task).approvalId,

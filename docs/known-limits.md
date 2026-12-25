@@ -82,7 +82,7 @@ In Autopilot:
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
-- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
+- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. The first screen says that it is on and since when, and Settings, Profile turns it off for every task. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
 - **The one exception:** Claude's own WebFetch and WebSearch still ask. `web_fetch`, the tool of every other model, does not.
 - **Stop** works for every model. For a hosted model it aborts the request in flight and kills a running command; another tool call already running, such as `web_fetch`, ends on its own. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 
@@ -95,6 +95,8 @@ A task keeps the provider and model it had at its first message; switching the a
 ### Undo scope
 
 Undo covers file writes that the journal recorded for a task. It does not reverse shell commands, web fetches, or changes made outside the agent. A file edited by hand since the write is skipped and listed with the reason, and the other files are still restored (`partial`, HTTP 200). When no file can be restored it refuses with `409` and the same list.
+
+Undo history has limits (ADR-178): 200 MB per task and 1 GB in all. A task over its limit has older steps of a file merged, so that turn can no longer be undone on its own, but the whole file can. The first content of every file and the history of tasks that are not archived are always kept, so many large files can go over these limits. The history of an archived task goes after 14 days, or sooner above 1 GB, and Undo then names the files it cannot bring back.
 
 ### Git
 

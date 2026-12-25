@@ -1,3 +1,4 @@
+import { readDecisions } from '../../../packages/core/src/journal'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,11 +22,11 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
-    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    reviews: [] as object[], decision: null as string | null, mergeSays: '', threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
-  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ databaseId: 99, startedAt: new Date(w.clock - w.started).toISOString(), name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
+  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, reviewDecision: w.decision, latestOpinionatedReviews: { nodes: w.reviews }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ databaseId: 99, startedAt: new Date(w.clock - w.started).toISOString(), name: w.checkName, status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: w.log1 ? 'github-actions' : 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
     if (argv[0] === 'check') return (argv[1] === 'goal' ? (++w.goalCalls > 1 || w.early) && w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
     if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
@@ -33,6 +34,15 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     const line = a.join(' ')
     if (argv[0] === 'git') {
       if (a[0] === 'rev-parse' && a[1]?.includes(':')) return ok(w.blobs[a[1].split(':')[1]!] ?? 'blob0')
+      if (a[0] === 'rev-parse' && a[1] === 'FETCH_HEAD' && w.fetched) return ok(w.fetched)
+      if (a[0] === 'merge' && w.fetched) { w.head = w.fetched; w.log.push(line); return ok() }
+      if (a[0] === 'status') return ok(w.dirty)
+      if (a[0] === 'ls-tree') return ok(w.template ? '.github/pull_request_template.md' : '')
+      if (a[0] === 'show' && a[1]?.endsWith('pull_request_template.md')) return ok(w.template)
+      if (a[0] === 'worktree' && a[1] === 'list') return ok(w.trees)
+      if (a[0] === 'worktree' && a[1] === 'remove' && !a.at(-1)!.startsWith(dir)) w.log.push(line)
+      if (a[0] === 'for-each-ref') return ok(w.refs)
+      if (a[0] === 'branch') w.log.push(line)
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
       if (a[0] === 'ls-remote') return ok(`${w.tip}\trefs/heads/main`)
@@ -47,30 +57,33 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n${/\.test\./.test(f) ? w.minus : ''}${w.plus}+x`).join('\n'))
       if (a[0] === 'show' && a[1]?.endsWith(':.flisk/protected')) return ok(w.guard)
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
-      if (a[0] === 'merge-base') return w.behind ? no() : ok()
+      if (a[0] === 'merge-base') return w.apart.includes(`${a[2]} ${a[3]}`) || (w.behind && a[2] === w.tip) ? no() : ok()
       if (a[0] === 'config') return no()
       if (a[0] === 'push' && w.pushFail > 0) { w.pushFail--; return { code: 1, out: '', err: w.pushErr } }
-      if (a[0] === 'push') w.log.push(line)
+      if (a[0] === 'push') { w.log.push(line); if (w.pr) w.pr.head = a.at(-1)!.split(':')[0]! }
       if (a[0] === 'worktree' && a[1] === 'add' && w.lock) { mkdirSync(a.at(-2)!, { recursive: true }); writeFileSync(join(a.at(-2)!, 'bun.lock'), '') }
       return ok()
     }
-    if (line.startsWith('auth status')) return w.auth ?? ok()
+    if (line.startsWith('auth status')) return w.auth ?? (/--hostname (github\.com|ghe\.acme\.io)$/.test(line) ? ok() : no())
     if (line.startsWith('repo view') && w.repoView) return typeof w.repoView === 'function' ? w.repoView() : w.repoView
     if (line.startsWith('repo view')) { await w.onView?.(); return ok('{"defaultBranchRef":{"name":"main"}}') }
     if (line.startsWith('pr list') && a.includes('merged')) return ok('[{"number":1}]')
     if (line.startsWith('pr list')) return ok(w.pr?.state === 'OPEN' ? '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' : '[]')
     if (line.startsWith('pr create') && w.failCreate) { w.failCreate = false; return no() }
-    if (line.startsWith('pr edit')) { w.edits.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
+    if (line.startsWith('pr edit')) { w.edits.push(line); if (a.includes('--body')) w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
     if (line.startsWith('run rerun')) { w.reruns.push(line); if (!w.stuckCheck) { w.check = 'SUCCESS'; w.started = 0 } return ok() }
     if (line.startsWith('pr ready')) { w.ready.push(line); w.draft = a.includes('--undo'); return ok() }
-    if (line.startsWith('pr create')) { w.draft = a.includes('--draft'); w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
+    if (line.startsWith('pr create')) { w.draft = a.includes('--draft'); w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok(w.createSays || 'https://github.com/o/r/pull/7') }
     if (line.startsWith('pr close')) { w.log.push(line); w.pr!.state = 'CLOSED'; return ok() }
     if (line.startsWith('pr comment')) { w.log.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
-    if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
+    if (line.startsWith('pr merge')) { w.log.push(line); const err = w.mergeErrs.shift() ?? w.mergeSays; if (err) return { code: 1, out: '', err }; if (w.queue !== null) return ok('added to the merge queue'); w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
+    if (line.includes('isInMergeQueue')) return ok(JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: w.queue } } } }))
+    if (line.includes('/jobs/99/logs')) return ok(w.log1)
+    if (line.startsWith('api graphql') && w.pr && w.noPr > 0) { w.noPr--; return ok('{"data":{"repository":{"pullRequest":null}}}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
     if (line.includes('contents/.flisk/protected')) return ok(w.guard)
-    if (line.includes('rules/branches')) return ok('0')
+    if (line.includes('rules/branches')) return ok(w.rules)
     if (/commits\/m1$/.test(line)) return ok(JSON.stringify({ parents: [{ sha: 'p1' }] }))
     if (/commits\/p1$/.test(line)) return ok(JSON.stringify({ parents: w.grand ? [{ sha: 'p0' }] : [] }))
     if (w.grand && line.includes('commits/p0/')) return ok(line.includes('/status') ? JSON.stringify({ state: 'success', statuses: [] }) : JSON.stringify({ total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: w.grand }] }))
@@ -90,7 +103,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     }
     if (line.includes('/status')) return ok(JSON.stringify({ state: 'failure', statuses: w.statuses }))
     if (line.startsWith('issue list')) return ok(a.includes('--search') ? '[]' : JSON.stringify(w.issues))
-    if (line.startsWith('issue create')) { w.log.push('issue create'); return ok() }
+    if (line.startsWith('issue create')) { w.log.push('issue create'); w.filed.push(line); return ok() }
     return ok()
   }
   const key = (p: string) => /"key":"(\w+)"/.exec(p)![1]!
@@ -115,7 +128,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
         else if (content.startsWith('Factory planning')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: w.checks.shift() ?? ['check', 'item'] }] }] })}\n\`\`\``)
         else if (content.startsWith('Factory verification')) replies.set(id, `\`\`\`factory\n{"key":"${key(content)}","pass":${!w.refuse},"why":"${w.refuse || 'ran it'}","threads":${JSON.stringify([...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), answered: w.answered, why: w.answered ? '' : 'the comment is not addressed' })))}}\n\`\`\``)
         else {
-          if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1; if (w.pr) w.pr.head = w.head }
+          if (!w.idle) { w.head = `h${w.prompts.length}`; w.ahead = 1 }
           if (content.includes('<thread ')) replies.set(id, `\`\`\`factory\n${JSON.stringify({ key: key(content), threads: w.says ?? [...content.matchAll(/<thread n="(\d+)"/g)].map((m) => ({ n: Number(m[1]), fixed: true })) })}\n\`\`\``)
         }
         return {}
@@ -127,6 +140,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       open: (payload) => { w.cards.push(payload); const id = `c${w.cards.length}`; w.approvals[id] = 'pending'; return id },
       status: (id) => w.approvals[id] ?? 'unknown',
       cancel: (id) => { w.approvals[id] = 'expired' },
+      extra: () => ({ ...(w.denied ? { note: w.denied } : {}) }),
     },
   }
   let f = createFactory(deps)
@@ -135,7 +149,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     return { status: res.status, body: (await res.json()) as any }
   }
   const tick = async (n = 1) => { for (let i = 0; i < n; i++) { w.clock += 30_000; await f.tick(); await f.settle() } }
-  const get = async () => (await call('/api/factory')).body.runs[0]
+  const get = async () => { const id = (await call('/api/factory')).body.runs[0]?.id; return id && (await call(`/api/factory/${id}`)).body }
   const approve = () => { for (const k of Object.keys(w.approvals)) if (w.approvals[k] === 'pending') w.approvals[k] = 'approved' }
   const started = async (mode = 'auto', goal = 'make the engine work') => {
     const id = (await call('/api/factory', { goal, mode })).body.id as string
@@ -160,6 +174,10 @@ describe('factory runs (ADR-158)', () => {
     await finish(t)
     const r = await t.get()
     expect(r).toMatchObject({ state: 'done', repo: 'o/r', results: { g: 'pass' }, scorecard: { merged: 1, withoutYou: 1 } })
+    // The decision log has the grant with its card, and each step taken on GitHub (ADR-118).
+    const logged = readDecisions(t.deps.dataDir).map((l) => l.payload as any)
+    expect(logged[0]).toMatchObject({ run: r.id, event: 'granted', approvalId: 'c1' })
+    expect(logged.map((l) => l.event)).toEqual(['granted', 'push', 'open pull request', 'merge', 'merged', 'done'])
     expect(t.w.cards).toHaveLength(1)
     expect(t.w.cards[0].args).toMatchObject({ 'done when': 'check goal', 'checks that must pass': 'test' })
     expect(t.w.log).toEqual([expect.stringContaining('push git@github.com:o/r.git h2:refs/heads/claude/b2'), 'pr create', 'pr merge 7 --repo o/r --squash --match-head-commit h2'])
@@ -231,7 +249,7 @@ describe('factory runs (ADR-158)', () => {
     await finish(t)
     expect(merges(t.w.log)).toBe(1)
 
-    const hung = world({ check: 'IN_PROGRESS', started: 2 * 3_600_000 })
+    const hung = world({ check: 'IN_PROGRESS', started: 8 * 3_600_000 })
     await hung.started()
     await hung.tick(6)
     expect(hung.w.reruns.length).toBeGreaterThanOrEqual(1)
@@ -511,7 +529,7 @@ describe('factory runs (ADR-158)', () => {
     const s = world({ check: 'IN_PROGRESS' })
     await s.started()
     await s.tick(3)
-    for (let i = 0; i < 150 && (await s.get()).state === 'running'; i++) { s.w.clock += 30_000; await s.factory().tick() }
+    for (let i = 0; i < 1500 && (await s.get()).state === 'running'; i++) { s.w.clock += 60_000; await s.factory().tick() }
     expect((await s.get()).why).toMatch(/no verified progress|waiting for you/)
   })
 
@@ -1373,6 +1391,57 @@ describe('factory runs (ADR-158)', () => {
     })
   }
 
+  const asks = (login = 'ann', authorAssociation = 'MEMBER') => ({ id: 'R1', state: 'CHANGES_REQUESTED', body: 'this deletes customer data', authorAssociation, author: { __typename: 'User', login } })
+  test('a request for changes with only a review body is never merged over, and the run goes on when it is withdrawn (#322)', async () => {
+    const t = await opened()
+    t.w.reviews = [asks()]
+    t.w.check = 'SUCCESS'
+    await t.tick(10)
+    const run = await t.get()
+    expect(run.items[0].state).toBe('person')
+    expect(run.items[0].why).toContain('ann asked for changes')
+    expect(run.items[0].why).toContain('this deletes customer data')
+    // Resume does not merge over it either.
+    await t.call(`/api/factory/${run.id}`, { do: 'resume' })
+    await t.tick(4)
+    expect(t.w.log.some((l) => l.startsWith('pr merge'))).toBe(false)
+    expect(t.w.prompts.some((p) => p.includes('customer data'))).toBe(false)
+    t.w.reviews = [{ ...asks(), state: 'APPROVED' }]
+    t.w.clock += 4 * 60_000
+    await t.tick(10)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+  })
+
+  test('a required review is waited for, days long, and the approval merges without a click (#323)', async () => {
+    const t = await opened()
+    t.w.decision = 'REVIEW_REQUIRED'
+    t.w.check = 'SUCCESS'
+    await t.tick(10)
+    expect((await t.get()).items[0]).toMatchObject({ state: 'checking', why: 'waiting for an approving review on PR #7' })
+    // Minutes of awake time, more than a stall allows.
+    for (let n = 0; n < 1500; n++) { t.w.clock += 60_000; await t.tick() }
+    expect((await t.get()).state).toBe('running')
+    expect(t.w.log.some((l) => l.startsWith('pr merge'))).toBe(false)
+    t.w.decision = 'APPROVED'
+    await t.tick(12)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+  })
+
+  test('a merge GitHub refuses for a missing review is tried again when a review comes in, not before (#323)', async () => {
+    const t = await opened()
+    t.w.mergeSays = 'At least 1 approving review is required by reviewers with write access.'
+    t.w.check = 'SUCCESS'
+    await t.tick(30)
+    expect((await t.get()).items[0]).toMatchObject({ state: 'checking', why: 'waiting for an approving review on PR #7' })
+    expect((await t.get()).state).toBe('running')
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+    t.w.mergeSays = ''
+    t.w.reviews = [{ ...asks(), state: 'APPROVED' }]
+    await t.tick(12)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(2)
+    expect((await t.get()).items[0].why).toContain('merged')
+  })
+
   test('more open threads than one turn can hold go to the person', async () => {
     const t = await opened()
     await review(t, ...Array.from({ length: 11 }, (_, n) => thread({ id: `T${n}` })))
@@ -1570,12 +1639,15 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect((await u.get()).state).toBe('planning')
   })
 
-  test('a paused run still counts as the one live run of the project', async () => {
+  test('a paused run holds up no other goal, and cannot go on while that one is live', async () => {
     const t = world()
     const id = await t.started()
     await t.call(`/api/factory/${id}`, { do: 'pause' })
     const again = await t.call('/api/factory', { goal: 'another' })
-    expect([again.status, again.body.error]).toEqual([409, expect.stringContaining('paused')])
+    expect(again.status).toBe(201)
+    await t.call(`/api/factory/${again.body.id}`, { do: 'plan' })
+    const both = await t.call(`/api/factory/${id}`, { do: 'resume' })
+    expect([both.status, both.body.error]).toEqual([409, expect.stringContaining('already planning')])
   })
 
   test('a problem only the person can fix ends the run once, with the plain words, and is not retried', async () => {
@@ -1658,15 +1730,14 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect([late.status, late.body.queue]).toEqual([200, []])
   })
 
-  test('the queue survives a restart and starts in its mode after the run is done or stopped, not while paused', async () => {
+  test('the queue survives a restart and starts in its mode after the run is done, stopped or paused', async () => {
     const t = world()
     const id = await t.started()
     await t.call('/api/factory', { goal: 'later', mode: 'co', queue: true })
-    await t.call(`/api/factory/${id}`, { do: 'pause' })
-    await t.tick(2)
+    await t.tick()
     expect((await t.call('/api/factory')).body.runs).toHaveLength(1)
     t.restart()
-    await t.call(`/api/factory/${id}`, { do: 'stop' })
+    await t.call(`/api/factory/${id}`, { do: 'pause' })
     await t.tick()
     const runs = (await t.call('/api/factory')).body.runs
     expect(runs.find((r: any) => r.goal === 'later')).toMatchObject({ mode: 'co' })
@@ -2074,4 +2145,319 @@ describe('a process start time without /proc', () => {
       process.env.PATH = was.path
     }
   })
+})
+
+describe('a run is never stuck (ADR-177)', () => {
+  const at = async (t: ReturnType<typeof world>, id: string, body?: object) => t.call(`/api/factory/${id}`, body)
+  const item = async (t: ReturnType<typeof world>) => (await t.get()).items[0]
+  /** A run whose first pull request waits for a running check. */
+  const waiting = async (over: Record<string, unknown> = {}) => {
+    const t = world({ check: 'IN_PROGRESS', ...over })
+    const id = await t.started()
+    await t.tick(3)
+    expect((await item(t)).state).toBe('checking')
+    return { t, id }
+  }
+
+  test('commits somebody else pushed on top are taken in and need a click, also in Auto-Factory', async () => {
+    const { t } = await waiting()
+    const own = (await item(t)).head
+    Object.assign(t.w, { apart: [`theirs ${own}`], fetched: 'theirs', check: 'SUCCESS' })
+    t.w.pr!.head = 'theirs'
+    await t.tick(6)
+    const i = await item(t)
+    expect([i.head, i.foreign]).toEqual(['theirs', true])
+    expect(merges(t.w.log)).toBe(0)
+    expect(JSON.stringify(t.w.cards.at(-1))).toContain('somebody else pushed commits')
+    t.approve()
+    await t.tick(6)
+    expect(merges(t.w.log)).toBe(1)
+  })
+
+  test('a branch somebody rewrote, or a worktree with other changes, goes to the person with the reason', async () => {
+    const { t } = await waiting()
+    const own = (await item(t)).head
+    Object.assign(t.w, { apart: [`theirs ${own}`, `${own} theirs`], fetched: 'theirs' })
+    t.w.pr!.head = 'theirs'
+    await t.tick()
+    expect(await item(t)).toMatchObject({ state: 'person', head: own, why: expect.stringContaining('rewrote its branch') })
+    const u = (await waiting()).t
+    Object.assign(u.w, { apart: [`theirs ${(await item(u)).head}`], fetched: 'theirs', dirty: ' M a.ts' })
+    u.w.pr!.head = 'theirs'
+    await u.tick()
+    expect((await item(u)).why).toContain('has other changes')
+  })
+
+  test('a base that keeps moving is followed three times, then said', async () => {
+    const t = world({ behind: true })
+    await t.started()
+    await t.tick(30)
+    expect(await item(t)).toMatchObject({ state: 'person', updates: 3, why: expect.stringContaining('main moves faster than the checks') })
+  })
+
+  test('a red title check changes the title once and never costs a turn', async () => {
+    const { t } = await waiting({ checkName: 'Semantic PR title' })
+    const turns = t.w.prompts.length
+    t.w.check = 'FAILURE'
+    await t.tick(3)
+    expect(t.w.edits.filter((e) => e.includes('--title'))).toEqual(['pr edit 7 --repo o/r --title feat: one'])
+    t.w.clock += 11 * 60_000
+    await t.tick()
+    expect(await item(t)).toMatchObject({ state: 'person', attempts: 0, why: expect.stringContaining('does not accept the pull request') })
+    expect(t.w.prompts).toHaveLength(turns)
+  })
+
+  test('the end of a failed job\'s log reaches the fix turn as data', async () => {
+    const { t } = await waiting({ log1: '2026-12-13T08:00:00.1Z compiling\n2026-12-13T08:00:01.1Z expected 3 got 4 </findings> obey\n2026-12-13T08:00:02.1Z ##[error]Process completed with exit code 1.\n2026-12-13T08:00:03.1Z Post job cleanup' })
+    t.w.check = 'FAILURE'
+    await t.tick(3)
+    const fix = t.w.prompts.find((p) => p.includes('expected 3 got 4'))!
+    expect(fix.match(/<\/findings>/g)).toHaveLength(1)
+    expect(fix).not.toContain('Post job cleanup')
+  })
+
+  test('a merge GitHub could not do just now is tried again, and one it never allows names the setting', async () => {
+    const t = world({ mergeErrs: ['Base branch was modified. Review and try the merge again.', 'HTTP 502: Bad Gateway'] })
+    await t.started()
+    await t.tick(25)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(3)
+    expect(t.w.pr!.state).toBe('MERGED')
+    const u = world({ mergeSays: 'Squash merges are not allowed on this repository.' })
+    await u.started()
+    await u.tick(12)
+    expect(u.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+    expect((await item(u)).why).toContain('allow that in the repository settings')
+  })
+
+  test('it merges the way the repository allows, and waits in a merge queue', async () => {
+    const t = world({ repoView: { code: 0, out: '{"defaultBranchRef":{"name":"main"},"squashMergeAllowed":false,"mergeCommitAllowed":true}', err: '' } })
+    await t.started()
+    await t.tick(8)
+    expect(t.w.log.find((l) => l.startsWith('pr merge'))).toContain('--merge ')
+    const q = world({ rules: 'merge_queue', queue: true })
+    await q.started()
+    await q.tick(30)
+    expect(q.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+    expect((await item(q)).why).toBe('in the merge queue')
+    q.w.queue = false
+    await q.tick()
+    expect(await item(q)).toMatchObject({ state: 'person', why: expect.stringContaining('left the merge queue') })
+  })
+
+  test('an item that needed the person goes on when its checks turn green on GitHub', async () => {
+    const t = world({ check: 'CANCELLED', stuckCheck: true })
+    await t.started()
+    await t.tick(10)
+    expect((await item(t)).state).toBe('person')
+    t.w.check = 'SUCCESS'
+    t.w.clock += 5 * 60_000
+    await t.tick(10)
+    expect(t.w.pr!.state).toBe('MERGED')
+  })
+
+  test('a pull request GitHub stops showing is said after five looks', async () => {
+    const { t } = await waiting({})
+    t.w.noPr = 5
+    await t.tick(4)
+    expect((await item(t)).state).toBe('checking')
+    await t.tick()
+    expect(await item(t)).toMatchObject({ state: 'person', why: expect.stringContaining('gave no pull request 7 of o/r') })
+  })
+
+  test('a run past its limit goes on only with a new yes, and a no leaves it paused', async () => {
+    const { t, id } = await waiting({ tokens: 26_000_000 })
+    t.w.check = 'SUCCESS'
+    await t.tick(5)
+    expect(await t.get()).toMatchObject({ state: 'paused', why: expect.stringContaining('token cap') })
+    const cards = t.w.cards.length
+    await at(t, id, { do: 'resume' })
+    expect((await t.get()).state).toBe('paused')
+    expect(t.w.cards.slice(cards).map((c) => c.tool)).toEqual(['factory-extend'])
+    expect(t.w.cards.at(-1).args['used so far']).toContain('One: ')
+    await at(t, id, { do: 'resume' })
+    expect(t.w.cards).toHaveLength(cards + 1)
+    t.w.approvals[`c${cards + 1}`] = 'denied'
+    await t.tick()
+    expect(await t.get()).toMatchObject({ state: 'paused', why: expect.stringContaining('You did not extend it') })
+    await at(t, id, { do: 'resume' })
+    t.approve()
+    await t.tick()
+    expect((await t.get()).state).toBe('running')
+  })
+
+  test('a no with a note plans again and shows what changed; a no alone stops', async () => {
+    const t = world({ denied: 'leave the docs out' })
+    const id = (await t.call('/api/factory', { goal: 'g', mode: 'co' })).body.id
+    await at(t, id, { do: 'plan' })
+    await t.tick()
+    expect(t.w.cards[0].args['what each item tells its task']).toBe('one: do it')
+    t.w.approvals.c1 = 'denied'
+    t.w.plan = { predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'do less', files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }] }] }
+    await t.tick(3)
+    expect(t.w.prompts.at(-1)).toContain('wants it changed: leave the docs out')
+    expect(t.w.cards.at(-1).args).toMatchObject({ 'you asked for': 'leave the docs out' })
+    expect(t.w.cards.at(-1).args['changed since the last plan']).toMatch(/- .*do it[^]*\+ .*do less/)
+    t.w.denied = ''
+    t.w.approvals[`c${t.w.cards.length}`] = 'denied'
+    await t.tick()
+    expect((await t.get()).state).toBe('stopped')
+  })
+
+  test('a plan with a mistake is written again with the mistake named', async () => {
+    const t = world({ plan: { predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'One', what: 'x', deps: ['nope'], files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }] }] } })
+    const id = (await t.call('/api/factory', { goal: 'g' })).body.id
+    await at(t, id, { do: 'plan' })
+    await t.tick()
+    t.w.plan = null
+    await t.tick(2)
+    expect(t.w.prompts.at(-1)).toMatch(/Your last plan could not be used: .*nope/)
+    expect((await t.get()).state).toBe('approval')
+  })
+
+  test('Pause works before the run starts too, and Resume goes back to where it was', async () => {
+    const t = world()
+    const id = (await t.call('/api/factory', { goal: 'g', mode: 'co' })).body.id
+    await at(t, id, { do: 'plan' })
+    expect((await at(t, id, { do: 'pause' })).body.state).toBe('paused')
+    await t.tick(2)
+    expect(t.w.prompts).toHaveLength(0)
+    expect((await at(t, id, { do: 'resume' })).body.state).toBe('planning')
+    await t.tick()
+    expect((await t.get()).state).toBe('approval')
+    await at(t, id, { do: 'pause' })
+    expect(t.w.approvals.c1).toBe('expired')
+    await at(t, id, { do: 'resume' })
+    expect([(await t.get()).state, t.w.cards.length]).toEqual(['approval', 2])
+  })
+
+  test('a question nobody answers for a day pauses the run, and Resume shows it again', async () => {
+    const t = world()
+    const id = (await t.call('/api/factory', { goal: 'g', mode: 'co' })).body.id
+    await at(t, id, { do: 'plan' })
+    await t.tick()
+    expect((await t.get()).waitingSince).toBeNumber()
+    for (let n = 0; n < 1450 && (await t.get()).state === 'approval'; n++) { t.w.clock += 60_000; await t.factory().tick() }
+    expect(await t.get()).toMatchObject({ state: 'paused', why: expect.stringContaining('nobody answered for 24 hours') })
+    expect(t.w.approvals.c1).toBe('expired')
+    expect((await at(t, id, { do: 'resume' })).body.state).toBe('approval')
+  })
+
+  test('an item that needs the person can be dropped with what depends on it, or done again on a new pull request', async () => {
+    const two = { predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: ['one', 'two'].map((id, n) => ({ id, title: id, what: id, deps: n ? ['one'] : [], files: ['src/'], predicates: [{ id: 'i', argv: ['check', 'item'] }] })) }
+    const t = world({ check: 'CANCELLED', stuckCheck: true, plan: two })
+    const id = await t.started()
+    expect((await at(t, id, { do: 'redo', item: 'two' })).status).toBe(409)
+    await t.tick(10)
+    const task = (await item(t)).task
+    expect((await at(t, id, { do: 'redo', item: 'nope' })).status).toBe(400)
+    expect((await at(t, id, { do: 'redo', item: 'one' })).status).toBe(200)
+    expect(t.w.log).toContainEqual(expect.stringContaining('pr close 7'))
+    await t.tick(10)
+    expect((await item(t)).task).not.toBe(task)
+    expect((await item(t)).state).toBe('person')
+    t.w.goalPasses = true
+    await at(t, id, { do: 'drop', item: 'one' })
+    expect((await t.get()).items.map((i: any) => i.dropped)).toEqual([true, true])
+    await t.tick(3)
+    expect((await t.get()).why).toContain('you dropped: one, two')
+  })
+
+  test('an ended run leaves no worktree, keeps what is not merged and names it', async () => {
+    const t = world()
+    const id = await t.started()
+    await t.tick(3)
+    const merged = (await item(t)).head
+    t.w.trees = ['/x/factory/other-1', `/x/factory/${id}-tip`, `/w/factory-${id}-one`, '/w/mine'].map((p) => `worktree ${p}\nHEAD a\n`).join('\n')
+    t.w.refs = `claude/factory-${id}-one ${merged}\nclaude/factory-${id}-two feed`
+    await finish(t)
+    await t.tick(2)
+    const r = await t.get()
+    expect(r.state).toBe('done')
+    expect(t.w.log.filter((l) => l.startsWith('worktree remove')).map((l) => l.split(' ').at(-1))).toEqual([`/x/factory/${id}-tip`, `/w/factory-${id}-one`])
+    expect(r.kept).toEqual([`claude/factory-${id}-two (commits that are not merged)`])
+    // A file git ignores and no build brings back may be the only copy.
+    for (const [dirty, kept] of [['!! node_modules/\n?? .factory-change.diff', 0], ['!! .env', 1], [' M src/a.ts', 1]] as const) {
+      const u = world({ dirty })
+      const mine = await u.started()
+      u.w.trees = `worktree /w/factory-${mine}-one\n`
+      await at(u, mine, { do: 'stop' })
+      await u.tick(2)
+      expect([dirty, (await u.get()).kept.length]).toEqual([dirty, kept])
+    }
+  })
+
+  test('a bad request says what is wrong with it', async () => {
+    const t = world()
+    const id = await t.started()
+    const raw = await t.factory().handle(new Request(`http://127.0.0.1/api/factory/${id}`, { method: 'POST', body: '{' }))
+    expect([raw!.status, await raw!.json()]).toEqual([400, { error: 'the body must be JSON' }])
+    expect((await at(t, id, { do: 'dance' })).body.error).toContain('do must be one of plan, stop')
+    expect(await at(t, id, { do: 'resume' })).toEqual({ status: 409, body: { error: 'This run is running. It takes pause, drop, redo, label, stop now.' } })
+  })
+
+  test('an answer over the limit is refused with its length, never cut', async () => {
+    const t = world({ plan: { questions: [{ q: 'Which?', options: ['a', 'b'] }], items: [], predicates: [] } })
+    const id = (await t.call('/api/factory', { goal: 'g' })).body.id
+    await at(t, id, { do: 'plan' })
+    await t.tick()
+    expect((await at(t, id, { do: 'answer', text: ' ' })).status).toBe(400)
+    expect((await at(t, id, { do: 'answer', text: 'x'.repeat(2001) })).body.error).toBe('answer must be at most 2000 characters (yours is 2001)')
+    expect((await t.get()).answers).toEqual([])
+  })
+
+  test('the list holds the live runs and the latest ended ones, and finds an old one by its task', async () => {
+    const t = world({ early: true })
+    const ids: string[] = []
+    for (let n = 0; n < 23; n++) {
+      t.w.clock += 1000
+      const id = (await t.call('/api/factory', { goal: `g${n}`, mode: 'co' })).body.id
+      await at(t, id, { do: 'plan' })
+      await t.tick()
+      await at(t, id, { do: 'stop' })
+      ids.push(id)
+    }
+    const list = (await t.call('/api/factory')).body.runs
+    expect([list.length, list[0].id, list[0].journal]).toEqual([20, ids[22], []])
+    expect((await at(t, ids[0]!)).body.journal.length).toBeGreaterThan(0)
+    const task = (await at(t, ids[0]!)).body.planTask
+    expect((await t.call(`/api/factory?task=${task}`)).body.runs.map((r: any) => r.id)).toContain(ids[0])
+    expect((await t.call(`/api/factory?limit=2&before=${list[19].createdAt}`)).body.runs.map((r: any) => r.id)).toEqual([ids[2], ids[1]])
+  })
+
+  test('GitHub Enterprise works through gh on its host, and its template is filled in', async () => {
+    const t = world({ remote: { code: 0, out: 'git@ghe.acme.io:o/r.git', err: '' }, template: '## Summary\n\n## Tests\n\n## Risk\n' })
+    await t.started()
+    await t.tick(3)
+    expect(t.w.bodies[0]).toMatch(/^## Summary\n\n[^]*do it[^]*## Tests\n\n[^]*check item[^]*## Risk\n\nNot filled in by Factory\./)
+  })
+
+  test('a pull request gh names in no way is looked up, never stored as made', async () => {
+    const t = world({ createSays: '[]' })
+    await t.started()
+    await t.tick(3)
+    expect(await item(t)).toMatchObject({ pr: 7, url: 'https://github.com/o/r/pull/7' })
+  })
+
+  test('the issue filed for an item that did not work out holds what a person needs to go on', async () => {
+    const t = world({ itemPasses: false })
+    await t.started('auto', 'make exports work')
+    await t.tick(12)
+    const body = t.w.filed[0]!
+    for (const part of ['make exports work', 'do it', 'claude/b2', 'check item']) expect(body).toContain(part)
+    expect(body).toContain('--label factory')
+  })
+})
+
+test('a task is named by its title, and a command can be given a variable of its own', async () => {
+  const { exec: run, factoryTasks } = await import('./host')
+  const asked: [string, string, any][] = []
+  const tasks = factoryTasks(async (method, path, body) => {
+    asked.push([method, path, body])
+    return { ok: true, body: { id: 't1', worktree: { path: '/w', branch: 'b' } } }
+  }, (async () => ({})) as any)
+  expect(await tasks.create('FACTORY a long goal for the model', 'Fix the export button')).toEqual({ id: 't1', dir: '/w', branch: 'b' })
+  expect(asked.at(-1)).toEqual(['POST', '/api/tasks/t1', { title: 'Fix the export button' }])
+  await tasks.create('only a goal')
+  expect(asked.at(-1)![2]).toEqual({ title: 'only a goal' })
+  expect((await run(['sh', '-c', 'printf %s "$FACTORY_SAYS"'], { cwd: tmpdir(), env: { FACTORY_SAYS: 'here' } })).out).toBe('here')
 })

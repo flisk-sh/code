@@ -1,6 +1,6 @@
 # ADR-145: Token usage is counted per provider, account and model
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 
 ## Context

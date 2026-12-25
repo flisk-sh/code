@@ -1,6 +1,6 @@
 # ADR-103: Two tool classes (R and W) with a pure gate
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

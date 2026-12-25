@@ -10,45 +10,68 @@ const SAYS = { owning: 'working', proving: 'checking', pushing: 'publishing', ch
 export const stepsOf = (run) =>
   run.items.map((i) => ({
     id: i.id,
-    label: [i.title, i.pr && `#${i.pr}`, i.state === 'person' ? `needs you: ${i.why ?? ''}` : SAYS[i.state]].filter(Boolean).join(' · '),
-    done: i.state === 'done',
+    label: [i.title, i.pr && `#${i.pr}`, i.dropped ? 'dropped' : i.state === 'person' ? `needs you: ${i.why ?? ''}` : SAYS[i.state]].filter(Boolean).join(' · '),
+    done: i.state === 'done' && !i.dropped,
     active: !['ready', 'done', 'person'].includes(i.state),
   }))
 
+/** Items that start only after this one, through any number of steps: dropping it drops them. */
+export const dependentsOf = (run, id) => {
+  const out = new Set([id])
+  for (let n = -1; n !== out.size; ) { n = out.size; for (const i of run.items) if (i.state !== 'done' && i.deps?.some((d) => out.has(d))) out.add(i.id) }
+  return run.items.filter((i) => i.id !== id && out.has(i.id))
+}
+
+/** States Pause works in. */
+export const canPause = (run) => !run.stopped && ['planning', 'asking', 'approval', 'running'].includes(run.state)
+
+/** Tokens a run used, as "1.2M tokens used", or ''. */
+export const tokensUsed = (run) => {
+  const n = run.tokensUsed ?? 0
+  return n ? `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : n} tokens used` : ''
+}
+
 /** Whether a card of this run still needs an answer. One already answered is `decided` until Factory's next pass reads it. */
-export const asksCard = (run) => (run.state === 'approval' ? !run.decided : run.items.some((i) => i.card))
+export const asksCard = (run) => (run.state === 'paused' && run.extend ? !!run.card : run.state === 'approval' ? !run.decided : run.items.some((i) => i.card))
 const DECIDED = 'Your answer is in. Factory reads it by itself within a minute.'
-const decided = (run) => !asksCard(run) && (run.state === 'approval' || run.items.some((i) => i.decided))
+const decided = (run) => !asksCard(run) && (run.state === 'approval' || (run.state === 'paused' && run.extend && run.decided) || run.items.some((i) => i.decided))
+
+/** Where the card is: the app's own window opens it; in a browser only the link in the terminal does. */
+const where = (native) => `on the approvals page ${native ? '(⇧⌘A)' : '(the “approvals:” link in your terminal)'}`
+const since = (run) => (run.waitingSince ? ` Waiting since ${new Date(run.waitingSince).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.` : '')
 
 /** The one thing a run waits on the person for, or ''. */
-export const waitsOn = (run) =>
+export const waitsOn = (run, native = false) =>
   run.state === 'stopped' || run.state === 'done' ? ''
     : decided(run) ? DECIDED
-    : run.state === 'approval' ? 'Factory waits for you: approve the plan.'
-    : run.state === 'asking' ? (run.questions?.length ? 'Factory has a question. Your next message answers it.' : `Factory could not go on${run.why ? `: ${run.why}` : ''}. Your next message gives it more to go on, or press Stop.`)
-      : asksCard(run) ? 'Factory waits for you on the approvals page.'
+    : run.state === 'approval' ? `Factory waits for you: approve the plan ${where(native)}, or ask for changes there.${since(run)}`
+    : run.state === 'asking' ? (run.questions?.length ? `Factory has a question. Your next message answers it.${since(run)}` : `Factory could not go on${run.why ? `: ${run.why}` : ''}. Your next message gives it more to go on, or press Stop.`)
+      : asksCard(run) ? `Factory waits for you ${where(native)}.${run.state === 'paused' && run.why ? ` It is paused: ${run.why}` : ''}`
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
 
 /** A run that goes on or waits for the person, other than with a question: its thread takes no new goal. */
 const HELD = ['planning', 'approval', 'running', 'paused']
+
+/** Of those, the ones whose tasks take no message at all, whatever is picked: the server refuses it. A paused run lets go. */
+const OWNED = ['planning', 'approval', 'running']
 
 /** Where the next message goes. In the thread of an asking run it is the answer, whatever mode is picked. With a Factory
  * mode picked in the thread of another live run it goes nowhere ('held'): a project has one run at a time, so it could
  * only be refused as a second goal, and the person meant this run. A run still being planned keeps its mode picked, and
  * a goal sent meanwhile goes to the server, which says why it cannot start another. */
 export const routeOf = (chosen, run, pending) =>
-  run?.state === 'asking' ? 'answer' : chosen === 'chat' ? 'chat' : chosen ? (HELD.includes(run?.state) ? 'held' : 'goal') : pending ? 'goal' : 'chat'
+  run?.state === 'asking' ? 'answer' : chosen === 'chat' ? 'chat' : chosen ? (HELD.includes(run?.state) ? 'held' : 'goal') : pending ? 'goal' : OWNED.includes(run?.state) && !run.stopped ? 'held' : 'chat'
 
 /** What a message typed to a live run gets instead of being sent. Typing never approves a plan (ADR-105). */
 export const heldNote = (run, native = false) => {
-  const page = `on the approvals page ${native ? '(⇧⌘A)' : '(the “approvals:” link in your terminal)'}`
+  const page = where(native)
   const kept = 'Your message was not sent.'
   if (decided(run)) return `${DECIDED} ${kept}`
   if (run.state === 'approval') return `The plan waits for your approval: press Start the run ${page}. ${kept}`
   if (asksCard(run)) return `Factory waits for your decision ${page}. ${kept}`
   if (run.state === 'paused') return `Factory is paused${run.why ? `: ${run.why}` : ''}. Press Resume in the Progress list to go on. ${kept}`
   if (run.state === 'planning') return `Factory is writing the plan. No reply is needed until it asks or the plan is ready. ${kept}`
-  return `Factory is working on this goal: ${run.items.filter((i) => i.state === 'done').length} of ${run.items.length} merged. No reply is needed. ${kept}`
+  return `Factory is working on this goal: ${run.items.filter((i) => i.state === 'done' && !i.dropped).length} of ${run.items.length} merged. No reply is needed. ${kept}`
 }
 
 /** The Factory mode the picker names, so it never names one the message will not go to. */
@@ -179,7 +202,7 @@ export const answerMessage = (card, typed = '') => {
 }
 
 /** The composer's words for an asking run: shorter when the card is on screen. */
-export const waitsOnCard = (run, card) => (card && run?.state === 'asking' ? (card.items?.some((x) => x.options.length > 0) ? 'Pick an answer or type your own.' : 'Type your answer.') : waitsOn(run))
+export const waitsOnCard = (run, card, native = false) => (card && run?.state === 'asking' ? (card.items?.some((x) => x.options.length > 0) ? 'Pick an answer or type your own.' : 'Type your answer.') : waitsOn(run, native))
 
 /** Remove fenced blocks labelled `factory` whose body is a JSON object with a `key` (the plan data), and with `goalLine`
  * the trailing `GOAL:` protocol line. Everything else, including an unclosed fence, stays as it was. */
@@ -219,12 +242,12 @@ const isFactoryData = (body) => {
   try { const v = JSON.parse(body); return v !== null && typeof v === 'object' && !Array.isArray(v) && 'key' in v } catch { return false }
 }
 
-/** The thread's rows without the plan data of a Factory task: an assistant message left empty is dropped.
- * `planning` is true in the run's own planning task, where the GOAL: line is protocol too. */
-export const hideFactoryData = (rows, planning = false) =>
+/** The thread's rows of any of a run's tasks (its plan, an item, a verifier) without what is meant for the app: the plan
+ * data and the GOAL: line a reply ends with. An assistant message left empty is dropped. */
+export const hideFactoryData = (rows) =>
   rows.flatMap((r) => {
     if (r.kind !== 'message' || r.role !== 'assistant' || typeof r.text !== 'string') return [r]
-    const text = stripFactoryData(r.text, { goalLine: planning })
+    const text = stripFactoryData(r.text, { goalLine: true })
     return text === r.text.trim() || text === r.text ? [r] : text ? [{ ...r, text }] : []
   })
 

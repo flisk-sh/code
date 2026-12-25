@@ -1,6 +1,6 @@
 # ADR-129: A skill the person types by name
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 **Amends:** ADR-112 (no skills in MVP)
 

@@ -1,6 +1,6 @@
 # ADR-144: Scheduled routines start a normal task on a timer
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 
 ## Context
@@ -27,6 +27,11 @@ could run a prompt later or repeatedly, and no scheduling code existed to reuse.
    lower-cased and stripped of punctuation, and three or more with at least 80% of their words in common count as
    one repeat. It is not shown for prompts under three words, for a group a routine already covers, or for one
    dismissed. "Do not ask again" is saved on the server so it holds across restarts.
+
+6. Amended 2026-12-25. An interval is 5 minutes to 12 hours, counted from the last run. `/loop` also takes hours, `daily`,
+   `weekly` and `every monday`, with `at 9:00`; one it cannot hold is refused with the reason. A clock change moves no later slot.
+7. Amended 2026-12-25. While the last task has not ended, each due run is counted and shown as skipped, not started later. The page
+   says when that task waits for an approval, and opens it. A routine's task has the same 50 steps as a typed message.
 
 ## Consequences
 

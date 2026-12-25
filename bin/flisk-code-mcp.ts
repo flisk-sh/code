@@ -55,7 +55,6 @@ export async function sendMessage(id: string, content: string, post: typeof call
   p.catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
   return 'Sent. Follow it with read_task.'
 }
-const send = (id: string, content: string) => void call('POST', `/api/tasks/${id}/messages`, { content }).catch((e) => console.error(`flisk-code-mcp: ${e.message}`))
 const state = (t: any) => (t.asked && !t.failure ? `waiting for you: an approval card expired, not run: ${t.asked}` : t.waiting ? 'waiting for your approval in Flisk Code' : t.working ? 'working' : t.cancelled ? 'stopped' : t.failure ? `stopped: ${t.failure}` : t.ended === 'halted' ? 'halted' : t.outcome ? `idle, goal ${t.outcome.state}${t.outcome.note ? `: ${t.outcome.note}` : ''}` : 'idle')
 // The pull requests Flisk Code linked to the task (the PR icon in its task list), so an agent can check them.
 export const prs = (t: any) => (Array.isArray(t?.pullRequests) ? t.pullRequests : []).filter((p: any) => typeof p?.url === 'string').map((p: any) => `${p.url}${p.state ? ` (${p.state})` : ''}`).join(' ')
@@ -106,31 +105,67 @@ export const watchDetail = (w: any) => `${watchLine(w)}\nplanned ${(Array.isArra
 
 export const runLines = (r: any) => [`${r.id}  ${r.mode}  ${r.state}  ${r.goal}${r.why ? `  — ${r.why}` : ''}`, ...(r.predicates ?? []).map((p: any) => `  done when (${r.results?.[p.id] ?? 'not checked'}): ${p.argv.join(' ')}`), ...(r.items ?? []).map((i: any) => `  ${i.state}  ${i.title}${i.url ? `  ${i.url}` : ''}`)].join('\n')
 
+/** About 15,000 tokens: what one read_task answer may hold. */
+export const READ_CHARS = 60_000
+/**
+ * The messages one read_task answer shows: the newest that fit, or from `since` on when the caller gave one. The last line
+ * says which `since` reads the rest. One message is always shown, however long.
+ */
+export function readRows(m: { from: number; total: number; messages: any[] }, o: { since?: number; limit?: number; full?: boolean } = {}): string {
+  // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened unless full.
+  const row = (x: any, i: number) => `[${m.from + i}] ${x.role}: ${o.full ? String(x.content ?? '') : String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${(o.full ? x.detail.trim() : x.detail.trim().slice(-400)).replace(/\n/g, '\n    ')}` : ''}`
+  const n = m.messages.length
+  const forward = o.since !== undefined
+  const rows: string[] = []
+  for (let size = 0; rows.length < Math.min(n, o.limit ?? n);) {
+    const i = forward ? rows.length : n - 1 - rows.length
+    const text = row(m.messages[i], i)
+    if (rows.length && size + text.length > READ_CHARS) break
+    size += text.length
+    rows.push(text)
+  }
+  if (!forward) rows.reverse()
+  const start = forward ? m.from : m.from + n - rows.length
+  const end = start + rows.length
+  const more = [...(start > m.from ? [`Earlier messages ${m.from}..${start - 1} are not shown: read them with since: ${m.from}.`] : []), ...(end < m.from + n ? [`${m.from + n - end} more messages: go on with since: ${end}.`] : [])]
+  return [`messages ${start}..${end} of ${m.total}`, '', ...rows, ...(more.length ? ['', ...more] : [])].join('\n')
+}
+
+/** The body of POST /api/tasks from the tool's arguments. As in the page, a task gets a worktree of its own by default (ADR-179). */
+export function newTask(a: Args): Record<string, unknown> {
+  if (a.workIn !== undefined && a.workIn !== 'worktree' && a.workIn !== 'folder') throw new Error('workIn must be worktree or folder')
+  return { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } }, workIn: a.workIn ?? 'worktree' }
+}
+export const whereItWorks = (t: any) => (t.worktree ? `It works in ${t.worktree.path} on branch ${t.worktree.branch}.` : `It works in the person's own project folder${t.dir ? ` ${t.dir}` : ''}${t.worktreeError ? `, because no worktree was made: ${t.worktreeError}` : ''}.`)
+
 const TOOLS = [
-  { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
-    const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
-    send(t.id, need(a, 'prompt'))
-    return `Created task ${t.id} and sent the prompt. Follow it with read_task.`
+  { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. It works in a git worktree and branch of its own unless workIn is "folder", which is the person\'s own checkout. Returns the task id and the folder; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, workIn: { type: 'string', enum: ['worktree', 'folder'] } }, required: ['prompt'] }, run: async (a: Args) => {
+    const t = await call('POST', '/api/tasks', newTask(a))
+    // The task exists now, so its id is named also when the message was refused: send_message can try again.
+    await sendMessage(t.id, need(a, 'prompt')).catch((e: Error) => { throw new Error(`Created task ${t.id}, but it has not started. ${e.message}`) })
+    return `Created task ${t.id} and sent the prompt. ${whereItWorks(t)} Follow it with read_task.`
   } },
   { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: (a: Args) => sendMessage(need(a, 'id'), need(a, 'text')) },
-  { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0). Each message is cut to 2000 characters; full: true shows them whole, with their whole printed output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' }, full: { type: 'boolean' } }, required: ['id'] }, run: async (a: Args) => {
+  { name: 'read_task', description: 'Read a Flisk Code task: its state and its newest messages, or those from index `since` on. One answer holds at most about 60,000 characters, or `limit` messages, and says which `since` reads the rest. Each message is cut to 2000 characters; full: true shows them whole, with their whole printed output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' }, limit: { type: 'number' }, full: { type: 'boolean' } }, required: ['id'] }, run: async (a: Args) => {
     const id = need(a, 'id')
-    const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : 0
-    const [t, m] = await Promise.all([find(id), call('GET', `/api/tasks/${id}/messages?since=${since}`)])
-    // A tool row's printed output (`detail`, such as the URL gh pr create prints) is shown too, shortened unless full.
-    const rows = (m.messages as any[]).map((x, i) => `[${m.from + i}] ${x.role}: ${a.full ? String(x.content ?? '') : String(x.content ?? '').slice(0, 2000)}${typeof x.detail === 'string' && x.detail.trim() ? `\n    ${(a.full ? x.detail.trim() : x.detail.trim().slice(-400)).replace(/\n/g, '\n    ')}` : ''}`)
+    const since = typeof a.since === 'number' ? Math.max(0, Math.floor(a.since)) : undefined
+    if (a.limit !== undefined && !(Number.isInteger(a.limit) && (a.limit as number) > 0)) throw new Error('limit must be a whole number of messages, 1 or more')
+    const [t, m] = await Promise.all([find(id), call('GET', `/api/tasks/${encodeURIComponent(id)}/messages?since=${since ?? 0}`)])
     const used = usageLines(t)
-    return `${t ? line(t) : id}${used ? `\n${used}` : ''}\nmessages ${m.from}..${m.total}\n\n${rows.join('\n')}`
+    return `${t ? line(t) : id}${used ? `\n${used}` : ''}\n${readRows(m, { since, limit: a.limit as number | undefined, full: a.full === true })}`
   } },
   { name: 'task_status', description: 'The task summary as JSON: working, waiting (an approval card waits in Flisk Code, where only the person can answer it), ended, cancelled, pullRequests, dir (the folder it works in), branch, worktree (path, name, branch, base), and lastStop and worktreeError when Flisk Code reports one.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => {
     const t = await find(need(a, 'id'))
     if (!t) throw new Error(`no task ${a.id}`)
     return JSON.stringify({ ...t, branch: t.worktree?.branch }, null, 1)
   } },
-  { name: 'wait_task', description: 'Wait until a task changes (a new message, or it starts or stops working or waiting for an approval), or timeoutSec (at most 600, default 120) passes. Checks every second. Then read it with task_status.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
+  { name: 'wait_task', description: 'Wait until a task changes (a new message, or it starts or stops working or waiting for an approval), or timeoutSec (at most 600, default 120) passes. Returns at once when the task waits for the person or is not working. Checks every second. Then read it with task_status.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, timeoutSec: { type: 'number' } }, required: ['id'] }, run: async (a: Args) => {
     const id = need(a, 'id')
     const first = await find(id)
     if (!first) throw new Error(`no task ${id}`)
+    // Nothing more happens by itself: the person has to answer, or somebody has to send a message.
+    if (first.waiting) return `the person is needed: ${line(first)}`
+    if (!first.working && !first.canStop) return `not working: ${line(first)}`
     const end = Date.now() + 1000 * Math.min(600, Math.max(0, typeof a.timeoutSec === 'number' ? a.timeoutSec : 120))
     let t = first
     while (Date.now() < end) {
@@ -146,7 +181,7 @@ const TOOLS = [
   { name: 'stop_task', description: 'Stop the running turn of a Flisk Code task.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, run: async (a: Args) => JSON.stringify(await call('POST', `/api/tasks/${need(a, 'id')}/stop`, {})) },
   { name: 'factory_propose', description: 'Propose a Factory run: a goal Flisk Code works towards for days, planning, opening and merging pull requests behind its checks. It only proposes: the person presses Plan and approves it in Flisk Code.', inputSchema: { type: 'object', properties: { goal: { type: 'string' }, mode: { type: 'string', enum: ['auto', 'co'] } }, required: ['goal'] }, run: async (a: Args) => {
     const r = await call('POST', '/api/factory', { goal: need(a, 'goal'), ...(a.mode === undefined ? {} : { mode: a.mode }) })
-    return `Proposed run ${r.id}. Nothing has started: the person presses Plan on the Factory screen.`
+    return `Proposed run ${r.id}. Nothing has started: the person finds the goal above the message box in Flisk Code and presses Plan it or Dismiss there.`
   } },
   { name: 'factory_status', description: 'The Factory runs of this project: goal, state, what blocks it, predicates and items.', inputSchema: { type: 'object', properties: {} }, run: async () => (((await call('GET', '/api/factory')).runs ?? []) as any[]).map(runLines).join('\n\n') || 'no runs' },
   { name: 'babysit_add', description: 'Propose watching the open pull requests of a Flisk Code task (or the given urls) for 1, 3 or 7 days. It only plans: the person presses Start on each in Flisk Code.', inputSchema: { type: 'object', properties: { task: { type: 'string' }, urls: { type: 'array', items: { type: 'string' } }, days: { type: 'number', enum: [1, 3, 7] } }, required: ['task'] }, run: async (a: Args) => {

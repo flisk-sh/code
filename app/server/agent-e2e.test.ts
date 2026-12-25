@@ -120,27 +120,38 @@ describe('autopilot', () => {
     restart()
     expect(existsSync(file)).toBe(false)
     expect(await state()).toBe('off')
+    const status = async () => ((await (await api('/api/status')).json()) as { autopilot?: { since: number; kept?: boolean } }).autopilot
+    expect(await status()).toBeUndefined()
 
     await api('/api/autopilot', 'POST', {})
     const nonce = { 'x-approval-nonce': s.approval.secret }
     const { approvals } = (await (await fetch(`${s.approval.url}/pending`, { headers: nonce })).json()) as { approvals: { approvalId: string; payloadSha256: string }[] }
     const { approvalId, payloadSha256 } = approvals[0]!
     await fetch(`${s.approval.url}/approve`, { method: 'POST', headers: { ...nonce, origin: s.approval.url, 'content-type': 'application/json' }, body: JSON.stringify({ approvalId, payloadSha256, nonce: s.approval.secret }) })
+    // Confirmed in this launch is no news; left on by an earlier one is said.
+    expect(await status()).toEqual({ since: expect.any(Number) })
     restart([says('hello')])
     expect(await state()).toBe('on')
+    expect(await status()).toEqual({ since: expect.any(Number), kept: true })
     const listed = async (id: string) => ((await (await api('/api/tasks')).json()) as { tasks: { id: string; mode: string }[] }).tasks.find((t) => t.id === id)?.mode
 
     const task = await newTask('ask')
     expect((await api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'hi', mode: 'autopilot' })).status).toBe(201)
     restart()
     expect(await listed(task.id)).toBe('autopilot')
-    rmSync(file)
+    expect(await (await api('/api/autopilot', 'DELETE')).json()).toEqual({ state: 'off' })
+    expect(existsSync(file)).toBe(false)
+    expect(await listed(task.id)).toBe('ask')
+    expect(await status()).toBeUndefined()
+    expect((await api(`/api/tasks/${task.id}/mode`, 'POST', { mode: 'autopilot' })).status).toBe(403)
+    expect(readDecisions(kept).map((l) => [l.type, (l.payload as any).tool ?? (l.payload as any).mode])).toEqual([['approval', 'turn on Autopilot'], ['mode', 'autopilot'], ['mode', 'ask'], ['autopilot-withdrawn', undefined]])
     restart([writeCall('k1', 'kept.txt', 'x'), says('done')])
     expect(await state()).toBe('off')
     const sent = api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'write it' })
     const card = await waitForCard(task.id)
     expect(existsSync(join(root, 'kept.txt'))).toBe(false)
     await decide(task.id, { name: 'write_file', args: { path: 'kept.txt', content: 'x' } }, card.id, 'deny')
+    expect(readDecisions(kept).at(-1)).toMatchObject({ type: 'approval', payload: { approvalId: card.id, decision: 'denied', tool: 'write_file', task: task.id, payloadSha256: payloadHash(approvalPayload(task.id, { name: 'write_file', args: { path: 'kept.txt', content: 'x' } })) } })
     expect((await sent).status).toBe(201)
     expect(existsSync(join(root, 'kept.txt'))).toBe(false)
   })

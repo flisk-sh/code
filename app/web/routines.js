@@ -122,7 +122,7 @@ export function findRepeat(prompts, { dismissed = [], routines = [], min = MIN_R
 const pad = (n) => String(n).padStart(2, '0')
 
 export function describeSchedule(s) {
-  if (s?.every === 'minutes') return `Every ${s.interval} minutes`
+  if (s?.every === 'minutes') return s.interval === 60 ? 'Every hour' : s.interval % 60 ? `Every ${s.interval} minutes` : `Every ${s.interval / 60} hours`
   if (s?.every === 'hour') return `Every hour at ${pad(s.minute)} minutes past`
   if (s?.every === 'day') return `Every day at ${pad(s.hour)}:${pad(s.minute)}`
   if (s?.every === 'week') return `Every ${DAYS[s.weekday] ?? 'week'} at ${pad(s.hour)}:${pad(s.minute)}`
@@ -145,8 +145,16 @@ export const lastRunLabel = (ms, now) => (typeof ms !== 'number' ? 'Never run' :
 export function nextRunLabel(routine, now) {
   if (!routine.enabled) return 'Paused'
   if (typeof routine.nextRun !== 'number') return ''
+  if (routine.waiting) return 'Next run waits for your answer'
+  if (routine.active) return 'Next run waits for this task to end'
   return routine.nextRun <= now ? 'Due now' : `Next run in ${span(routine.nextRun - now)}`
 }
+
+// Runs left out while the last task had not ended, or ''.
+export const skippedLabel = (r, now) => (r.skipped > 0 && typeof r.lastSkipped === 'number' ? `${r.skipped} run${r.skipped === 1 ? '' : 's'} skipped, ${now - r.lastSkipped < MINUTE ? 'the last just now' : `the last ${span(now - r.lastSkipped)} ago`}, because its task had not ended.` : '')
+
+// What is wrong with a routine's name, or ''. An empty name is fine: the server takes one from the prompt.
+export const nameProblem = (name) => (String(name).trim().length > MAX_NAME_CHARS ? `At most ${MAX_NAME_CHARS} characters. This is ${String(name).trim().length}.` : '')
 
 // A schedule from the form fields, or null when a field is not a valid time. time is "HH:MM" (24 hours);
 // for hourly it is the minute only.

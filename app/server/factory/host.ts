@@ -7,10 +7,10 @@ import type { FactoryDeps, Ran } from './engine'
 const CAP = 2_000_000
 
 /** One program, no shell, in its own process group so a time limit takes its children with it. */
-export const exec = (argv: string[], opts: { cwd: string; timeoutMs?: number; input?: string; signal?: AbortSignal }): Promise<Ran> =>
+export const exec = (argv: string[], opts: { cwd: string; timeoutMs?: number; input?: string; signal?: AbortSignal; env?: Record<string, string> }): Promise<Ran> =>
   new Promise((done) => {
     let out = '', err = '', over = false, cut = false
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd, env: { ...childEnv(process.env), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: opts.cwd, env: { ...childEnv(process.env), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null', ...opts.env }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] })
     const kill = () => { try { process.kill(-child.pid!, 'SIGKILL') } catch { child.kill('SIGKILL') } }
     const timer = setTimeout(() => { over = true; kill() }, opts.timeoutMs ?? 60_000)
     if (opts.signal?.aborted) kill()
@@ -30,7 +30,7 @@ export function factoryTasks(ask: Ask, send: FactoryDeps['tasks']['send']): Fact
   const list = async () => ((await ask('GET', '/api/tasks')).body.tasks ?? []) as { id: string; goal?: { text?: string }; worktree?: { path: string; branch: string } }[]
   return {
     send,
-    async create(goal) {
+    async create(goal, title) {
       const made = await ask('POST', '/api/tasks', { goal: { text: goal, budget: { unit: 'steps', ceiling: 50 } }, mode: 'ask', workIn: 'worktree' })
       if (!made.ok) return { error: made.body.error ?? 'the task could not be created' }
       const { id, worktree, worktreeError } = made.body
@@ -39,7 +39,7 @@ export function factoryTasks(ask: Ask, send: FactoryDeps['tasks']['send']): Fact
         await ask('DELETE', `/api/tasks/${id}`)
         return { error: `no worktree could be made: ${worktreeError ?? 'the project is not a git repository'}` }
       }
-      await ask('POST', `/api/tasks/${id}`, { title: goal.slice(0, 200) })
+      await ask('POST', `/api/tasks/${id}`, { title: (title ?? goal).slice(0, 200) })
       return { id, dir: worktree.path, branch: worktree.branch }
     },
     async find(marker) {

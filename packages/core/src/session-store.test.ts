@@ -292,8 +292,10 @@ test('bootSummary shows counts only, never goals or message text', () => {
   try {
     const store = openTaskStore(app)
     store.create('SECRET GOAL TEXT')
+    mkdirSync(join(app, 'threads'))
+    for (const id of ['a', 'b']) writeFileSync(join(app, 'threads', `${id}.json`), '{}')
     const summary = bootSummary(bootRestore(app))
-    expect(summary).toContain('restored 1 session(s)')
+    expect(summary).toStartWith('found 2 saved task(s), restored 1 terminal session(s)')
     expect(summary).toContain('quarantined 0 corrupt file(s)')
     expect(summary).not.toContain('SECRET GOAL TEXT')
   } finally {

@@ -1,6 +1,6 @@
 # ADR-134: The Changes view gets the diff text of one listed file
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 **Narrows:** the Git panel rule that the repository's diff text is never sent to the page. `/api/git` still keeps it.
 

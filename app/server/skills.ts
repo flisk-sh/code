@@ -191,7 +191,7 @@ function skillText(dirs: SkillDirs, name: string, typed: string): { text: string
 function unknown(name: string): string {
   if (name.includes(':')) return `there is no .claude/commands/${name.replaceAll(':', '/')}.md, and the skills of Claude Code plugins are not read here; copy a plugin's skill to .claude/skills/${name.split(':').at(-1)} and type /${name.split(':').at(-1)}`
   const key = name.toLowerCase()
-  if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task`
+  if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; ${key === 'loop' ? 'say how often first, like /loop 30m <task>, or ' : ''}use Scheduled (Convert to Scheduled) to repeat a task`
   if (Object.hasOwn(APP_COMMANDS, key)) return `/${key} is not a skill; in Flisk Code ${APP_COMMANDS[key]}`
   return 'it is not in the skills or commands of the project\'s .claude or of ~/.claude, and Claude Code built-in skills are not available here'
 }

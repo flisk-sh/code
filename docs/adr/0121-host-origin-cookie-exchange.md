@@ -1,6 +1,6 @@
 # ADR-121: Host, Origin and cookie exchange for the local server
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

@@ -1,6 +1,6 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
-import { autopilotState, call, createTask, describeTurnError, enhancePrompt, getChanges, listApprovals, listMessages, listTasks, markLinkUsed, sendMessage, setTaskMode, undoTask } from './api.js'
+import { autopilotState, call, createTask, describeTurnError, enhancePrompt, getChanges, getUndoPlan, listApprovals, listMessages, listTasks, markLinkUsed, sendMessage, setTaskMode, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
@@ -9,6 +9,7 @@ import { bindModeControl } from './mode-control.js'
 import { focusById, wireKeyboard } from './keyboard-wire.js'
 import { mountGitPanel } from './git-panel-mount.js'
 import { createPrettify } from './prettify.js'
+import { undoQuestion } from './model.js'
 import {
   renderApprovals,
   renderChanges,
@@ -320,9 +321,11 @@ function wire() {
     if (!state.activeId) return
     const task = state.tasks.find((t) => t.id === state.activeId)
     const name = task?.title || 'this task'
-    if (!window.confirm(`Undo all recorded changes for "${name}"?`)) return
+    const id = state.activeId
     try {
-      renderUndoResult(await undoTask(fetchImpl, state.activeId))
+      const ask = undoQuestion(await getUndoPlan(fetchImpl, id), name)
+      if (!window.confirm([ask.title, ...ask.lines].join('\n\n')) || ask.nothing) return
+      renderUndoResult(await undoTask(fetchImpl, id))
       showView('details') // the result, with what was skipped or refused, is in that view
       await refreshAll()
     } catch (err) {

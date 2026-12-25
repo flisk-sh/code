@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { startMode } from './default-mode'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, asksCard, cardFrom, hideAsk, parseAsk, MAX_QUESTIONS, TEXT_LIMIT, cardOf, hideFactoryData, optionsOf, questionsOf, stripFactoryData, waitsOnCard, waysToAnswer, planningRow, cannotTake, daysShown, goalHint, heldNote, modeOf, onlySpaces, panelStartsOpen, pendingAll, pendingOf, placeholderFor, queueRows, queuesGoal, restateStopped, rovingNext, routeOf, runOfTask, sendLabelFor, skillKey, skillsClick, stepsOf, stoppedNote, waitsOn, waitsOnAutopilot } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cannotTake, canPause, cardFrom, cardOf, daysShown, dependentsOf, goalHint, heldNote, hideAsk, hideFactoryData, MAX_QUESTIONS, modeOf, onlySpaces, optionsOf, panelStartsOpen, parseAsk, pendingAll, pendingOf, placeholderFor, planningRow, questionsOf, queueRows, queuesGoal, restateStopped, routeOf, rovingNext, runOfTask, sendLabelFor, skillKey, skillsClick, stepsOf, stoppedNote, stripFactoryData, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnAutopilot, waitsOnCard, waysToAnswer } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -28,7 +28,9 @@ describe('a Factory run in the plan list', () => {
   test('the picker names the mode the message will go to', () => {
     const asking = { ...run, state: 'asking', mode: 'auto' }
     const running = { ...run, mode: 'auto' }
-    expect([routeOf(null, running), modeOf(null, running)]).toEqual(['chat', null])
+    // The run owns its tasks while it works: the box says so before the message is sent. Paused, they take messages again.
+    expect([routeOf(null, running), modeOf(null, running)]).toEqual(['held', 'auto'])
+    expect(routeOf(null, { ...running, state: 'paused' })).toBe('chat')
     expect([routeOf(null, asking), modeOf(null, asking)]).toEqual(['answer', 'auto'])
     // One run per project: while it asks, its thread's message is the answer, also with a Factory mode picked.
     expect([routeOf('co', asking), modeOf('co', asking)]).toEqual(['answer', 'auto'])
@@ -75,6 +77,12 @@ describe('a Factory run in the plan list', () => {
     expect(waitsOn(run)).toBe('')
     expect(waitsOn({ ...run, state: 'approval' })).toContain('approve the plan')
     expect(waitsOn({ ...run, items: [{ id: 'a', card: 'x' }] })).toContain('approvals page')
+    // Without the app's own window the terminal link is the only way there; since when it waits is said.
+    expect(waitsOn({ ...run, state: 'approval', waitingSince: Date.now() })).toMatch(/link in your terminal.*Waiting since/)
+    expect(waitsOn({ ...run, state: 'approval' }, true)).toContain('(⇧⌘A)')
+    const over = { ...run, state: 'paused', why: 'the token cap', extend: { card: 'c', what: 'tokens' } }
+    expect([asksCard({ ...over, card: 'c' }), asksCard(over), waitsOn({ ...over, decided: true })]).toEqual([true, false, expect.stringContaining('Your answer is in')])
+    expect(waitsOn({ ...over, card: 'c' })).toContain('It is paused: the token cap')
   })
   test('an answered card is not asked for again while Factory has not read it yet', () => {
     const merge = { ...run, items: [{ id: 'a', state: 'checking', decided: true }] }
@@ -86,7 +94,7 @@ describe('a Factory run in the plan list', () => {
     }
     // Another card still waits: that one is asked for.
     const both = { ...run, items: [{ id: 'a', decided: true }, { id: 'b', card: 'x' }] }
-    expect([asksCard(both), waitsOn(both)]).toEqual([true, 'Factory waits for you on the approvals page.'])
+    expect([asksCard(both), waitsOn(both)]).toEqual([true, 'Factory waits for you on the approvals page (the “approvals:” link in your terminal).'])
   })
   test('a run being planned keeps its mode picked, and every such run is stopped together', () => {
     const planning = { id: 'r', state: 'planning', mode: 'auto', goal: 'g' }
@@ -307,6 +315,9 @@ describe('hiding the plan data in a Factory task', () => {
     const got = hideFactoryData(rows)
     expect(got.map((r: any) => r.text ?? r.kind)).toEqual([data, 'Plan.', 'tools', 'Plain.'])
     expect(got[3]).toBe(rows[4])
+    // Every task of a run ends its reply with a line for the app (issue 328). A person's words stay, and so does a line in the middle.
+    const goal = (role: string, text: string) => hideFactoryData([{ kind: 'message', role, text }])[0]?.text
+    expect([goal('assistant', 'Fixed.\nGOAL: done - it is verified'), goal('user', 'GOAL: done'), goal('assistant', 'GOAL: done\nand more')]).toEqual(['Fixed.', 'GOAL: done', 'GOAL: done\nand more'])
   })
 })
 
@@ -504,9 +515,10 @@ describe('Factory as the default mode', () => {
   })
   test('a task that exists keeps its own mode, whatever the default is', () => {
     const asking = { state: 'running', mode: 'co', items: [] }
-    // An open task shows its run's mode; a Factory default is only for a new task page (useFactory resets to null per task).
-    expect(modeOf(null, asking, undefined)).toBe(null)
-    expect(routeOf(null, asking, undefined)).toBe('chat')
+    // An open task shows its run's mode, never the default: that is only for a new task page (useFactory resets to null per task).
+    expect(modeOf(null, asking, undefined)).toBe('co')
+    expect(routeOf(null, asking, undefined)).toBe('held')
+    expect([modeOf(null, undefined), routeOf(null, undefined)]).toEqual([null, 'chat'])
     expect(readFileSync(new URL('./Factory.tsx', import.meta.url), 'utf8')).toContain('taskId == null ? fromDefault : null')
     expect(readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')).toContain("active?.mode ?? 'ask'")
   })
@@ -537,4 +549,12 @@ describe('queued goals', () => {
   test('the composer says the goal is queued', () => {
     expect(readFileSync(new URL('./Factory.tsx', import.meta.url), 'utf8')).toContain('Queued: Factory starts it when the current run ends')
   })
+})
+
+test('dropping an item names what falls with it, and Pause is offered in every live state (ADR-177)', () => {
+  const run = { items: [{ id: 'a', state: 'person', deps: [] }, { id: 'c', state: 'ready', deps: ['b'] }, { id: 'b', state: 'ready', deps: ['a'] }, { id: 'd', state: 'ready', deps: [] }, { id: 'e', state: 'done', deps: ['a'] }] }
+  expect(dependentsOf(run, 'a').map((i) => i.id)).toEqual(['c', 'b'])
+  expect(['proposed', 'planning', 'asking', 'approval', 'running', 'paused', 'done', 'stopped'].filter((state) => canPause({ state }))).toEqual(['planning', 'asking', 'approval', 'running'])
+  expect([tokensUsed({ tokensUsed: 1_240_000 }), tokensUsed({ tokensUsed: 900 }), tokensUsed({})]).toEqual(['1.2M tokens used', '900 tokens used', ''])
+  expect(stepsOf({ items: [{ id: 'a', title: 'A', state: 'done', dropped: true }] })[0]).toMatchObject({ label: 'A · dropped', done: false })
 })

@@ -12,12 +12,12 @@ import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Effort } from '../../packages/core/src/policy'
 import type { ChecklistItem, Goal, GoalInput } from '../../packages/core/src/goal'
-import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
+import type { ChangeSummary, PlannedFile, UndoResult, UndoScope } from '../../packages/core/src/undo'
 import type { Message, PendingApproval } from '../../packages/core/src/session'
 import { explainInference, type ImagePart } from '../../packages/core/src/provider'
 import { payloadHash } from './approval'
 import type { PullRequest } from './pull-requests'
-import type { Worktree } from './worktrees'
+import type { Kept, Worktree } from './worktrees'
 
 // Same as stripAttachments in app/web/routines.js. Not imported from there: web-files.ts embeds that file as an
 // asset, and `bun build --compile` cannot bundle one file both as code and as a file, so the release build fails.
@@ -74,7 +74,7 @@ export interface AgentSession {
   /** Why the task cannot run in its folder (a lost or gone worktree), or absent. */
   worktreeError?(): string | undefined
   /** Removes that worktree. Null: done or nothing to do. `dirty`: uncommitted files, kept unless forced. */
-  release?(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null>
+  release?(force: boolean): Promise<Kept | { error: string } | null>
 }
 
 export interface GoalOps {
@@ -83,8 +83,12 @@ export interface GoalOps {
 }
 
 export interface UndoOps {
-  listChanges(dir: string, task: string): ChangeSummary
-  undoTask(dir: string, task: string): UndoResult
+  listChanges(dir: string, task: string, since?: number): ChangeSummary
+  /** What Undo would do to each file, before anything is touched. */
+  planUndo?(dir: string, task: string, scope?: UndoScope): PlannedFile[]
+  undoTask(dir: string, task: string, scope?: UndoScope): UndoResult
+  /** Names of the files Git shows as changed in a folder. */
+  gitChanged?(dir: string): Promise<string[]>
   taskDiff?(dir: string, task: string, path: string, keys?: readonly string[]): string | null
 }
 
@@ -104,7 +108,9 @@ export interface AgentRouteDeps {
   /** Read-only lookup of an approval's state on the approval origin. */
   approvals: { status(id: string): string }
   /** Autopilot on the approval origin: its state, and a request for the person to confirm it there. Absent: off. */
-  autopilot?: { state(): string; request(): string }
+  autopilot?: { state(): string; request(): string; /** Forgets the confirmation, on disk too. */ withdraw?(): void }
+  /** Writes one line to the decision log (ADR-118). */
+  decision?: (type: string, payload: unknown) => void
   /** Journal directory passed to undo.ts. */
   journalDir: string
   /** Project directory; change paths are shown relative to it. */
@@ -121,8 +127,8 @@ export interface AgentRouteDeps {
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
   /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
   schedule?: (text: string) => string | void
-  /** A `/loop` message: makes its routine and says what to tell the model. `undo` takes the routine back when nothing was sent. */
-  loop?: (content: string) => { note: string; undo(): void } | null
+  /** A `/loop` message: makes its routine and says what to tell the model, or why it is refused. `undo` takes the routine back when nothing was sent. */
+  loop?: (content: string) => { note: string; undo(): void } | { refused: string } | null
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -316,9 +322,15 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const mode = parseMode(body.mode)
     const refused = unconfirmed(mode)
     if (refused) return refused
+    switchMode(task, mode)
+    return json(sum(task))
+  }
+
+  function switchMode(task: TaskRecord, mode: Mode): void {
+    if (task.mode === mode) return
+    deps.decision?.('mode', { task: task.id, mode })
     task.mode = mode
     task.session.setMode?.(mode)
-    return json(sum(task))
   }
 
   async function editTask(task: TaskRecord, req: Request): Promise<Response> {
@@ -335,7 +347,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (task.turns > 0 || task.session.busy?.()) return json({ error: 'This task is still working. Press Stop first.', code: 'busy' }, 409)
     // Its worktree goes with it. A folder with uncommitted work stays until the person says to remove it anyway.
     const kept = await task.session.release?.(force)
-    if (kept && 'dirty' in kept) return json({ error: `Its worktree has ${kept.dirty} uncommitted or ignored file${kept.dirty === 1 ? '' : 's'}${kept.ignored ? ` (ignored, not rebuildable: ${kept.ignored.join(', ')})` : ''}. Deleting the task removes them from disk; the branch stays.`, code: 'worktree-dirty', dirty: kept.dirty }, 409)
+    if (kept && 'dirty' in kept) {
+      const files = kept.dirty ? `Its worktree has ${kept.dirty} uncommitted or ignored file${kept.dirty === 1 ? '' : 's'}${kept.ignored ? ` (ignored, not rebuildable: ${kept.ignored.join(', ')})` : ''}. Deleting the task removes them from disk; the branch stays.` : ''
+      const commits = kept.unpushed ? `Its branch ${kept.branch} has ${kept.unpushed} commit${kept.unpushed === 1 ? '' : 's'} that ${kept.unpushed === 1 ? 'is' : 'are'} only on this computer. Deleting the task deletes the folder and keeps the branch, with ${kept.unpushed === 1 ? 'that commit' : 'those commits'}, in the repository.` : ''
+      return json({ error: [files, commits].filter(Boolean).join(' '), code: 'worktree-dirty', dirty: kept.dirty, ...(kept.unpushed ? { unpushed: kept.unpushed } : {}) }, 409)
+    }
     if (kept) return json({ error: kept.error, code: 'worktree-kept' }, 409)
     task.session.remove?.()
     tasks.delete(task.id)
@@ -408,11 +424,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const mode = parseMode(body.mode)
       const refused = unconfirmed(mode)
       if (refused) return refused
-      task.mode = mode
-      task.session.setMode?.(task.mode)
+      switchMode(task, mode)
     }
     if (effort) task.session.setEffort?.(effort)
     const looped = deps.loop?.(body.content)
+    if (looped && 'refused' in looped) return json({ error: looped.refused, code: 'loop-refused' }, 400)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content, ...(looped ? { model: looped.note } : {}), ...(images.length ? { images } : {}) })
@@ -472,10 +488,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   }
 
   // The reply's "Suggested session title:" line names a task nobody has named. A name the person typed is never replaced.
-  // Factory names its own tasks by their marker ("[factory:<run>:plan] <goal>"): that is the app's name, so a suggestion replaces it.
+  // Factory names its own tasks ("Factory: <item>"; the marker is in the goal): that is the app's name, so a suggestion replaces it.
   function nameFromReply(task: TaskRecord, reply: string): void {
     const now = task.session.meta?.().title
-    if (!task.session.setMeta || (now && !(now.startsWith('[factory:') && task.goal.text.startsWith('[factory:')))) return
+    if (!task.session.setMeta || (now && !(/^(\[factory:|Factory( plan| review)?: )/.test(now) && task.goal.text.startsWith('[factory:')))) return
     const line = /^[ \t>*_-]*(?:suggested )?session title:(.+)$/im.exec(reply)?.[1]?.replace(/^[ \t*_]+/, '').trimEnd()
     const arrow = line === undefined ? null : /(?:→|->)\s*[A-Z0-9_]{3,40}$/.exec(line)
     const title = (arrow ? line!.slice(0, arrow.index).trimEnd() : line)?.replace(/[*_`]+/g, '').trim().slice(0, MAX_TITLE_CHARS)
@@ -518,14 +534,23 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   const rootOf = (t: TaskRecord) => t.session.workRoot?.() ?? deps.projectRoot
 
   // Journal paths are real paths; the project root may be a symlinked form of it (macOS /var -> /private/var).
+  function shorten(root = deps.projectRoot): (path: string) => string {
+    const prefixes = root ? [...new Set([root, realpathOrSelf(root)])].map((r) => (r.endsWith('/') ? r : `${r}/`)) : []
+    return (path) => path.slice(prefixes.find((pre) => path.startsWith(pre))?.length ?? 0)
+  }
   function relative(summaryOut: ChangeSummary, root = deps.projectRoot): ChangeSummary {
-    if (!root) return summaryOut
-    const prefixes = [...new Set([root, realpathOrSelf(root)])].map((r) => (r.endsWith('/') ? r : `${r}/`))
-    const files = summaryOut.files.map((f) => {
-      const hit = prefixes.find((pre) => f.path.startsWith(pre))
-      return hit ? { ...f, path: f.path.slice(hit.length) } : f
-    })
-    return { ...summaryOut, files }
+    const short = shorten(root)
+    const { turn, gone } = summaryOut
+    return { ...summaryOut, files: summaryOut.files.map((f) => ({ ...f, path: short(f.path) })), ...(turn ? { turn: turn.map(short) } : {}), ...(gone ? { gone: gone.map(short) } : {}) }
+  }
+
+  // What to undo: one file, named as the page shows it, the last turn, or the whole task. Null: no such file here.
+  function scopeOf(t: TaskRecord, path: unknown, turn: boolean, changed: ChangeSummary): UndoScope | null {
+    const since = lastTurn(t)
+    if (turn && since === undefined) throw new InputError('this task has no turn with a time')
+    if (path === undefined) return turn ? { since } : {}
+    const real = [...changed.files.map((f) => f.path), ...(changed.gone ?? [])].find((p) => shorten(rootOf(t))(p) === path)
+    return real === undefined ? null : { path: real, ...(turn ? { since } : {}) }
   }
 
   // An undo answer for the page: project paths made relative, also inside the reasons, which name the file.
@@ -534,17 +559,38 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (!root || result.status === 'undone') return { ...result, summary }
     const prefixes = [...new Set([root, realpathOrSelf(root)])].map((r) => (r.endsWith('/') ? r : `${r}/`))
     const text = (t: string) => prefixes.reduce((out, pre) => out.split(pre).join(''), t)
-    const skipped = result.skipped?.map((k) => ({ path: text(k.path), reason: text(k.reason) }))
+    const skipped = result.skipped?.map((k) => ({ path: text(k.path), reason: text(k.reason), ...(k.partly ? { partly: k.partly } : {}) }))
     return result.status === 'partial' ? { ...result, summary, skipped: skipped ?? [] } : { ...result, summary, reason: text(result.reason), ...(skipped ? { skipped } : {}) }
+  }
+
+  /** When the last turn began: the time of the last message the person sent. */
+  const lastTurn = (t: TaskRecord) => t.session.messages.findLast((m) => m.role === 'user')?.at
+
+  // Undo covers the edit tools only. When commands ran too, the page says so, with what Git shows beside the task's own files.
+  async function byCommands(t: TaskRecord, scope: UndoScope): Promise<{ commands?: string[] }> {
+    const rows = t.session.messages
+    const from = scope.since === undefined ? 0 : rows.findLastIndex((m) => m.role === 'user')
+    if (scope.path !== undefined || !rows.slice(Math.max(0, from)).some((m) => m.role === 'tool' && m.content.startsWith('Ran '))) return {}
+    const root = rootOf(t)
+    const own = new Set(relative(deps.undo.listChanges(deps.journalDir, t.id), root).files.map((f) => f.path))
+    const seen = root ? ((await deps.undo.gitChanged?.(root)) ?? []) : []
+    return { commands: seen.filter((p) => !own.has(p)).slice(0, 200) }
   }
 
   async function undoRoute(req: Request, searchParams: URLSearchParams): Promise<Response> {
     if (req.method === 'GET') {
       const task = searchParams.get('task') ?? ''
       if (task === '') throw new InputError('task query parameter required')
-      if (!lookup(task)) return json({ error: 'unknown task' }, 404)
-      const summaryOut = deps.undo.listChanges(deps.journalDir, task)
-      return json(relative(summaryOut, rootOf(lookup(task)!)))
+      const found = lookup(task)
+      if (!found) return json({ error: 'unknown task' }, 404)
+      const summaryOut = deps.undo.listChanges(deps.journalDir, task, lastTurn(found))
+      const shown = relative(summaryOut, rootOf(found))
+      if (searchParams.get('preview') !== '1') return json(shown)
+      const scope = scopeOf(found, searchParams.get('path') ?? undefined, searchParams.has('turn'), summaryOut)
+      if (!scope) return json({ error: 'this task did not change that file' }, 404)
+      const short = shorten(rootOf(found))
+      const files = (deps.undo.planUndo?.(deps.journalDir, task, scope) ?? []).map((f) => ({ ...f, path: short(f.path) }))
+      return json({ files, ...(scope.since === undefined ? {} : { turn: scope.since }), ...(scope.path === undefined ? {} : { path: shorten(rootOf(found))(scope.path) }), ...(await byCommands(found, scope)) })
     }
     if (req.method === 'POST') {
       const body = await readJson(req)
@@ -554,11 +600,19 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (task.session.busy?.()) {
         return json({ status: 'refused', reason: 'This task is still working. Press Stop first.', summary: relative(deps.undo.listChanges(deps.journalDir, body.task), rootOf(task)) }, 409)
       }
-      const result = deps.undo.undoTask(deps.journalDir, body.task)
+      const changed = deps.undo.listChanges(deps.journalDir, body.task)
+      // The page sends the turn it asked about: a turn that ran since then is not what the person agreed to undo.
+      if (typeof body.turn === 'number' && body.turn !== lastTurn(task)) {
+        return json({ status: 'refused', reason: 'Another turn ran since you were asked. Press Undo again.', summary: relative(changed, rootOf(task)) }, 409)
+      }
+      const scope = scopeOf(task, body.path, body.turn !== undefined && body.turn !== false, changed)
+      if (!scope) return json({ error: 'this task did not change that file' }, 404)
+      const result = deps.undo.undoTask(deps.journalDir, body.task, scope)
       const skipped = result.status === 'undone' ? [] : (result.skipped ?? [])
-      const left = new Set(skipped.map((k) => k.path))
-      if (result.status !== 'refused') task.session.undone?.(result.summary.files.filter((f) => !left.has(f.path)).map((f) => relative({ ...result.summary, files: [f] }, rootOf(task)).files[0].path))
-      return json(undoShown(result, rootOf(task)), result.status === 'refused' ? 409 : 200)
+      const left = new Set(skipped.filter((k) => !k.partly).map((k) => k.path))
+      const short = shorten(rootOf(task))
+      if (result.status !== 'refused') task.session.undone?.(result.summary.files.filter((f) => !left.has(f.path)).map((f) => short(f.path) + (scope.since === undefined ? '' : ' (only what your last turn changed)')))
+      return json({ ...undoShown(result, rootOf(task)), ...(result.status === 'refused' ? {} : await byCommands(task, scope)) }, result.status === 'refused' ? 409 : 200)
     }
     return notAllowed()
   }
@@ -685,6 +739,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (pathname === '/api/autopilot') {
         if (req.method === 'GET') return json({ state: deps.autopilot?.state() ?? 'off' })
         if (req.method === 'POST') return json({ state: deps.autopilot?.request() ?? 'off' })
+        // Taking it back needs no card: it only makes the app ask more.
+        if (req.method === 'DELETE') {
+          deps.autopilot?.withdraw?.()
+          for (const task of tasks.values()) switchMode(task, 'ask')
+          deps.decision?.('autopilot-withdrawn', {})
+          return json({ state: 'off' })
+        }
         return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)

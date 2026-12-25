@@ -318,7 +318,7 @@ test('says in plain words that Flisk Code refuses because of a setting, naming e
 })
 
 test("Changes keeps Flisk Code's own sentences, says too large and refused keys in plain words, and hides raw git text", () => {
-  for (const s of ['This repository has no commits yet.', 'Open the repository root to see changes. This folder has no .git.', 'Open the repository root to see changes. git works on another folder here (core.worktree).']) {
+  for (const s of ['This repository has no commits yet.', 'Open the repository root to see changes. git works on another folder here (core.worktree).']) {
     expect(friendlyGitError(s)).toEqual({ error: s, hint: '' })
     expect(friendlyGitError(`${s} in /home/x`).error).toBe('Git status is unavailable')
   }

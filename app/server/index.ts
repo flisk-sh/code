@@ -6,6 +6,7 @@ import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
 import { createFileLog } from './filelog'
+import { createFliskLogin, FLISK_AI_URL } from './flisk-login'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
 import { guard, type GuardOpts } from './guard'
@@ -120,6 +121,9 @@ export function start(port = 0, deps: Deps = {}) {
       console.error('could not save the Autopilot choice; it lasts until Flisk Code is restarted')
     }
   }
+  // The sign-in that fills the flisk key file (ADR-170). Its sign-out token sits in its own 0600 file.
+  const loginToken = join(dataDir, 'flisk-login')
+  const fliskLogin = createFliskLogin({ keyPath, tokenPath: loginToken, fetch: deps.fetch })
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -175,7 +179,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
-  const keyPaths = [...new Set([keyPath, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
+  const keyPaths = [...new Set([keyPath, loginToken, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
   const savedKeys = (): string[] => keyPaths.flatMap((path) => {
     try { return loadKey(path) || [] } catch { return [] }
   })
@@ -368,6 +372,7 @@ export function start(port = 0, deps: Deps = {}) {
             model: settings.providers[preset.id].model,
             // For Claude (this computer) this means the program was found. Its login is its own business.
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
+            ...(preset.id === 'flisk' && settings.providers.flisk.baseUrl === FLISK_AI_URL ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
           return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
@@ -378,6 +383,13 @@ export function start(port = 0, deps: Deps = {}) {
           rmSync(loginPath, { force: true })
           approval.aiLogin.off()
           return json({ state: byFlag ? 'on' : 'off' })
+        }
+        if (pathname === '/api/flisk-login') {
+          if (req.method === 'GET') return json(fliskLogin.state())
+          if (req.method === 'DELETE') { fliskLogin.cancel(); return json(fliskLogin.state()) }
+          // The key is made for inference.flisk.si, so it is never fetched for another address.
+          if (settings.providers.flisk.baseUrl !== FLISK_AI_URL) return json({ error: `sign-in works only with ${FLISK_AI_URL}` }, 400)
+          if (req.method === 'POST') return json(await fliskLogin.begin())
         }
         if (pathname === '/api/key' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { key?: unknown; provider?: unknown } | null
@@ -393,6 +405,8 @@ export function start(port = 0, deps: Deps = {}) {
           } catch {
             return json({ error: 'invalid key' }, 400)
           }
+          // A pasted key replaces the one from the sign-in, which nothing uses any more.
+          if (preset.id === 'flisk') void fliskLogin.signOut()
           // A rotated key is a new fingerprint, so a new usage account, unless the person says it is the same one.
           const same = body.sameAccount === true && !!old && old !== fresh && usage.alias(keyAccount(fresh, preset.label).id, keyAccount(old, preset.label).id)
           return json({ ok: true, ...(same ? { sameAccount: true } : {}) }) // never echo the key
@@ -401,7 +415,7 @@ export function start(port = 0, deps: Deps = {}) {
           const preset = presetOf(new URL(req.url).searchParams.get('provider'))
           if (!preset || preset.agent) return json({ error: 'unknown provider' }, 400)
           rmSync(keyPathFor(preset.keyFile), { force: true })
-          return json({ ok: true })
+          return json({ ok: true, ...(preset.id === 'flisk' && !(await fliskLogin.signOut()) ? { stillConnected: true } : {}) })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
@@ -474,7 +488,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** Where the agent key is, when --agent-api is on. */
     agentApi: api?.file ?? null,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { fliskLogin.cancel(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

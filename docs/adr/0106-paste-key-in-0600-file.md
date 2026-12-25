@@ -2,6 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-12-02
+**Extended by:** ADR-170 (the key can also come from "Sign in with Flisk"; same file, same rules)
 
 ## Context
 

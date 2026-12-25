@@ -86,3 +86,12 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 |---|---|
 | Title bar shows the Code / Browser pill with the real logos; Code selected | `[x]` |
 | Browser / ⌘2 activates or opens Flisk Browser; "not installed" sheet with the releases link | `[ ]` |
+
+## Sign in with Flisk (ADR-170)
+
+| Check | Flisk inference |
+| --- | --- |
+| The button opens the browser, both sides show the same code, and after Allow a chat answers | `[~]` 2026-12-25 Chromium with the real code of connectors and inference on this computer and a stand-in login |
+| Sign out ends the key on inference | `[~]` the same run |
+| The same against the live sites | `[ ]` |
+| In the Mac app: the page opens in the default browser and the app notices the answer | `[ ]` |

@@ -73,3 +73,11 @@ export function pullRequestLinks(task) {
   }
   return out
 }
+
+// Whether the server refuses to delete this task until it is archived (ADR-162): it has a worktree folder on disk that no
+// other task uses.
+export function keepsWorktree(id, tasks) {
+  const task = tasks.find((t) => String(t.id) === id)
+  const wt = task?.worktree
+  return !!wt && !wt.missing && task.archived !== true && !tasks.some((t) => t !== task && t.worktree?.path === wt.path)
+}

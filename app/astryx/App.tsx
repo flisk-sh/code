@@ -142,7 +142,7 @@ import { topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
 import { Actions, BranchGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
-import { pullRequestLinks } from '../web/tasks-list.js'
+import { keepsWorktree, pullRequestLinks } from '../web/tasks-list.js'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
 import { ParallelView } from './Parallel'
@@ -1780,10 +1780,24 @@ export function App() {
     sayFailed(failed)
     return held
   }
-  const deleteTasks = (list) =>
+  const deleteTasks = (all) => {
+    // The server refuses these until they are archived (ADR-162), so the dialog does not offer to delete them.
+    const kept = all.filter((t) => keepsWorktree(t.id, agent.rawTasks))
+    const list = all.filter((t) => !kept.includes(t))
+    if (list.length === 0) {
+      return confirm.show({
+        title: kept.length > 1 ? `Archive ${kept.length} tasks first?` : `Archive "${kept[0].title}" first?`,
+        description: `${kept.length > 1 ? `${kept.map((t) => t.title).join(', ')}. ` : ''}A task that is not archived keeps its worktree, so no work is lost. Archive it now, then delete it from the archived tasks.`,
+        actionLabel: 'Archive',
+        onAction: async () => {
+          confirm.hide()
+          for (const t of kept) await updateTask(t.id, { archived: true })
+        },
+      })
+    }
     confirm.show({
       title: list.length > 1 ? `Delete ${list.length} tasks?` : `Delete "${list[0].title}"?`,
-      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.`,
+      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.${kept.length ? ` Not deleted, because a task keeps its worktree until it is archived: ${kept.map((t) => t.title).join(', ')}.` : ''}`,
       actionLabel: 'Delete',
       onAction: async () => {
         confirm.hide()
@@ -1792,6 +1806,7 @@ export function App() {
         if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); removeTasks(held.map((h) => h.id), true) } })
       },
     })
+  }
   const deleteRoutine = (r) =>
     confirm.show({
       title: `Delete "${r.name}"?`,

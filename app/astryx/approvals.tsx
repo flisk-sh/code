@@ -96,6 +96,9 @@ export const keyAction = (e, asking) => {
   return e.key === 'Escape' && asking ? 'back' : cmd && e.key === 'Enter' ? (asking ? 'deny' : 'approve') : cmd && e.key === 'Backspace' ? 'deny' : null
 }
 
+// The keys as they act now: while the note is open, Cmd+Enter confirms the denial.
+export const keyHint = (note, asking) => (!note ? 'Cmd+Enter approves.' : asking ? 'Cmd+Enter or Cmd+Backspace denies, Esc goes back.' : 'Cmd+Enter approves, Cmd+Backspace denies. Enter alone does nothing.')
+
 export const clock = (s) => (s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Expired: ask the task again.')
 
 export const Approval = memo(function Approval({ a, decide }) {
@@ -158,7 +161,7 @@ export const Approval = memo(function Approval({ a, decide }) {
             <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />
           </HStack>
           {asking && <TextArea label="Optional: tell it what to do instead" isLabelHidden placeholder="Optional: tell it what to do instead" rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
-          <Text type="supporting" color="secondary">{more ? `${v.labels[0]} comes after the end of the text.` : v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
+          <Text type="supporting" color="secondary">{more && !asking ? `${v.labels[0]} comes after the end of the text.` : keyHint(v.note, asking)}</Text>
           <Text type="supporting" color={s <= 60 ? 'inherit' : 'secondary'} className={s <= 60 ? 'ap-late' : undefined}>{clock(s)}</Text>
           </VStack>
         </VStack>

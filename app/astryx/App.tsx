@@ -1469,12 +1469,18 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 }
 
 function ProfilePanel({ status, setStatus }) {
-  const on = status?.attribution !== false
-  const change = async (value) => {
-    setStatus((s) => ({ ...s, attribution: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ attribution: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, attribution: !value }))
+  // Shown at once, and put back with a note when the server did not take it.
+  const [failed, setFailed] = useState('')
+  const change = async (key, value, before) => {
+    setFailed('')
+    setStatus((s) => ({ ...s, [key]: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: value }) }).catch(() => null)
+    if (r?.ok) return
+    setStatus((s) => ({ ...s, [key]: before }))
+    setFailed(key)
   }
+  const failNote = (key) => failed === key && <Text type="supporting" color="secondary">Not saved. Try again.</Text>
+  const on = status?.attribution !== false
   // The pre-prompt (ADR-152): null asks the server for its default again.
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
@@ -1496,24 +1502,8 @@ function ProfilePanel({ status, setStatus }) {
     say('Saved')
   }
   const autoStart = status?.factoryAutoStart !== false
-  const changeAutoStart = async (value) => {
-    setStatus((s) => ({ ...s, factoryAutoStart: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
-  }
   const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
-  const changeFactoryMode = async (value) => {
-    const before = factoryMode
-    setStatus((s) => ({ ...s, factoryMode: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
-  }
   const autoUpdate = status?.autoUpdate !== false
-  const changeAutoUpdate = async (value) => {
-    setStatus((s) => ({ ...s, autoUpdate: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ autoUpdate: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, autoUpdate: !value }))
-  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1549,23 +1539,26 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Say Flisk Code made it</Text>
             <Text type="supporting" color="secondary">Adds a line with a link to Flisk Code to commit messages, pull requests and issues it writes.</Text>
+            {failNote('attribution')}
           </VStack>
-          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
+          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={(v) => change('attribution', v, on)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
-          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
+          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
               <Text type="supporting" color="secondary">When on, an Auto-Factory run goes to work as soon as its plan has no question. Co-Factory still shows the plan card.</Text>
+              {failNote('factoryAutoStart')}
             </VStack>
-            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
+            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={(v) => change('factoryAutoStart', v, autoStart)} />
           </HStack>
-          <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
+          <Selector label="Factory mode" value={factoryMode} isDisabled={!status} onChange={(v) => change('factoryMode', v, factoryMode)} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
           <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
+          {failNote('factoryMode')}
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>
@@ -1573,8 +1566,9 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
             <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+            {failNote('autoUpdate')}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={changeAutoUpdate} />
+          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>

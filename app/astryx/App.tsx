@@ -1792,12 +1792,14 @@ export function App() {
         if (failed) toast({ body: failed, uniqueID: 'routine' })
       },
     })
+  // After the next paint: the box may only now be coming back in place of a page.
+  const focusBox = () => requestAnimationFrame(() => document.querySelector(COMPOSER_BOX)?.focus())
   // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
   const newTask = () => {
     setWide(false)
     setPage(null)
     agent.select(null)
-    requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
+    focusBox()
   }
   useEffect(() => wireZoom(document), [])
   // A flisk-code:// link (mac/FliskCode.swift) opens New Task with its text in the box. Nothing is sent.
@@ -1834,7 +1836,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>

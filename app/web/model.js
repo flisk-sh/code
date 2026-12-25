@@ -126,10 +126,10 @@ const trimEndWhile = (text, re) => {
   while (end > 0 && re.test(text[end - 1])) end--
   return text.slice(0, end)
 }
-// The end of a failed tool row: "Failed", or "Failed (exit 3)" when Claude Code said how the command ended.
-const FAILED = /\sFailed(?: \(exit \d+\))?$/
-// The text without that end, and the blanks before it.
-const dropFailed = (text) => text.replace(FAILED, '').trimEnd()
+// The text without a "Failed" the tool row ends with, and the blank before it.
+// A command that Claude ran says its exit code too: "Failed (exit 1)".
+const FAILED = /(?:^|\s)Failed(?: \(exit \d+\))?$/
+const dropFailed = (text) => (FAILED.test(text) ? text.replace(FAILED, '').trimEnd() : text)
 // A text cut mid-word loses that word and the blank before it; one word stays as it is.
 const dropLastWord = (text) => {
   let at = text.length

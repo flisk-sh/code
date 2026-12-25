@@ -1083,7 +1083,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   const picked = pick?.task === agent.activeId ? pick.path : ''
   const changed = agent.changes?.files ?? []
   const all = [...new Set([...changed.map((f) => f.path), ...(agent.git?.rows ?? []).map((r) => r.path)])].filter((p) => !p.endsWith('/'))
-  const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
+  const paths = all.filter((p) => p.toLowerCase().includes(filter.trim().toLowerCase()))
   const sel = picked ? matchPath(all, picked) : ''
   const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
   const stat = changed.find((f) => f.path === sel)
@@ -1109,6 +1109,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   return (
     <Pane>
       <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
+      {!paths.length && <Text type="supporting" color="secondary">No file name matches.</Text>}
       <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => setPick({ task: agent.activeId, path }), sel)} />
     </Pane>
   )
@@ -1138,6 +1139,7 @@ function TerminalView({ agent, focus, onReveal }) {
           </Terminal>
         </div>
       ))}
+      {!shown.length && agent.status.terminal && <Text type="supporting" color="secondary">{tab === 'terminal' ? 'No commands from the agent yet.' : 'No problems.'}</Text>}
       {!shown.length && !agent.status.terminal && <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title={tab === 'terminal' ? 'No commands yet' : 'No problems'} description="Commands the agent runs are listed here." />}
     </Pane>
   )
@@ -1169,11 +1171,14 @@ function AgentView({ agent, focus, onOpen, onPaste, onReveal }) {
 }
 
 function BrowserView() {
-  const [url, setUrl] = useState('http://localhost:3000')
+  const [typed, setUrl] = useState('http://localhost:3000')
+  const url = typed.trim()
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/i.test(url)
+  const go = () => window.open(url, '_blank', 'noopener')
   return (
     <Pane>
-      <TextInput label="Address" isLabelHidden size="sm" value={url} onChange={setUrl} startIcon={GlobeAltIcon} />
-      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url)} onClick={() => window.open(url, '_blank', 'noopener')} />
+      <TextInput label="Address" isLabelHidden size="sm" value={typed} onChange={setUrl} onKeyDown={(e) => e.key === 'Enter' && local && go()} startIcon={GlobeAltIcon} />
+      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!local} onClick={go} />
       <EmptyState isCompact icon={<Icon icon={GlobeAltIcon} size="md" />} title="No preview inside this panel yet" description="Local addresses open in a new tab." />
     </Pane>
   )
@@ -1286,7 +1291,7 @@ export function Details({ agent, factory, onOpen }) {
         {prs.map((pr) => (
           <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
-        {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
+        {open && <Text type="supporting" color="secondary">{git?.error ? 'Git could not list uncommitted files.' : loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
         {open && loose.map((r, i) => (
           <Fragment key={r.key}>
@@ -1734,9 +1739,10 @@ export function App() {
     setPreviewOpen(false)
     setWide(false)
   }
-  // An expanded panel covers the thread, so showing something there brings it back first.
+  // An expanded panel covers the thread, and so does any panel in a narrow window: showing something there brings it back first.
   const showInThread = (key) => {
-    setWide(false)
+    if (panelStartsOpen(window.innerWidth)) setWide(false)
+    else hidePanel()
     reveal(key)
   }
   useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))

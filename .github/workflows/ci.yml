@@ -108,7 +108,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun test
+      # Intel Macs here are slow and uneven: a test that takes 0.2 s in one run took over 5 s, Bun's limit, in another.
+      - run: bun test --timeout 30000
       # The zip a person publishes as a release (mac/README.md), made while package.json has a version without a release yet.
       - id: release
         run: |

@@ -3720,8 +3720,8 @@ nav[aria-label="Side navigation"] *, .astryx-mobile-nav * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
 nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 12px; }
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
-.fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-left: 17px; }
-.fl-task > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-inline: 8px; }
+.fl-task > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-task { user-select: none; }
 .fl-task-mark { display: inline-flex; color: var(--color-text-secondary); }
 .fl-task-mark.is-you { color: var(--color-text-warning); }
@@ -3754,8 +3754,6 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-lights [aria-label="Minimize"] { background: #febc2e; }
 .fl-lights [aria-label="Zoom"] { background: #28c840; }
 nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block: 5px; }
-.fl-task .astryx-status-dot { width: 5px; height: 5px; }
-.fl-task .fl-dot-off { visibility: hidden; }
 nav[aria-label="Side navigation"] button[aria-label$="tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; width: 28px; height: 28px; }
 .fl-main [role="log"] .astryx-chat-message-bubble { padding-left: 0; padding-right: 0; }
 .fl-main [role="log"] .astryx-badge { width: 11px; height: 11px; min-height: 0; padding: 0; border-radius: 2px; font-size: 7px; font-weight: 700; justify-content: center; }

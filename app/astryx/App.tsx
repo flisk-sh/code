@@ -196,12 +196,11 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
       label={task.title}
       href="#"
       isSelected={task.active}
-      icon={task.waiting ? <StatusDot variant="warning" label="Waiting for you" /> : task.working ? <Spinner size="sm" label="Running" isLabelHidden /> : task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.working && !task.waiting && <Spinner size="sm" label="Running" isLabelHidden />}{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
@@ -261,7 +260,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     <SideNav
       handleRef={handleRef}
       collapsible
-      resizable={{ defaultWidth: 220, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-6' }}
+      resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-7' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
           <HStack gap={2} vAlign="center" className="fl-lights">
@@ -288,15 +287,17 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
         {planning && !archived && !query.trim() && <><SideNavItem label={planning.label} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} /><Text type="supporting" color="secondary" className="fl-time">{planning.detail}</Text></>}
         {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
-        {groups.map(([name, items]) => (
-          <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
-            <VStack gap={0.5}>
+        {groups.map(([name, items]) => {
+          const rows = (
+            <VStack key={name} gap={0.5}>
               {items.map((t) => (
                 <TaskItem key={t.id} task={t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
               ))}
             </VStack>
-          </SideNavItem>
-        ))}
+          )
+          // One project, the open one: its name is at the bottom of the sidebar already, so no folder row over the tasks.
+          return groups.length === 1 && name === agent.status.project ? rows : <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>{rows}</SideNavItem>
+        })}
       </SideNavSection>
     </SideNav>
   )

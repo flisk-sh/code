@@ -3,7 +3,7 @@
 // through journal.ts journaledWrite, so undo restores the prior bytes (ADR-118).
 import { realpathSync, statSync } from 'node:fs'
 import { relative } from 'node:path'
-import { isProtectedPath } from '../modes'
+import { isProtectedPath, PROTECTED_NOTE } from '../path-class'
 import { journaledWrite } from '../journal'
 import { PathError, resolveInProject } from '../paths'
 import { relPath } from './read-file'
@@ -21,10 +21,10 @@ export const fail = (e: unknown): ToolResult => {
   return { ok: false, error: e instanceof Error ? e.message : String(e) }
 }
 
-// Refusal for a protected resolved target (.git, .github, .claude, .mcp.json) (modes.ts isProtectedPath). Shared with edit_file.
+// Refusal for a protected resolved target (path-class.ts). Shared with edit_file.
 export function protectedRefusal(root: string, real: string): ToolResult | null {
   const rel = relative(realpathSync(root), real)
-  return isProtectedPath(rel) ? { ok: false, error: 'secret: protected: writes under .git, .github, .claude and to .mcp.json are refused' } : null
+  return isProtectedPath(rel) ? { ok: false, error: `secret: protected: ${PROTECTED_NOTE}` } : null
 }
 
 export function writeFile(ctx: ToolCtx, input: WriteInput): ToolResult {

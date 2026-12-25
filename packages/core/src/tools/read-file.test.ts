@@ -23,7 +23,7 @@ beforeAll(() => {
   writeFileSync(join(root, '.ssh', 'config'), 'Host *\n')
   writeFileSync(join(root, 'key.pem'), 'pem\n')
   writeFileSync(join(root, 'app-data', 'paste.key'), 'k\n')
-  writeFileSync(join(root, 'token.txt'), 'token ghp_' + 'a'.repeat(24) + ' end\n')
+  writeFileSync(join(root, 'tokens.txt'), 'token ghp_' + 'a'.repeat(24) + ' end\n')
   writeFileSync(join(outside, 'secret.txt'), 'outside\n')
   symlinkSync(outside, join(root, 'link-out'))
   symlinkSync(join(root, 'src', 'a.ts'), join(root, 'link-in'))
@@ -68,7 +68,7 @@ test('default cap is 256 KiB', () => {
 })
 
 test('redacts known key shapes in the returned text', () => {
-  const r = readFileTool(root, 'token.txt')
+  const r = readFileTool(root, 'tokens.txt')
   expect(r.ok).toBe(true)
   if (r.ok) {
     expect(r.text).toContain('[redacted]')

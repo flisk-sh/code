@@ -87,26 +87,6 @@ export function schemasFor(tools: readonly ToolDef[] = TOOLS): ToolSpec[] {
 /** What a subagent may use: reads only, never writes, commands or another fan-out. */
 export const SUBAGENT_TOOLS: readonly ToolDef[] = TOOLS.filter((t) => t.cls === 'read' && t.name !== 'subagents' && t.name !== 'update_plan')
 
-// Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config),
-// root .github/** (CI workflows), and .claude/** and .mcp.json (agent configuration). Input is a project-relative path. Case-insensitive, like the default APFS volume.
-export function isProtectedPath(rel: string): boolean {
-  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean).map((s) => s.toLowerCase())
-  return parts[0] === '.github' || parts.some((p) => p === '.git' || p === '.claude' || p === '.mcp.json')
-}
-
-// Execution-sensitive paths: protected paths plus build and dependency config. These are not refused
-// outright. Nothing auto-writes them yet, and canAutoWrite refuses them. Input is a project-relative path.
-const SENSITIVE_BASENAMES = new Set([
-  'Makefile', 'package.json', 'package-lock.json', 'bun.lock', 'bun.lockb', 'yarn.lock',
-  'pnpm-lock.yaml', '.npmrc', '.envrc', '.gitattributes',
-])
-
-export function isExecSensitive(rel: string): boolean {
-  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean)
-  const base = parts[parts.length - 1] ?? ''
-  return isProtectedPath(rel) || SENSITIVE_BASENAMES.has(base)
-}
-
 // T1-T5: taint is task-scoped and sticky. Only a UI action clears it.
 export interface TaintState { readonly tainted: boolean }
 export const CLEAN: TaintState = { tainted: false }
@@ -135,10 +115,4 @@ export function decideCall(tool: string, s: TaintState, tools: readonly ToolDef[
   const def = tools.find((t) => t.name === tool)
   if (!def) return 'deny'
   return finalDecision(gate(def.cls, s.tainted), def.cls, s)
-}
-
-// T3: auto write only in Autonomous, clean taint, inside the root, not denied, not execution-sensitive.
-// Not wired: Autopilot (ADR-126) is the owner's choice to run without asking, taint or not.
-export function canAutoWrite(i: { autonomous: boolean; taint: TaintState; rel: string; inRoot: boolean; denied: boolean }): boolean {
-  return i.autonomous && !i.taint.tainted && i.inRoot && !i.denied && !isExecSensitive(i.rel)
 }

@@ -225,3 +225,9 @@ test('p, r and E are inline only for the interpreters that mean inline code', ()
   expect(validateCommand(['node', '--title', 'x', '-e', '1'], ROOT).ok).toBe(false)
   expect(validateCommand(['node', '-C', 'dev', '-e', '1'], ROOT).ok).toBe(false)
 })
+
+test('a flag that starts another program is refused, the everyday use of the same program is not (issue 295)', () => {
+  const ok = (line: string) => validateCommand(line.split(' '), ROOT).ok
+  for (const line of ['rg --pre sh x .', 'rg --pre=sh x', 'fd -x sh', 'fd --exec-batch rm', 'tar cf /dev/null --checkpoint=1 --checkpoint-action=exec=sh .', 'tar xf a.tar --to-command=sh', 'ssh -o ProxyCommand=x host', 'rsync -e sh a b:c', 'rsync -ave sh a b:c', 'npm exec -- sh', 'yarn dlx evil', 'pnpm dlx evil', 'bun x evil', 'git grep --open-files-in-pager=sh x', 'git grep -Osh x', 'vim -c !sh', 'vim +!sh f', 'less +!sh f', 'man -P sh ls', 'emacs --batch --eval x', 'gdb -batch -ex x', 'tcpdump -z sh -w f', 'osascript -e x', 'expect -c x', 'sqlite3 db .shell']) expect([line, ok(line)]).toEqual([line, false])
+  for (const line of ['rg --pretty x .', 'rg -e x', 'fd -tx', 'fd -e ts', 'tar xzf a.tgz', 'tar -czf a.tgz src', 'ssh host uptime', 'rsync -a a b', 'rsync -av -e ssh a b:c', 'npm run build', 'npm test', 'bun test', 'pnpm install', 'git grep x', 'git grep -n Only', 'git log -Ofoo', 'vim f', 'less f', 'man ls', 'cargo run', 'go generate ./...']) expect([line, ok(line)]).toEqual([line, true])
+})

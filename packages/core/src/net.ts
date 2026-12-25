@@ -35,7 +35,13 @@ const V4_DENIED: Array<[[number, number, number, number], number]> = [
   [[172, 16, 0, 0], 12], // RFC1918
   [[192, 168, 0, 0], 16], // RFC1918
   [[100, 64, 0, 0], 10], // CGNAT
-  [[224, 0, 0, 0], 4], // multicast
+  [[192, 0, 0, 0], 24], // protocol assignments
+  [[192, 0, 2, 0], 24], // documentation
+  [[192, 88, 99, 0], 24], // 6to4 relays
+  [[198, 18, 0, 0], 15], // benchmarks
+  [[198, 51, 100, 0], 24], // documentation
+  [[203, 0, 113, 0], 24], // documentation
+  [[224, 0, 0, 0], 3], // multicast, reserved, broadcast
 ]
 
 function v4ToInt(ip: string): number | null {
@@ -80,14 +86,15 @@ function deniedV6(ip: string): boolean {
   if (!g) return true
   const low32 = g[6] * 65536 + g[7]
   const zeroHigh = g.slice(0, 5).every((x) => x === 0)
-  // ::, ::1, ::a.b.c.d (compatible) and ::ffff:a.b.c.d (mapped): judge the embedded IPv4.
-  if (zeroHigh && (g[5] === 0 || g[5] === 0xffff)) return deniedInt(low32)
+  // ::ffff:a.b.c.d (mapped): judge the embedded IPv4.
+  if (zeroHigh && g[5] === 0xffff) return deniedInt(low32)
   // 64:ff9b::/96 NAT64: judge the embedded IPv4.
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return deniedInt(low32)
-  if ((g[0] & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
-  if ((g[0] & 0xfe00) === 0xfc00) return true // fc00::/7 ULA
-  if ((g[0] & 0xff00) === 0xff00) return true // ff00::/8 multicast
-  if (g[0] === 0x2001 && g[1] === 0xdb8) return true // 2001:db8::/32 documentation
+  // Only public unicast, 2000::/3, may be reached (ADR-173). Inside it, not the ranges that wrap another address or are no host.
+  if ((g[0] & 0xe000) !== 0x2000) return true
+  if (g[0] === 0x2001 && (g[1] < 0x200 || g[1] === 0xdb8)) return true // Teredo, ORCHID and other special use; documentation
+  if (g[0] === 0x2002) return true // 6to4
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true // documentation
   return false
 }
 

@@ -27,6 +27,9 @@ test.each([
   ['100.128.0.1', false],
   ['224.0.0.1', true],
   ['239.255.255.255', true],
+  ...['192.0.0.1', '198.18.0.1', '198.19.255.255', '192.88.99.1', '192.0.2.1', '198.51.100.7', '203.0.113.1', '240.0.0.1', '255.255.255.255'].map((ip): [string, boolean] => [ip, true]),
+  ['198.20.0.1', false],
+  ['192.0.1.1', false],
   ['8.8.8.8', false],
   ['1.1.1.1', false],
   ['93.184.216.34', false],
@@ -42,20 +45,26 @@ test.each([
   ['fe80::1', true],
   ['FE80::1', true],
   ['febf::1', true],
-  ['fec0::1', false], // outside fe80::/10
+  ['fec0::1', true], // site-local
   ['fc00::1', true],
   ['fd12:3456::1', true],
-  ['fe00::1', false], // outside fc00::/7
+  ['fe00::1', true], // no public unicast
   ['ff02::1', true],
   ['2001:db8::1', true],
   ['2606:4700:4700::1111', false],
+  ['2001:4860:4860::8888', false],
+  ['2a00:1450:4001::1', false],
+  ['2002:a9fe:a9fe::1', true], // 6to4 around the metadata address
+  ['2001:0:4136:e378:8000:63bf:3fff:fdd2', true], // Teredo
+  ['64:ff9b:1::7f00:1', true], // local-use NAT64
+  ['3fff::1', true],
   ['::ffff:127.0.0.1', true],
   ['::ffff:7f00:1', true],
   ['::ffff:10.0.0.5', true],
   ['::ffff:169.254.169.254', true],
   ['::ffff:a9fe:a9fe', true],
   ['::ffff:8.8.8.8', false],
-  ['::8.8.8.8', false],
+  ['::8.8.8.8', true], // compatible form, no longer in use
   ['::127.0.0.1', true],
   ['64:ff9b::7f00:1', true], // NAT64 embedding loopback
   ['64:ff9b::808:808', false],

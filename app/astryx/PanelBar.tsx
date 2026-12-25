@@ -14,12 +14,10 @@ import { mergeProps } from '@astryxdesign/core/utils'
 import {
   ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
-  ChatBubbleLeftEllipsisIcon,
   CheckIcon,
   ChevronDownIcon,
   CodeBracketSquareIcon,
   CommandLineIcon,
-  ComputerDesktopIcon,
   CpuChipIcon,
   DocumentTextIcon,
   FolderIcon,
@@ -147,9 +145,6 @@ export function PanelBar({ panel, running, wide, onOpen, onHide, onExpand }) {
           button={menuButton('New tab', PlusIcon)}
           items={[
             ...NEW_TABS.map((id) => ({ label: TAB_META[id].label, icon: TAB_META[id].icon, endContent: TAB_META[id].keys ? <Kbd keys={TAB_META[id].keys} /> : undefined, onClick: () => onOpen(id) })),
-            { type: 'divider' },
-            { label: 'New side chat', icon: ChatBubbleLeftEllipsisIcon, isDisabled: true },
-            { label: 'iOS Simulator', icon: ComputerDesktopIcon, isDisabled: true },
           ]}
         />
         <IconButton label="Expand panel" aria-pressed={wide} variant={wide ? 'secondary' : 'ghost'} size="sm" icon={<Icon icon={wide ? ArrowsPointingInIcon : ArrowsPointingOutIcon} size="sm" />} onClick={onExpand} />

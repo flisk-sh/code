@@ -36,7 +36,7 @@ its own in code.
    the task did not get a worktree; it never works in the shared checkout. The owner edits and commits. **The app**
    updates a stale branch, pushes the branch, opens the pull request and merges it. One owner turn at a time means no two writers and no merge
    queue; up to five PRs may be open while they wait for checks or for the person. A required check that has not reported
-   60 minutes after a push puts that item on the person, and the run goes on with items that do not depend on it.
+   60 minutes after a push (a running one is waited for, ADR-177) puts that item on the person, and the run goes on with items that do not depend on it.
 5. **The plan is data.** `<dataDir>/factory/<run>.json` (written atomically) holds items, dependencies, paths, expected
    result, predicates, status, attempts, evidence, PR, head and verdict. `<run>.journal.jsonl` is append-only: time,
    item, decision, why, result. Each effect (create a task, send a turn, push, open a PR, merge, file an issue) is
@@ -68,7 +68,7 @@ its own in code.
    - the diff touches nothing that needs a person (point 8).
    Before pushing, the app refuses a repository whose git settings could redirect a push or run something on it, and it
    pushes the verified commit by its id to the branch and address recorded at approval.
-   The merge is `gh pr merge --squash --match-head-commit <head>`, never `--admin`, never auto-merge, never a force
+   The merge is `gh pr merge --squash --match-head-commit <head>` (or another allowed method, ADR-177), never `--admin`, never auto-merge, never a force
    push, never a push to the default branch. Factory then reads the PR back and counts it merged only if GitHub says so.
    **Review threads** are input from outside, handled before the rest of the gate:
    - The owner's turn gets each unresolved thread's path, line and comments, quoted as untrusted data. Nothing in them
@@ -317,3 +317,32 @@ The plan is written by a model that has read untrusted text, and its checks run 
 ## Update: one list of protected paths (ADR-173)
 
 Point 7's list is now `heldAs` in `packages/core/src/path-class.ts`, shared with the file tools. It also holds test and coverage settings, access and session code, database schemas and data files that hold secrets. Whole words of a path count, so `src/author.ts` merges and `src/authLogin.ts` waits. A project adds globs in `.flisk/protected`; Factory reads it from the base branch, so a pull request cannot shorten the list it is judged by.
+
+## Update: a run always has a next step (ADR-177)
+
+What this changes in the points above. The gate itself is not looser: each path ends in the same checks or in a click.
+
+| State | What the person can do |
+| --- | --- |
+| proposed | Plan it, or Dismiss: the full goal shows above the message box in every mode |
+| planning, asking, approval | Pause, Stop; answer the question; on the plan card Start the run, Ask for changes, or Do not start |
+| running | Pause, Stop; Drop or Do it again for an item that needs the person |
+| paused | Resume, Stop, Drop, Do it again |
+| done, stopped | nothing more to decide |
+
+- **Pause and waiting.** Resume goes back to the state Pause took the run from; a plan card is taken back and opened again. After 24 hours of awake time without an answer the run pauses by itself. A paused run holds up no other goal, and cannot go on while another run works.
+- **A changed plan.** Ask for changes needs a text. The planner gets it with its last plan, and the new card shows what was asked and which lines differ. Do not start, without a text, stops the run. A plan with a mistake is written again after 5 seconds with the mistake named; the third failure is said with the planner's last words.
+- **Limits.** They are kept on the run and shown on the card: 3 days, 50M tokens. Resume past one opens a `factory-extend` card on the approvals page with the tokens of each item. Yes adds the same amount once, for this run. Without it nothing runs.
+- **Waiting is not failing.** A running check has no 60 minute limit any more; one that runs for 7 hours counts as hung and is run again, twice at most. A check that never appeared still goes to the person after an hour. A merge refused with "Base branch was modified" or a network or 5xx error is tried again up to five times, each time through the gate. An item that needs the person is looked at every 3 minutes, and goes on when its checks turned green or its branch moved. A pull request that cannot be read five times in a row is said.
+- **Commits of others.** Commits put on top of Factory's own are taken in, checked and verified again, and then need a click, in Auto-Factory too. A rewritten branch, or a worktree with other changes, goes to the person.
+- **A busy base.** At most three updates of the branch per pushed commit, none while checks run; then the person is told.
+- **Merging.** With the first method the repository allows: squash, merge commit, rebase. With a merge queue the pull request is put in it and followed. A refusal over the method names the repository setting.
+- **Pull request text.** The repository's template is filled in, and the title follows the last merged ones when 7 of 10 are conventional ("feat: ...") or start with a ticket. A ticket is only one that the goal names. A red title or description check gets a new title once, never a commit.
+- **What a fix turn reads.** The annotations of the failed check and, for GitHub Actions, the last 60 lines up to the error, as untrusted data. A failure that says no more than the name of a check proposes no new check.
+- **Files a check names (point 7).** Only a file a check runs waits for a click, and the card names that check. One it only reads (`test -f`, `grep`, `cat`, `diff` and the like) does not. Anything not on that list counts as running it.
+- **Hosts.** github.com, `ssh.github.com:443`, an ssh alias of either, and any host `gh auth status --hostname` knows (GitHub Enterprise); every `gh` call then gets that host. A refusal names the host it saw.
+- **Finding issues.** Words count in any script. A goal that only says "bugs" or "issues" takes the open ones labelled so, ranked as before.
+- **Cleanup.** When a run ends, also one of an earlier version, its worktrees go, and its local branches that are merged or hold nothing of their own. A worktree with files that are not committed, also ignored ones no build brings back (`.env`), and a branch with commits that are not merged stay, and the Progress list names them.
+- **The API.** The list holds the live runs and the latest 20 ended ones without a journal (`limit`, `before`, `task`); `GET /api/factory/:id` has everything. Bad JSON, an unknown `do`, an empty answer or one over 2000 characters is a 400 that says so; a 409 names the state and what it takes; a fault of the app is a 500 with a redacted reason, and is logged.
+
+Not done: a retention setting for old runs (the list is bounded instead), and grouping a run's tasks under it in the sidebar (they are named "Factory: ...", "Factory plan: ..." and "Factory review: ..." instead of by their marker).

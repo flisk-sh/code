@@ -40,6 +40,8 @@ export interface GateFacts {
   gel?: boolean
   /** Factory opened the pull request as a draft and no person has taken that over. */
   madeDraft?: boolean
+  /** Somebody else's commits are on the branch: the app took them in, and the person looks before a merge. */
+  foreign?: boolean
   /** Milliseconds since the head was pushed. */
   age: number
 }
@@ -52,15 +54,21 @@ export const EXTERNAL: ReadonlySet<string> = new Set(['a review thread is open',
 export const noRatchet = (cls: string): boolean => EXTERNAL.has(cls) || cls.startsWith('predicate ')
 
 export const SILENT_CHECK_MS = 60 * 60_000
+/** A check that runs longer than this hangs: GitHub ends its own jobs after six hours. */
+export const HUNG_CHECK_MS = 7 * 60 * 60_000
+/** Updates of one pull request from its base before the person is told that the base moves faster than the checks. */
+export const MAX_UPDATES = 3
 const RED = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'])
 
-const outcome = (c: Check): 'green' | 'red' | 'running' | 'other' => {
+/** How a check stands. `other` ended without being green or red. */
+export const outcome = (c: Check): 'green' | 'red' | 'running' | 'other' => {
   const done = c.state ?? (c.status === 'COMPLETED' ? c.conclusion : undefined)
   if (done === 'SUCCESS') return 'green'
   if (RED.has(done ?? '')) return 'red'
   return done === undefined || done === 'PENDING' || done === 'EXPECTED' ? 'running' : 'other'
 }
 
+export const CLOSED = 'the pull request was closed without a merge: redo it on a new pull request, or drop it'
 export const NEEDS_REVIEW = 'waiting for an approving review'
 /** Somebody's last word on the pull request is "Request changes", or GitHub counts one that was not read. */
 export const asksChanges = (r?: Reviews): boolean => !!r && (r.asks.length > 0 || r.decision === 'CHANGES_REQUESTED')
@@ -71,11 +79,13 @@ export function mergeGate(f: GateFacts): Gate {
   const late = (why: string) => no(f.age > SILENT_CHECK_MS ? 'stuck' : 'wait', why)
   const { pr } = f
   if (pr.state === 'MERGED') return no('merged', 'merged')
-  if (pr.state === 'CLOSED') return no('stuck', 'the pull request was closed without a merge')
+  if (pr.state === 'CLOSED') return no('stuck', CLOSED)
   if (pr.head !== f.pushed) return late('the pull request is not at the commit Factory pushed')
   if (pr.mergeable === 'CONFLICTING') return no('fix', 'it conflicts with its base')
 
   const waiting: string[] = []
+  // Reported and still going: that is waiting, however long it takes.
+  let running = ''
   if (pr.more) waiting.push('not every check and review thread could be read')
   if (!pr.checks.length) waiting.push('no check has reported')
   for (const r of f.required) if (!pr.checks.some((c) => c.name === r.name && (!r.app || c.app === r.app))) waiting.push(`required check "${r.name}" has not reported`)
@@ -83,7 +93,7 @@ export function mergeGate(f: GateFacts): Gate {
     const got = outcome(c)
     const optional = f.optional.includes(c.name) && !f.required.some((r) => r.name === c.name)
     if (got === 'red') return no('fix', `check "${c.name}" failed`)
-    if (got === 'running') waiting.push(`check "${c.name}" is running`)
+    if (got === 'running') running ||= `check "${c.name}" is running`
     // GitHub counts skipped and neutral as passing; cancelled is fine only for a check nothing requires.
     else if (got === 'other' && !(/^(SKIPPED|NEUTRAL)$/.test(c.conclusion ?? '') || (f.optional.includes(c.name) && optional))) waiting.push(`check "${c.name}" ended ${c.conclusion ?? c.state}, which is not green`)
   }
@@ -91,7 +101,8 @@ export function mergeGate(f: GateFacts): Gate {
   const answer = (t: { key?: string }) => f.answers?.[t.key ?? '']
   if (open.some((t) => !answer(t))) return no('answer', 'a review thread is open')
   if (f.results.includes('fail')) return no('fix', `predicate ${f.predicates[f.results.indexOf('fail')]?.id} fails`)
-  if (f.results.length < f.predicates.length || f.results.includes('inconclusive')) return late('a predicate could not be decided')
+  if (f.results.length < f.predicates.length || f.results.includes('inconclusive')) return running ? no('wait', running) : late('a predicate could not be decided')
+  if (running) return no('wait', running)
   if (waiting.length) return late(waiting[0]!)
   if (asksChanges(pr.reviews)) return no('changes', `${pr.reviews!.asks.map((a) => a.author).join(' and ') || 'a reviewer'} asked for changes in a review`)
   // While it waits for a reviewer it is not updated each time the base moves.
@@ -110,9 +121,9 @@ export function mergeGate(f: GateFacts): Gate {
   // A draft Factory made is lifted once the verifier passed this very commit and patch; a person's draft is never.
   const ours = pr.draft && f.madeDraft === true
   if (ours && (v.head !== pr.head || v.patchId !== f.patchId)) return no('verify', 'no verifier verdict covers this commit')
-  const held = [...needsPerson(f.changed, f.files, f.predicates, f.guarded), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
+  const held = [...needsPerson(f.changed, f.files, f.predicates, f.guarded), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : []), ...(f.foreign ? ['somebody else pushed commits to it'] : [])]
   if (held.length && f.clicked !== f.patchId) {
-    const onlyChange = (!pr.draft || ours) && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates, f.guarded)
+    const onlyChange = (!pr.draft || ours) && !f.co && !f.foreign && f.gel === true && gelCovers(f.changed, f.files, f.predicates, f.guarded)
     return onlyChange ? (ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : unreviewed ? no('review', NEEDS_REVIEW) : no('merge', GEL_PROOF)) : no('person', held.join('; '))
   }
   if (ours) return no('ready', 'the verifier passed this commit, so Factory takes the draft off')
@@ -149,17 +160,26 @@ export function inPaths(path: string, files: readonly string[]): boolean {
   return files.some((f) => path === f || path.startsWith(f.replace(/\/?$/, '/')) || (f.includes('*') && new RegExp(`^${f.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*\*\/?|\*/g, (m) => (m === '*' ? '[^/]*' : '.*'))}$`).test(path)))
 }
 
+/** Programs that read the files they are given and never run them. */
+const READERS = new Set(['test', '[', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'diff', 'cmp', 'wc', 'jq', 'head', 'tail', 'ls', 'stat', 'file', 'sort', 'uniq', 'cut'])
+/** The predicate that runs this file, if any. Anything but a known reader counts as running every file it names, and so does a reader that takes its pattern or program from a file. */
+function runBy(path: string, predicates: readonly Predicate[]): Predicate | undefined {
+  return predicates.find(({ argv }) => {
+    const reads = READERS.has(argv[0] ?? '') && !argv.some((a) => /^(-[a-zA-Z]*f|--(from-)?file(=.*)?)$/.test(a) && argv[0] !== 'test' && argv[0] !== '[')
+    return (reads ? argv.slice(0, 1) : argv).some((a) => a.replace(/^\.\//, '') === path)
+  })
+}
+
 /** Why a change may not merge without a click (ADR-158 points 7 and 8). */
 export function needsPerson(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[], guarded: readonly string[] = []): string[] {
   const out: string[] = []
-  const named = new Set(predicates.flatMap((p) => p.argv.map((a) => a.replace(/^\.\//, ''))))
   if (!changed.length) out.push('the change could not be read')
   for (const c of changed) if (c.unread) out.push(`${c.path} was too large to read`)
   for (const c of changed) {
     const held = heldAs(c.path, guarded)
     if (held) out.push(`${c.path} is ${held}`)
     // Changing a file a check runs could weaken the check. A new one inside the item's paths is the item's own test.
-    else if (named.has(c.path) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by a predicate`)
+    else if (runBy(c.path, predicates) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by the check \`${runBy(c.path, predicates)!.argv.join(' ').slice(0, 200)}\``)
     else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} ${EDITED_TEST}`)
     else if (c.skips > 0) out.push(`${c.path} adds a skipped test`)
     else if (!inPaths(c.path, files)) out.push(`${c.path} is outside the item's paths`)
@@ -180,26 +200,32 @@ export function overLimit(l: Limits, used: { wallMs: number; tokens: number; qui
 export interface Issue { number: number; title: string; body: string; labels: string[]; createdAt: number }
 export interface Rated { number: number; title: string; score: number; why: string[] }
 
-/** Deterministic: the same issues, goal and time give the same order. An issue that shares no word with the goal is left out. */
+/** Words that say "the open bugs" and name no subject. */
+const GENERIC = new Set(['bugs', 'issue', 'issues', 'most', 'important', 'urgent', 'critical', 'priority', 'priorities', 'open', 'next', 'some', 'every', 'solve', 'resolve', 'fixes', 'please'])
+const ASKS_ISSUES = /\b(bugs?|issues?|priorit\w*|urgent|critical|p[0-3])\b/i
+
+/** Deterministic: the same issues, goal and time give the same order. An issue that shares no word with the goal is left out, unless the goal asks for bugs or issues and its labels say it is one. */
 export function rateIssues(issues: readonly Issue[], goal: string, now: number): Rated[] {
-  const words = [...new Set(goal.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])].filter((w) => !['make', 'work', 'with', 'that', 'this', 'from', 'flisk', 'should'].includes(w))
+  const words = [...new Set(goal.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])].filter((w) => !['make', 'work', 'with', 'that', 'this', 'from', 'flisk', 'should'].includes(w) && !GENERIC.has(w))
+  const byLabel = ASKS_ISSUES.test(goal)
   return issues.map((i) => {
     const why: string[] = []
     let score = 0
     const add = (n: number, reason: string) => { score += n; why.push(`${reason} +${n}`) }
-    const text = `${i.title}\n${i.body}`.toLowerCase()
+    const labels = i.labels.join(' ').toLowerCase()
+    const text = `${i.title}\n${i.body}\n${labels}`.normalize('NFC').toLowerCase()
     const hits = words.filter((w) => text.includes(w.replace(/s$/, '')))
     if (hits.length) add(10 * Math.min(hits.length, 4), `mentions ${hits.slice(0, 4).join(', ')}`)
-    const labels = i.labels.join(' ').toLowerCase()
     const p = /\bp([0-3])\b/.exec(labels)
     if (p) add((4 - Number(p[1])) * 5, `label p${p[1]}`)
-    if (/\bbug\b/.test(labels)) add(5, 'bug')
+    const bug = /\bbug\b/.test(labels)
+    if (bug) add(5, 'bug')
     if (/steps to reproduce|repro/.test(text)) add(4, 'has a reproduction')
     if (/needs a test|add a test/.test(text)) add(3, 'names a test')
     if (/\bblocks #\d+/.test(text)) add(6, 'blocks another')
     const weeks = Math.min(4, Math.floor((now - i.createdAt) / (7 * 86_400_000)))
     if (weeks > 0) add(weeks, 'age')
-    return { number: i.number, title: i.title.slice(0, 200), score: hits.length ? score : 0, why }
+    return { number: i.number, title: i.title.slice(0, 200), score: hits.length || (byLabel && (p || bug)) ? score : 0, why }
   }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score || a.number - b.number)
 }
 
@@ -362,34 +388,44 @@ export function planFrom(v: Record<string, unknown>): Plan | string {
 }
 
 const GIT_WRITES = new Set(['push', 'remote', 'config', 'update-ref', 'send-pack', 'credential', 'lfs'])
+/** The forms of `git remote` and `git config` that only read. */
+const readsGit = (sub: string, rest: readonly string[]): boolean =>
+  sub === 'remote' ? !rest.length || /^(-v|--verbose|show|get-url)$/.test(rest[0]!)
+    : sub === 'config' && rest.some((w) => /^(--get|--get-all|--get-regexp|--list|-l)$/.test(w)) || (sub === 'config' && /^(get|list)$/.test(rest[0] ?? ''))
 /** Git options whose value is the next word. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--config-env'])
 
+// A command line as words, read twice: quoted text as one word (`git -c "a=b c" push`), and quotes as spaces (`bash -c "git push"`).
+const readings = (cmd: string): string[][] =>
+  cmd.split(/[;&|\n()`]/).flatMap((part) => [part.match(/"[^"]*"|'[^']*'|[^\s'"]+/g) ?? [], part.split(/[\s'"]+/).filter(Boolean)])
+
 /** Whether a git in this command line has one of those as its subcommand. Word by word, so no input can make it slow. */
-function gitWrites(cmd: string): boolean {
-  // Read twice: quoted text as one word (`git -c "a=b c" push`), and quotes as spaces (`bash -c "git push"`).
-  const reads = (part: string) => [part.match(/"[^"]*"|'[^']*'|[^\s'"]+/g) ?? [], part.split(/[\s'"]+/).filter(Boolean)]
-  return cmd.split(/[;&|\n()`]/).flatMap(reads).some((words) => words.some((word, at) => {
-    // The programs behind the subcommands, and the keychain git reads its password from.
-    if (/(^|\/)git-(push|send-pack|credential[\w-]*|lfs)$/.test(word)) return true
-    // The keychain tool, but not a folder or a word that happens to be called security.
-    if (/(^|\/)security$/.test(word) && words.slice(at + 1).some((w) => /^(-i|find-(generic|internet)-password|dump-keychain|unlock-keychain|export)$/.test(w))) return true
-    if (word !== 'git' && !word.endsWith('/git')) return false
-    let i = at + 1
-    for (; words[i]?.startsWith('-'); i += GIT_VALUED.has(words[i]!) ? 2 : 1) {
-      // Settings given on the line can rename a push to anything (`-c alias.p=push`).
-      if (words[i] === '-c' || words[i]!.startsWith('--config-env')) return true
-    }
-    return GIT_WRITES.has(words[i] ?? '')
-  }))
-}
+const gitWrites = (words: string[]): boolean => words.some((word, at) => {
+  // The programs behind the subcommands, and the keychain git reads its password from.
+  if (/(^|\/)git-(push|send-pack|credential[\w-]*|lfs)$/.test(word)) return true
+  // The keychain tool, but not a folder or a word that happens to be called security.
+  if (/(^|\/)security$/.test(word) && words.slice(at + 1).some((w) => /^(-i|find-(generic|internet)-password|dump-keychain|unlock-keychain|export)$/.test(w))) return true
+  if (word !== 'git' && !word.endsWith('/git')) return false
+  let i = at + 1
+  for (; words[i]?.startsWith('-'); i += GIT_VALUED.has(words[i]!) ? 2 : 1) {
+    // Settings given on the line can rename a push to anything (`-c alias.p=push`).
+    if (words[i] === '-c' || words[i]!.startsWith('--config-env')) return true
+  }
+  const sub = words[i] ?? ''
+  return GIT_WRITES.has(sub) && !readsGit(sub, words.slice(i + 1))
+})
+
+/** Words that can stand before a program: options, settings, numbers, shells, wrappers and the shell's own words. */
+const BEFORE = (w: string) => /^[-<{!$]|=|^\d+\w?$|^(then|do|else|if|while|until)$/.test(w) || SHELLS.has(w.replace(/^.*\//, '')) || WRAPPERS.has(w.replace(/^.*\//, ''))
+/** Whether `gh` is run, and not only a word in a search or a sentence. */
+const runsGh = (words: string[]): boolean => words.some((w, at) => /^["']?(?:.*\/)?gh["']?$/.test(w) && (words.slice(0, at).every(BEFORE) || /^-(exec|execdir|ok|okdir)$/.test(words[at - 1]!)))
 
 /** Commands an owner task never runs under a grant. A guardrail, not a sandbox (ADR-158). */
 export function refusedCall(tool: string, args: unknown): string | null {
   if (/^(WebFetch|WebSearch|web_fetch|add_folder)$|^(mcp__|maps_|weather_)/.test(tool)) return `${tool} is not part of a Factory run's grant.`
   const a = (args ?? {}) as { command?: unknown; argv?: unknown }
   const cmd = [a.command, a.argv].flat().filter((x) => typeof x === 'string').join(' ')
-  return /(^|[\s;&|(`'"/])gh([\s'"]|$)|\.git\/(config|hooks)|\bGIT_CONFIG/.test(cmd) || gitWrites(cmd)
+  return /\.git\/(config|hooks)|\bGIT_CONFIG/.test(cmd) || readings(cmd).some((words) => runsGh(words) || gitWrites(words))
     ? 'A Factory task does not push, run gh or change git settings; the app does that after the checks.' : null
 }
 
@@ -413,12 +449,73 @@ function describeCheck(argv: readonly string[]): string {
 
 const PLAN_CUT = 1500
 
-export function prBody(o: { title: string; what: string; issue?: number; closes?: boolean; changed: readonly string[]; predicates: readonly Predicate[] }): string {
+export function prBody(o: { title: string; what: string; issue?: number; closes?: boolean; changed: readonly string[]; predicates: readonly Predicate[]; /** The repository's pull request template. */ template?: string }): string {
   const cut = o.what.length > PLAN_CUT
   let plan = defuse(o.what.slice(0, PLAN_CUT))
   if ((plan.match(/^ {0,3}(`{3,}|~{3,})/gm) ?? []).length % 2) plan += '\n```' // a cut inside a fence must not swallow what follows
   const files = o.changed.length ? o.changed.map((f) => `- \`${f}\``).join('\n') : '- no changed file read'
   const issue = o.issue ? `${o.closes ? 'Closes' : 'Part of'} #${o.issue}\n\n` : ''
   const checks = o.predicates.length ? o.predicates.map((p) => `\`${p.argv.join(' ')}\` (${describeCheck(p.argv)})`).join(', ') : 'no item check'
-  return `${defuse(o.title).replace(/\s+/g, ' ').trim()}\n\n## Changed files\n\n${files}\n\n## Plan given to the coder\n\n${plan}${cut ? `\n\n(Cut at ${PLAN_CUT} of ${o.what.length} characters.)` : ''}\n\n${issue}Checked by Factory before opening: ${checks}.`
+  const body = `${defuse(o.title).replace(/\s+/g, ' ').trim()}\n\n## Changed files\n\n${files}\n\n## Plan given to the coder\n\n${plan}${cut ? `\n\n(Cut at ${PLAN_CUT} of ${o.what.length} characters.)` : ''}\n\n${issue}Checked by Factory before opening: ${checks}.`
+  return o.template?.trim() ? fillTemplate(o.template, body, `Checked by Factory before opening: ${checks}.`) : body
+}
+
+// ---- the pull request's title and body as the repository wants them (ADR-177) ----
+
+const CONVENTIONAL = /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]+\))?!?: \S/
+const TICKET = /^\[?([A-Z][A-Z0-9]+-\d+)\]?[: ]/
+export type TitleStyle = 'conventional' | 'ticket'
+/** The style most of the last merged pull requests share, if they share one. */
+export function titleStyle(titles: readonly string[]): TitleStyle | undefined {
+  const most = (re: RegExp) => titles.length >= 3 && titles.filter((t) => re.test(t)).length >= titles.length * 0.7
+  return most(CONVENTIONAL) ? 'conventional' : most(TICKET) ? 'ticket' : undefined
+}
+/** The item's title in that style. A ticket is only ever one the goal names. */
+export function styledTitle(title: string, style: TitleStyle | undefined, o: { goal: string; files: readonly string[] }): string {
+  if (style === 'ticket') {
+    const ticket = /\b[A-Z][A-Z0-9]+-\d+\b/.exec(o.goal)?.[0]
+    return ticket && !title.includes(ticket) ? `${ticket}: ${title}` : title
+  }
+  if (style !== 'conventional' || CONVENTIONAL.test(title)) return title
+  const all = (re: RegExp) => o.files.length > 0 && o.files.every((f) => re.test(f))
+  const kind = all(/\.(md|mdx|txt|rst)$|(^|\/)docs?\//i) ? 'docs' : all(TEST_FILE) ? 'test' : /^(fix|repair|correct|stop|prevent)\b/i.test(title) ? 'fix' : 'feat'
+  const words = title.replace(/^fix(?:es)?\s+/i, (m) => (kind === 'fix' ? '' : m))
+  return `${kind}: ${words[0]!.toLowerCase()}${words.slice(1)}`
+}
+/** A check that reads the pull request's own text: a commit cannot turn it green. */
+export const readsTitle = (check: string): boolean => /\btitle\b|semantic[-_ ]?(pr|pull)|conventional[-_ ]?commit|\bpr[-_ ]?(lint|description|body|template)/i.test(check)
+
+/** Factory's text put under the headings of the repository's template. The summary goes under the first heading that fits; a heading Factory has nothing for says so. */
+export function fillTemplate(template: string, body: string, checks: string): string {
+  const text = template.replace(/<!--[\s\S]*?-->/g, '').trim()
+  const parts = text.split(/^(?=#{1,4} )/m).filter((p) => p.trim())
+  const heads = parts.filter((p) => /^#{1,4} /.test(p))
+  if (!heads.length) return `${body}${text ? `\n\n${text}` : ''}`
+  const head = (p: string) => p.split('\n')[0]!
+  const summary = heads.find((p) => /summary|what|descri|change|overview|why/i.test(head(p))) ?? heads[0]!
+  const tests = heads.find((p) => p !== summary && /test|verif|valid|check(?!list)/i.test(head(p)))
+  return parts.map((p) => {
+    if (p === summary) return `${head(p)}\n\n${body}`
+    if (p === tests) return `${head(p)}\n\n${checks || 'No check was planned for this item.'}`
+    return !/^#{1,4} /.test(p) || p.split('\n').slice(1).join('').trim() ? p.trim() : `${head(p)}\n\nNot filled in by Factory.`
+  }).join('\n\n')
+}
+
+/** The host and repository of a git address, or null when it is neither a URL nor `user@host:path`. */
+export function parseRemote(url: string): { host: string; name: string } | null {
+  const scp = /^(?:[\w.-]+@)?([\w.-]+):(?!\/)([^?#]+)$/.exec(url)
+  let host = scp?.[1] ?? '', path = scp?.[2] ?? ''
+  if (!scp) {
+    try {
+      const u = new URL(url)
+      if (!/^(https?|ssh|git):$/.test(u.protocol)) return null
+      host = u.hostname
+      path = u.pathname
+    } catch {
+      return null
+    }
+  }
+  const name = path.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
+  // GitHub's own second address for SSH on port 443.
+  return /^[\w.-]+\/[\w.-]+$/.test(name) ? { host: host.toLowerCase().replace(/^(?:ssh|www)\.github\.com$/, 'github.com'), name } : null
 }

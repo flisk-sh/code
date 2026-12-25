@@ -206,7 +206,7 @@ export function view(wt: Worktree) {
 
 // Ignored folders that a build brings back; any other ignored file (.env, local notes, data) may be the only copy.
 const REBUILDABLE = new Set(['node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.cache'])
-const rebuildable = (entry: string) => entry.split('/').slice(0, entry.endsWith('/') ? undefined : -1).some((d) => REBUILDABLE.has(d))
+export const rebuildable = (entry: string) => entry.split('/').slice(0, entry.endsWith('/') ? undefined : -1).some((d) => REBUILDABLE.has(d))
 
 // How many commits of the folder's HEAD and the task's branch no remote branch has. 0 when the repository has no remote
 // (there is nowhere to push, and the branch stays). Undefined when git cannot say: the folder is then kept.

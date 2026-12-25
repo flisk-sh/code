@@ -842,6 +842,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
   const [refused, setRefused] = useState([])
   const [openModel, setOpenModel] = useState(0)
+  const toggleSkills = useRef(null)
   const picker = useRef(null)
   // Below this footer width Skills and Effort leave the row for the + menu (the same width as the container query in shell.css).
   const mark = useRef(null)
@@ -931,7 +932,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (
-    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
+    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} toggle={toggleSkills} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
@@ -1003,7 +1004,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void attach([...e.target.files]); e.target.value = '' }} />
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
-          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
+          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => toggleSkills.current()} />
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}

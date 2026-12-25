@@ -521,6 +521,12 @@ test('draft images are not kept: the page saves text and a count, loads into emp
   expect(app).toContain('filesNotice(files.length, lostImages)')
 })
 
+test("the UI never uses the browser's own dialogs: the Mac app's web view shows none and answers no", async () => {
+  for await (const f of new Bun.Glob('*.{ts,tsx}').scan(import.meta.dir)) {
+    if (!f.includes('.test.')) expect(await Bun.file(new URL(`./${f}`, import.meta.url)).text()).not.toMatch(/window\.(confirm|alert|prompt)\(/)
+  }
+})
+
 test('sidebar closed keeps the title clear of the switcher', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
   const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])

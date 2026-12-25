@@ -415,16 +415,18 @@ function ModePicker({ value, onChange, days, onDays }) {
   )
 }
 
-// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
+// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T cycles up, Option+Shift+T cycles down.
 function EffortPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
   const i = Math.max(0, EFFORTS.findIndex((e) => e.value === value))
   const step = (d) => onChange(EFFORTS[Math.min(EFFORTS.length - 1, Math.max(0, i + d))].value)
+  // Past the last level it starts again at the first; the step buttons stop there instead.
+  const cycle = (d) => onChange(EFFORTS[(i + d + EFFORTS.length) % EFFORTS.length].value)
   useEffect(() => {
     const onKey = (e) => {
       if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyT') return
       e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
+      cycle(e.shiftKey ? -1 : 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -440,7 +442,7 @@ function EffortPicker({ value, onChange }) {
             </button>
           ))}
           <Divider />
-          <button type="button" className="fl-effort-row" onClick={() => step(1)}>
+          <button type="button" className="fl-effort-row" onClick={() => cycle(1)}>
             <span>Cycle</span><Kbd keys="alt+t" />
           </button>
         </VStack>

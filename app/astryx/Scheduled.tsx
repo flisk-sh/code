@@ -42,7 +42,7 @@ export function useRoutines() {
   }, [])
   useEffect(() => {
     load()
-    const timer = setInterval(load, REFRESH_MS)
+    const timer = setInterval(() => { if (!document.hidden) load() }, REFRESH_MS)
     return () => clearInterval(timer)
   }, [load])
   // Every change reloads, so the page shows what the server holds. A refusal comes back as a sentence.
@@ -90,20 +90,22 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (draft) setForm({ name: draft.name ?? '', prompt: draft.prompt ?? '', ...scheduleFields(undefined) })
+    // New routine opens with what was typed before Escape or the X closed it. Cancel and Create start over.
+    if (draft && (draft.name || draft.prompt)) setForm({ name: draft.name ?? '', prompt: draft.prompt ?? '', ...scheduleFields(undefined) })
     setError('')
   }, [draft])
   const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setError('') }
   const badName = nameProblem(form.name)
   const schedule = buildSchedule(form)
   const ready = form.prompt.trim() !== '' && schedule !== null && !badName && !busy
+  const blank = () => setForm({ name: '', prompt: '', ...scheduleFields(undefined) })
   const save = async () => {
     if (!ready) return
     setBusy(true)
     const failed = await onSave({ name: form.name.trim() || undefined, prompt: form.prompt.trim(), schedule })
     setBusy(false)
     if (failed) setError(failed)
-    else onClose()
+    else { blank(); onClose() }
   }
   return (
     <Dialog isOpen={draft !== null} onOpenChange={onClose} purpose="form" width={520}>
@@ -125,7 +127,7 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
         <Text type="supporting" color="secondary">Times are on this computer. Routines run only while Flisk Code is open, and every change the task wants still waits for your approval.</Text>
         {error && <Text color="error">{error}</Text>}
         <HStack gap={2} hAlign="end">
-          <Button label="Cancel" variant="ghost" onClick={onClose} />
+          <Button label="Cancel" variant="ghost" onClick={() => { blank(); onClose() }} />
           <Button label="Create routine" variant="primary" isDisabled={!ready} onClick={save} />
         </HStack>
       </VStack>

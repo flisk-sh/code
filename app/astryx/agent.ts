@@ -178,7 +178,7 @@ export function useAgent() {
     setter(value)
   }, [])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (idle = false) => {
     if (DEMO) {
       setTasks(demoTasks())
       const active = activeRef.current === DEMO_ACTIVE_ID
@@ -205,12 +205,14 @@ export function useAgent() {
           else setNewMode('autopilot')
         }
       }
-      const gitRes = await call(fetchImpl, gitUrl(activeRef.current))
-      commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const before = activeRef.current
       const asked = epoch.current
       const list = await listTasks(fetchImpl)
       setLost('')
+      // An idle tick asks only for the list: with no task at work and nothing changed in it, there is nothing more to read.
+      if (idle && lastRef.current.tasks === JSON.stringify(list) && !list.some((t) => t.working) && !isWaiting(queuesRef.current)) return
+      const gitRes = await call(fetchImpl, gitUrl(activeRef.current))
+      commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       tasksRef.current = list
       // Every task, not only the one on screen: the next message of each turn that ended well goes now.
       if (asked === epoch.current) {
@@ -280,8 +282,10 @@ export function useAgent() {
       }
     })()
     // Poll only while the page is visible, or a queued message waits; catch up once when it becomes visible again.
+    let ticks = 0
     const tick = () => {
-      if (!document.hidden || isWaiting(queuesRef.current)) refresh()
+      // Files the person edits outside the app are still seen, on every fifth tick.
+      if (!document.hidden || isWaiting(queuesRef.current)) refresh(++ticks % 5 !== 0)
     }
     const onVisible = () => {
       if (!document.hidden) refresh()

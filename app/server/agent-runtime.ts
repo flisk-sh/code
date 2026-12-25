@@ -48,7 +48,7 @@ export function printed(result: string): { text: string; failed: boolean } {
   }
 }
 
-const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
+const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Listed', search: 'Explored', git_read: 'Git read', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
 
@@ -250,6 +250,9 @@ export class TaskAgent implements AgentSession {
   private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
+  /** Time cards waited for the person that no row carries yet, and since when one waits. Cards open together count once. */
+  private waited = 0
+  private waitingFrom = 0
   /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
   private unasked?: string
   /** Steps whose approval card is open now, saved so that a restart can name them. */
@@ -520,7 +523,7 @@ export class TaskAgent implements AgentSession {
   useWorktree(wt?: Worktree, note?: string): void {
     this.wt = wt
     const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
-    if (text) this.say({ role: 'tool', content: text })
+    if (text) this.say({ role: 'tool', notice: true, content: text })
   }
 
   expiredAsk(): string | undefined {
@@ -626,6 +629,11 @@ export class TaskAgent implements AgentSession {
   }
 
   private say(m: Message): void {
+    // How long cards waited for the person since the row before: the page takes it off the time the turn worked.
+    if (m.role !== 'user' && this.waited > 0) {
+      m = Object.assign(m, { waited: this.waited })
+      this.waited = 0
+    }
     // A tool row is stamped in place: a command's row is updated when it ends, so the transcript must hold that object.
     if (m.role === 'tool') this.session.append(Object.assign(m, { at: Date.now() }))
     else this.session.append(m.role === 'assistant' ? { ...m, at: Date.now() } : m)
@@ -1069,6 +1077,7 @@ export class TaskAgent implements AgentSession {
     const drop = () => this.o.approvals.cancel?.(approvalId)
     gone?.addEventListener('abort', drop, { once: true })
     if (gone?.aborted) drop()
+    if (!this.asking.length) this.waitingFrom = Date.now()
     this.asking.push(step)
     this.keep()
     try {
@@ -1094,6 +1103,7 @@ export class TaskAgent implements AgentSession {
       gone?.removeEventListener('abort', drop)
       this.cards.delete(approvalId)
       this.asking.splice(this.asking.indexOf(step), 1)
+      if (!this.asking.length) this.waited += Date.now() - this.waitingFrom
       this.keep()
     }
   }

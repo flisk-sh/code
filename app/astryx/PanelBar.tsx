@@ -123,6 +123,8 @@ export function PanelBar({ panel, running, wide, onOpen, onHide, onExpand }) {
     if (refocus.current) bar.current?.querySelector(`[data-tab-value="${view}"]`)?.focus()
     refocus.current = false
   }, [tabs])
+  // The tabs stay on one row, so the one shown may be past its end.
+  useEffect(() => { bar.current?.querySelector(`[data-tab-value="${view}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [view, tabs])
   // Not a Toolbar: that is one Tab stop for everything in it, and the arrows here stay on the tabs.
   return (
     <div ref={bar} className="fl-panelbar">

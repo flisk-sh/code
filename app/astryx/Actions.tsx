@@ -62,7 +62,7 @@ const twiceAMinute = (changed) => {
 // The server's line that a turn was cut short. It is not part of what the assistant said.
 export const s20MessageNote = (row) => row.role === 'assistant' && /^Interrupted: /.test(row.text ?? '')
 
-export function Actions({ text, at, ms, pinned, onFork, onPin, onRead, reading }) {
+export function Actions({ text, at, ms, waited, pinned, onFork, onPin, onRead, reading }) {
   const { copy, isCopied } = useClipboard({ announce: 'Copied' })
   const button = (label, icon, onClick, props) => <IconButton label={label} tooltip={label} variant="ghost" size="sm" icon={<Icon icon={icon} size="sm" />} onClick={onClick} {...props} />
   const when = useSyncExternalStore(twiceAMinute, () => ago(at))
@@ -72,7 +72,7 @@ export function Actions({ text, at, ms, pinned, onFork, onPin, onRead, reading }
       {onFork && button('Fork from here', BranchGlyph, onFork)}
       {onPin && button(pinned ? 'Unpin' : 'Pin', pinned ? PinnedGlyph : PinGlyph, onPin, { 'aria-pressed': pinned === true })}
       {onRead && button(reading ? 'Stop reading' : 'Read aloud', reading ? StopCircleIcon : SpeakerWaveIcon, onRead)}
-      {when && <span className="fl-when" title={`${new Date(at).toLocaleString()}${ms ? ` · worked ${duration(ms)}` : ''}`}>{when}</span>}
+      {when && <span className="fl-when" title={`${new Date(at).toLocaleString()}${ms ? ` · worked ${duration(ms)}` : ''}${waited ? ` · waited ${duration(waited)} for you` : ''}`}>{when}</span>}
     </HStack>
   )
 }

@@ -25,8 +25,8 @@ export function branchLabel(agent) {
 // The menu entries for the controls that are folded away. A folder that can be opened still opens from here.
 export function topbarItems(hidden, { report, folder, openFolder, branch }) {
   const rows = [
-    ['Report a bug', report], ['Open in Finder / Terminal', null],
+    ['Report a bug', report], openFolder && ["Open this task's folder", openFolder],
     folder && [`Folder: ${folder}`, openFolder], branch && [`Branch: ${branch}`, null],
-  ].filter(Boolean).slice(0, hidden)
+  ].slice(0, hidden).filter(Boolean)
   return rows.map(([label, onClick]) => ({ label, onClick, isDisabled: !onClick }))
 }

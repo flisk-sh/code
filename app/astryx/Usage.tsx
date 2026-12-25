@@ -100,7 +100,7 @@ function Account({ acct, limit, onRemoved }) {
         {failed && <Banner status="error" title={failed} />}
         {confirm.element}
         {acct.rows.length > 0 && <table className="fl-usage-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Turns</th></tr></thead>
+          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Calls</th></tr></thead>
           <tbody>
             {acct.rows.map((r) => (
               <tr key={r.model}>

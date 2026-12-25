@@ -28,8 +28,11 @@ export function truncate(text, max = PREVIEW_MAX) {
 }
 
 // A task name from the first prompt: attachments dropped, the first sentence or line, cut at a word, never mid-word.
+// The "[factory:<id>]" mark a Factory puts on its tasks is for the app, not for the reader.
+export const unmarked = (text) => String(text ?? '').replace(/^\[factory:[^\]]+\]\s*/, '')
+
 export function readableTitle(text, max = 60) {
-  const all = stripAttachments(text).replace(/[ \t]+/g, ' ')
+  const all = unmarked(stripAttachments(text)).replace(/[ \t]+/g, ' ')
   if (all.length <= max && !all.includes('\n')) return all
   const s = all.split('\n').find((l) => l.trim())?.trim() ?? ''
   if (s.length <= max) return s
@@ -847,8 +850,3 @@ export const resetsLong = (sec) => {
   const text = new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US' ? `${t.toLocaleDateString([], day)}, ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : t.toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' })
   return `Resets ${text.replace(/[\u202f\u00a0]/g, ' ')}`
 }
-
-// A closed sidebar is still a 48px strip, so its right edge is about 55, not 0; the open one is at least 220 wide.
-export const sidebarClosed = (right) => right < 120
-// An open but narrow one ends under the native switcher, which reaches about x 247 with icons only.
-export const sidebarTight = (right) => !sidebarClosed(right) && right < 255

@@ -77,7 +77,7 @@ export function LimitRing({ limits, onSeeAll }) {
   const w = cur.worst
   const pct = (u) => Math.round(u * 100)
   return (
-    <Popover placement="top" alignment="end" width={300} label="Plan usage limits" isOpen={open} onOpenChange={(o) => { setOpen(o); if (o) limits.refresh() }} content={
+    <Popover placement="above" alignment="end" width={300} label="Plan usage limits" isOpen={open} onOpenChange={(o) => { setOpen(o); if (o) limits.refresh() }} content={
       <VStack gap={3} hAlign="stretch" className="fl-lim-pop">
         <VStack gap={0.5}>
           <Text weight="semibold">Plan usage limits{cur.account?.plan ? ` · ${cur.account.plan}` : ''}</Text>

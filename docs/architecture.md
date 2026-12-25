@@ -46,8 +46,8 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 
 ### 2.4 Journal and undo
 
-- `journal.ts`: the sole writer of the pre-image journal and of the decision log (ADR-118). Writes are atomic. `journaledWrite` records the pre-image before a write, and `undo` and `recover` restore from it. `UndoRefused` is raised when a file changed after the write. Decision lines are appended through `appendDecision` and read through `readDecisions`.
-- `undo.ts`: builds the user-facing view of a task's changes (`listChanges`, `lineDiff`, `ChangeSummary`) and runs `undoTask` on top of the journal's undo. Undo is file-only.
+- `journal.ts`: the sole writer of the pre-image journal and of the decision log (ADR-118). Writes are atomic. `journaledWrite` records the pre-image before a write, and `undo` and `recover` restore from it. `UndoRefused` is raised when a file changed after the write. File content is stored once per hash in `journal/blobs`; a task over 200 MB has the older steps of a file merged, and always keeps each file's first content (`compactTask`, ADR-178). Decision lines are appended through `appendDecision` and read through `readDecisions`.
+- `undo.ts`: builds the user-facing view of a task's changes (`listChanges`, `lineDiff`, `ChangeSummary`) and runs `undoTask` on top of the journal's undo, for a task, its last turn or one file (`planUndo` says beforehand what happens to each file). `pruneJournal` removes the history of finished tasks after 14 days, or the oldest first above 1 GB. Undo is file-only.
 
 ### 2.5 Command, git and provider
 
@@ -106,7 +106,7 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 ### 6.3 Undo
 
 - The change summary comes from `undo.ts` (`listChanges`, `lineDiff`), which reads the journal.
-- `undoTask` restores pre-images through `journal.undo`. It refuses if the file changed since the write (`UndoRefused`), and it deletes files the agent created. Undo is file-only; commands and git operations carded as not undoable are marked as such.
+- `undoTask` restores pre-images through `journal.undo`. It skips a file that changed since the write and says why, refuses when no file is left, and deletes files the agent created. A file whose history was pruned is named, never reported as undone (ADR-178). When the task ran commands, the question and the result name what Git still shows as changed. Undo is file-only; commands and git operations carded as not undoable are marked as such.
 
 ### 6.4 Goal
 

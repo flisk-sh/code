@@ -285,9 +285,16 @@ export function getChanges(fetchImpl, taskId) {
   return call(fetchImpl, url).then(must)
 }
 
+/** What Undo would do to each file, asked before the person agrees. */
+export function getUndoPlan(fetchImpl, taskId, scope = {}) {
+  const only = `${scope.path === undefined ? '' : `&path=${encodeURIComponent(scope.path)}`}${scope.turn ? '&turn=1' : ''}`
+  return call(fetchImpl, `/api/undo?task=${encodeURIComponent(taskId)}&preview=1${only}`).then(must)
+}
+
 // Undo returns an UndoResult. A refusal comes back as HTTP 409 with a body, so both are returned.
-export async function undoTask(fetchImpl, taskId) {
-  const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId }) })
+// `scope`: { path } for one file, { turn } for the last turn, or nothing for the whole task.
+export async function undoTask(fetchImpl, taskId, scope = {}) {
+  const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId, ...scope }) })
   if (r.body && typeof r.body === 'object' && 'status' in r.body) return r.body
   throw new ApiError(r.body?.error ?? `HTTP ${r.status}`, r.status)
 }

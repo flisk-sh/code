@@ -155,6 +155,7 @@ export function UsagePage({ status }) {
       {!report && !error && <Text color="secondary">Loading usage...</Text>}
       {report && accounts.length === 0 && !error && <EmptyState icon={<Icon icon={ChartBarIcon} size="md" />} title="No usage in this period" description="Tokens are counted as tasks run." />}
       {accounts.map((a) => <Account key={a.key} acct={a} limit={report.limits?.[a.id]} onRemoved={reload} />)}
+      {report?.undoBytes >= 1e6 && <Text type="supporting" color="secondary">Undo history takes {fmtTokens(report.undoBytes)}B on this computer. Archived tasks lose theirs after 14 days, or sooner when all of it is over 1 GB.</Text>}
     </VStack>
   )
 }

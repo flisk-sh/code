@@ -96,6 +96,8 @@ A task keeps the provider and model it had at its first message; switching the a
 
 Undo covers file writes that the journal recorded for a task. It does not reverse shell commands, web fetches, or changes made outside the agent. A file edited by hand since the write is skipped and listed with the reason, and the other files are still restored (`partial`, HTTP 200). When no file can be restored it refuses with `409` and the same list.
 
+Undo history has limits (ADR-178): 200 MB per task and 1 GB in all. A task over its limit has older steps of a file merged, so that turn can no longer be undone on its own, but the whole file can. The first content of every file and the history of tasks that are not archived are always kept, so many large files can go over these limits. The history of an archived task goes after 14 days, or sooner above 1 GB, and Undo then names the files it cannot bring back.
+
 ### Git
 
 The Git panel is read-only. `git_read` is read-only too. Commits, branches and checkouts go through `run_command`, which has a card. Refused flags and repo-config execution keys are refused (ADR-116).

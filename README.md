@@ -275,7 +275,7 @@ In Co-pilot each write or shell call stops and shows a card with the exact argum
 
 ### `Step 3` Review the change, then undo it
 
-When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api/undo?task=<id>` lists the files a task changed, and `POST /api/undo` with `{"task": "<id>"}` restores them. If undo cannot restore cleanly it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches.
+When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. Undo covers the whole task, its last turn, or one file, and the question before it names each file and whether it is restored, removed or left as it is. `GET /api/undo?task=<id>` lists the files a task changed (add `&preview=1` for the plan, with `&turn=1` or `&path=<file>`), and `POST /api/undo` with `{"task": "<id>"}` restores them; `"turn": true` or `"path": "<file>"` narrows it. If nothing can be restored it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches. The journal keeps 200 MB per task and 1 GB in all; an archived task loses its undo history after 14 days, or sooner when space runs out.
 
 ![Step 3: a finished task with 1 file changed, +4 -0, and an Undo button](docs/images/feature-3.png)
 

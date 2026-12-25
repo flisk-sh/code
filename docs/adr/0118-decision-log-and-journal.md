@@ -24,7 +24,7 @@ The app data dir also holds the paste-key, task JSON and the journal. Section 6 
    that ran without a card, or that Claude Code asked about. `web-fetch-hop`: the URL and pinned IP, before each connection. `mode` and
    `autopilot-withdrawn`: a task changed its mode, the confirmation was taken back. `factory`: a run was granted, pushed, opened, merged, stopped
    or went on. Saved keys are taken out of the details. The app has no control that clears taint, so there is no line for it.
-5. **Journal.** One pre-image per write_file and edit_file call, keyed by task and call id. Undo is file-only. The journal is not a substitute for the decision log.
+5. **Journal.** One pre-image per write_file and edit_file call, keyed by task and call id. Undo is file-only. The journal is not a substitute for the decision log. Its size limits, the 14 days it is kept after a task is archived, and what Undo says about commands are in ADR-178.
 6. **Known residual.** An approved run_command can still write into the app data dir (ADR-119). The OS sandbox decision in M3 is the control that closes this. Until then the residual is accepted and listed in section 13.
 
 ## Consequences

@@ -6,7 +6,7 @@ import { approvalPayload } from './agent-runtime'
 import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { toolLine } from '../../packages/core/src/claude-code'
 import { turnEnd } from './index'
@@ -15,7 +15,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
 import { assess, createBabysit, parseView, type BabysitDeps, type BabysitPr } from './babysit'
-import { agentApi } from './agent-api'
+import { agentApi, runningApis } from './agent-api'
+import { startedAt } from './factory/engine'
+import { pick as mcpPick } from '../../bin/flisk-code-mcp'
 
 // In-process fakes only: no network, no filesystem, no executor.
 function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
@@ -625,13 +627,48 @@ describe('routine routes and timer', () => {
     await t.call('/api/routines', 'POST', { prompt: 'locked', schedule: daily })
     t.clock.t = new Date(2026, 11, 12, 10, 0).getTime()
     const lock = join(t.dir, 'routines.lock')
-    writeFileSync(lock, String(process.ppid))
+    writeFileSync(lock, `${process.ppid} ${startedAt(process.ppid)}`)
     t.tick()
     expect(t.fired).toEqual([])
     writeFileSync(lock, '2147483646')
     t.tick()
     expect(t.fired).toEqual(['locked'])
-    expect(readFileSync(lock, 'utf8')).toBe(String(process.pid))
+    const held = readFileSync(lock, 'utf8')
+    expect(held).toMatch(new RegExp(`^${process.pid} \\d+`))
+    t.done()
+  })
+
+  test('a lock whose pid now belongs to another program is taken over, and a live holder is named to the page (ADR-172)', async () => {
+    const t = routines()
+    await t.call('/api/routines', 'POST', { prompt: 'locked', schedule: daily })
+    t.clock.t = new Date(2026, 11, 12, 10, 0).getTime()
+    const lock = join(t.dir, 'routines.lock')
+    writeFileSync(lock, `${process.ppid} ${startedAt(process.ppid)}`)
+    t.tick()
+    expect(t.fired).toEqual([])
+    expect((await t.call('/api/routines')).body.holder).toBe(process.ppid)
+    writeFileSync(lock, `${process.ppid} 12345`)
+    t.tick()
+    expect(t.fired).toEqual(['locked'])
+    expect((await t.call('/api/routines')).body.holder).toBeUndefined()
+    t.done()
+  })
+
+  test('a damaged routines file is kept as a copy, and so is one with an entry this version cannot read (ADR-172)', async () => {
+    const t = routines()
+    const file = join(t.dir, 'routines.json')
+    const copies = () => readdirSync(t.dir).filter((f) => f.startsWith('routines.json.corrupt-')).map((f) => readFileSync(join(t.dir, f), 'utf8'))
+    writeFileSync(file, '{"routines": [')
+    t.reopen()
+    expect((await t.call('/api/routines')).body.routines).toEqual([])
+    expect(copies()).toEqual(['{"routines": ['])
+    await t.call('/api/routines', 'POST', { prompt: 'kept', schedule: daily })
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    const newer = JSON.stringify({ ...saved, routines: [...saved.routines, { id: 'x', schedule: { every: 'moon' } }] })
+    writeFileSync(file, newer)
+    t.reopen()
+    expect((await t.call('/api/routines')).body.routines.map((r: Routine) => r.prompt)).toEqual(['kept'])
+    expect(copies()).toContain(newer)
     t.done()
   })
 
@@ -1121,6 +1158,26 @@ describe('babysit (ADR-156)', () => {
     const req = (method: string, path: string) => new Request(`http://127.0.0.1:7777${path}`, { method, headers: { authorization: 'Bearer tok', host: '127.0.0.1:7777' } })
     for (const [m, p] of [['GET', '/api/babysit'], ['POST', '/api/babysit']]) expect(api.check(req(m, p), p)).toBeInstanceOf(Request)
     for (const [m, p] of [['POST', '/api/babysit/abc'], ['DELETE', '/api/babysit/abc'], ['GET', '/api/babysit/abc']]) expect((api.check(req(m, p), p) as Response).status).toBe(403)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('two apps with --agent-api: closing one leaves the other reachable, and the program picks the one of its folder (ADR-172)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentapi-'))
+    const shared = () => JSON.parse(readFileSync(join(dir, 'agent-api.json'), 'utf8')).token
+    const one = agentApi(dir, 7001, { token: 'one', project: '/work/one' })
+    const two = agentApi(dir, 7002, { token: 'two', project: '/work/one/two' })
+    writeFileSync(join(dir, 'agent-api', '2147483646-1.json'), JSON.stringify({ url: 'x', token: 'dead', pid: 2147483646 }))
+    const both = runningApis(dir)
+    expect(both.map((k) => k.token).sort()).toEqual(['one', 'two'])
+    expect(mcpPick(both, '/work/one/src')?.token).toBe('one')
+    expect(mcpPick(both, '/work/one/two')?.token).toBe('two')
+    expect(() => mcpPick(both, '/work/one-more')).toThrow('Several Flisk Code windows')
+    expect(mcpPick(both.slice(0, 1), '/elsewhere')).toBe(both[0])
+    expect(shared()).toBe('two')
+    two.close()
+    expect(shared()).toBe('one')
+    one.close()
+    expect(existsSync(join(dir, 'agent-api.json'))).toBe(false)
     rmSync(dir, { recursive: true, force: true })
   })
 

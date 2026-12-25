@@ -1,10 +1,10 @@
 // Babysit PRs (ADR-156): watches a task's own open pull requests, and starts a fix turn on the task when a check fails, the PR
 // conflicts with its base, or a review thread is open. Kept in <dataDir>/babysit.json. The routines timer calls tick() under its
 // process lock (ADR-144); nothing runs while the app is closed. A check is one gh call and never writes.
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { writeAtomic } from '../../packages/core/src/journal'
+import { readState, writeAtomic } from '../../packages/core/src/journal'
 import { run, type PullRequest } from './pull-requests'
 
 export type WatchState = 'planned' | 'waiting' | 'checking' | 'fixing' | 'green' | 'needs-you' | 'done'
@@ -122,8 +122,7 @@ function message(w: Watch, pr: BabysitPr, problems: string[]): string {
 export function createBabysit(deps: BabysitDeps) {
   const path = join(deps.dataDir, 'babysit.json')
   const now = deps.now ?? Date.now
-  let watches: Watch[] = []
-  try { watches = ((JSON.parse(readFileSync(path, 'utf8')) as { watches?: Watch[] }).watches ?? []).filter((w) => typeof w?.id === 'string' && typeof w.task === 'string' && typeof w.url === 'string') } catch { /* no file yet, or one that cannot be read: replaced on the next save */ }
+  let watches = readState(path, (v: { watches?: Watch[] } | null) => (Array.isArray(v?.watches) ? v.watches.filter((w) => typeof w?.id === 'string' && typeof w.task === 'string' && typeof w.url === 'string') : undefined)) ?? []
   // A check or a fix turn that was running when the app closed is checked again.
   for (const w of watches) if (w.state === 'checking' || w.state === 'fixing') { w.state = 'waiting'; w.next = now() }
   const save = (): boolean => {

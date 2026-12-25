@@ -5,7 +5,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { writeAtomic } from '../../packages/core/src/journal'
+import { readState, setAside, writeAtomic } from '../../packages/core/src/journal'
+import { commandOf, startedAt } from './factory/engine'
 import { MAX_MESSAGE_CHARS } from './routes-agent'
 
 export type Schedule = { every: 'minutes'; interval: number } | { every: 'hour'; minute: number } | { every: 'day'; hour: number; minute: number } | { every: 'week'; weekday: number; hour: number; minute: number }
@@ -110,16 +111,17 @@ function clean(v: unknown): Routine | null {
 }
 
 function load(path: string): Saved {
-  try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<Saved>
-    const routines = (Array.isArray(raw.routines) ? raw.routines : []).map(clean).filter((r): r is Routine => r !== null)
+  let dropped = false
+  const got = readState(path, (raw: Partial<Saved> | null) => {
+    if (!Array.isArray(raw?.routines)) return undefined
+    const routines = raw.routines.map(clean).filter((r): r is Routine => r !== null)
     const dismissed = (Array.isArray(raw.dismissed) ? raw.dismissed : []).filter((k): k is string => typeof k === 'string').slice(0, MAX_DISMISSED)
+    dropped = routines.length < raw.routines.length
     return { routines, dismissed }
-  } catch (err) {
-    // No file is the normal first start. A file that cannot be read is said, and left in place until the next save.
-    if ((err as { code?: string }).code !== 'ENOENT') console.error(`could not load ${path}: it is left in place`)
-    return { routines: [], dismissed: [] }
-  }
+  })
+  // The next save leaves out what is no routine to this version, so the file as it was is kept.
+  if (dropped) setAside(path)
+  return got ?? { routines: [], dismissed: [] }
 }
 
 export interface RoutineDeps {
@@ -197,23 +199,36 @@ export function createRoutines(deps: RoutineDeps) {
     for (const r of state.routines) if (r.enabled && !running.has(r.id) && !active.has(r.id) && !elsewhere(r) && nextRun(r.schedule, r.anchor) <= at) void start(r)
   }
 
-  // One process per data folder runs the timer: a lock file holds its pid, and a dead or missing owner is taken over on a later tick.
+  // One process per data folder runs the timer: a lock file holds its pid and start time, and an owner that is dead is taken over on a
+  // later tick. A living pid with another start time is a new process that got the number of the one that held the lock.
   const lockPath = join(deps.dataDir, 'routines.lock')
   let holding = false
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (e) { return (e as { code?: string }).code === 'EPERM' } }
+  /** The other process that holds the timer, for the Scheduled page. */
+  let holder: number | undefined
+  const alive = (pid: number, started: string) => {
+    try { process.kill(pid, 0) } catch (e) { if ((e as { code?: string }).code !== 'EPERM') return false }
+    const now = startedAt(pid)
+    // A lock from before the start time was kept: only the program's name can tell.
+    return started ? now === '' || now === started : commandOf(pid).includes('flisk')
+  }
   const acquire = (): boolean => {
     if (holding) return true
     for (let i = 0; i < 2; i++) {
       try {
         mkdirSync(deps.dataDir, { recursive: true, mode: 0o700 })
-        writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 })
+        writeFileSync(lockPath, `${process.pid} ${startedAt(process.pid)}`, { flag: 'wx', mode: 0o600 })
         holding = true
+        holder = undefined
         process.once('exit', () => { try { rmSync(lockPath) } catch { /* gone */ } })
         return true
       } catch {
         let owner = Number.NaN
-        try { owner = Number(readFileSync(lockPath, 'utf8')) } catch { /* vanished: retry */ }
-        if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner)) return false
+        let started = ''
+        try { const [pid, since] = readFileSync(lockPath, 'utf8').trim().split(' '); owner = Number(pid); started = since ?? '' } catch { /* vanished: retry */ }
+        if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner, started)) {
+          holder = owner
+          return false
+        }
         try { rmSync(lockPath) } catch { /* another process took it */ }
       }
     }
@@ -248,7 +263,7 @@ export function createRoutines(deps: RoutineDeps) {
     try {
       if (pathname === '/api/routines') {
         // The page and its sidebar count show only this project's routines (ADR-144); one made before the field can run anywhere, so it stays.
-        if (req.method === 'GET') return json({ routines: state.routines.filter((r) => !elsewhere(r)).map(view), dismissed: state.dismissed })
+        if (req.method === 'GET') return json({ routines: state.routines.filter((r) => !elsewhere(r)).map(view), dismissed: state.dismissed, ...(holder ? { holder } : {}) })
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         if (state.routines.length >= MAX_ROUTINES) return json({ error: `At most ${MAX_ROUTINES} routines. Delete one first.` }, 409)
         const made = read((await body(req)) ?? {})

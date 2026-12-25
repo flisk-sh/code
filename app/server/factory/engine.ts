@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { writeAtomic } from '../../../packages/core/src/journal'
+import { readState, writeAtomic } from '../../../packages/core/src/journal'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { bin } from '../../../packages/core/src/bin'
 import { redact } from '../../../packages/core/src/redact'
@@ -180,6 +180,9 @@ export function startedAt(pid: number, stat: (pid: number) => string = (n) => re
   }
 }
 
+/** The command line of process `pid`, or '' when the system does not say. */
+export const commandOf = (pid: number): string => String(spawnSync(bin('ps'), ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '')
+
 export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; mergeSha?: string }
 export function parsePr(data: any): PrView | null {
   const p = data?.data?.repository?.pullRequest
@@ -231,8 +234,10 @@ export function createFactory(deps: FactoryDeps) {
   const aborts = new Map<string, AbortController>()
   const aborter = (r: Run) => aborts.get(r.id) ?? aborts.set(r.id, new AbortController()).get(r.id)!
   try {
-    for (const f of readdirSync(home)) if (f.endsWith('.json')) {
-      const r = JSON.parse(readFileSync(join(home, f), 'utf8')) as Run
+    for (const f of readdirSync(home)) if (f.endsWith('.json') && !f.startsWith('queue-')) {
+      // One damaged run must not hide the runs after it.
+      const r = readState(join(home, f), (v): Run | undefined => (typeof v?.id === 'string' && Array.isArray(v.items) ? v : undefined))
+      if (!r) continue
       // Stored passes and verdicts are not evidence after a restart: a shell could have written them.
       for (const i of r.items) { delete i.verdict; if (i.state === 'verifying') i.state = 'checking'; if (i.state === 'proving') { i.state = 'ready'; delete i.card; delete i.next; delete i.argv } }
       r.results = {}
@@ -282,7 +287,7 @@ export function createFactory(deps: FactoryDeps) {
   }
   type Queued = { id: string; goal: string; mode: 'auto' | 'co' }
   const queueFile = join(home, `queue-${createHash('sha256').update(deps.projectRoot).digest('hex').slice(0, 12)}.json`)
-  const queued = (): Queued[] => { try { const q = JSON.parse(readFileSync(queueFile, 'utf8')); return Array.isArray(q) ? q : [] } catch { return [] } }
+  const queued = () => readState(queueFile, (q): Queued[] | undefined => (Array.isArray(q) ? q : undefined)) ?? []
   const keepQueue = (q: Queued[]) => { mkdirSync(home, { recursive: true, mode: 0o700 }); writeAtomic(queueFile, JSON.stringify(q), 0o600) }
   const progress = (r: Run) => { r.quietMs = 0; r.waits = 0; if (r.why?.startsWith(RETRYING)) delete r.why }
   /**

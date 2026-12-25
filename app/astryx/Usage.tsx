@@ -17,6 +17,7 @@ import { ChartBarIcon } from '@heroicons/react/24/outline'
 import { getUsage } from '../web/api.js'
 import { describeError } from '../web/dom.js'
 import { DEMO } from './agent'
+import { SetAside } from './SetAside'
 
 const REFRESH_MS = 10_000
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
@@ -122,7 +123,7 @@ function Account({ acct, limit, onRemoved }) {
   )
 }
 
-export function UsagePage() {
+export function UsagePage({ status }) {
   const [range, setRange] = useState('today')
   const { report: loaded, error, reload } = useUsage(range)
   const report = loaded && (DEMO || loaded.range === range) ? loaded : null
@@ -147,6 +148,8 @@ export function UsagePage() {
         </VStack>
         <Selector label="Period" value={range} onChange={setRange} options={RANGES} width={160} />
       </HStack>
+      <SetAside status={status} only="usage.json" />
+      {report?.newer && <Banner status="warning" title="This history is from a newer Flisk Code" description="It is left as it is, and nothing is added to it. Update Flisk Code to see and continue it." />}
       {error && <Banner status="error" title="Could not load usage" description={error} />}
       {t && t.turns > 0 && <Text>{t.turns > 0 && t.unreported === t.turns ? 'Tokens not reported' : `${fmtTokens(t.input)} in / ${fmtTokens(t.output)} out`} across {t.turns} call(s)</Text>}
       {!report && !error && <Text color="secondary">Loading usage...</Text>}

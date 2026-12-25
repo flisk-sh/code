@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
+import { setAsideIn } from '../../packages/core/src/journal'
 // @ts-ignore plain JavaScript
 import { readableTitle } from '../web/model.js'
 import { start } from './index'
@@ -26,6 +27,36 @@ const call = (path: string, method: string, body?: unknown) =>
 test('status reports no key, chat refuses without one', async () => {
   expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, canUpdate: expect.any(Boolean), project: expect.any(String), gitRepo: expect.any(Boolean) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
+})
+test('damaged settings send nothing until a provider is picked, and a key file others can read is explained (ADR-172)', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'fcr-damaged-'))
+  const key = join(dataDir, 'key')
+  saveKey(key, 'sk-test-123456789')
+  writeFileSync(join(dataDir, 'provider.json'), '{"active":"nex')
+  let sent = 0
+  const go = () => start(0, { keyPath: key, dataDir, fetch: (async () => { sent++; return Response.json({ model: 'm', choices: [{ message: { content: 'hi' } }] }) }) as unknown as typeof fetch })
+  const ask = (a: ReturnType<typeof start>, path: string, method = 'GET', body?: unknown) => fetch(a.url + path, { method, headers: { authorization: `Bearer ${a.token}`, 'content-type': 'application/json', origin: a.url }, body: body ? JSON.stringify(body) : undefined })
+  go().server.stop(true)
+  const a = go()
+  try {
+    const before = await (await ask(a, '/api/status')).json()
+    expect(before.unconfirmed).toContain('Pick a model')
+    expect(before.setAside).toEqual([{ file: 'provider.json', copy: expect.stringContaining('provider.json.corrupt-') }])
+    expect((await ask(a, '/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(409)
+    const { id } = await (await ask(a, '/api/tasks', 'POST', { goal: { text: 'hi', budget: { unit: 'steps', ceiling: 10 } } })).json()
+    const say = async () => (await ask(a, `/api/tasks/${id}/messages`, 'POST', { content: 'hi' })).text()
+    expect(await say()).toContain('Pick a model')
+    expect(sent).toBe(0)
+    expect((await ask(a, '/api/settings', 'PUT', { attribution: false })).status).toBe(200)
+    expect((await (await ask(a, '/api/status')).json()).unconfirmed).toBeDefined()
+    expect((await ask(a, '/api/settings', 'PUT', { active: 'flisk' })).status).toBe(200)
+    expect((await (await ask(a, '/api/status')).json()).unconfirmed).toBeUndefined()
+    expect((await ask(a, '/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(200)
+    chmodSync(key, 0o644)
+    const status = await (await ask(a, '/api/status')).json()
+    expect(status).toMatchObject({ hasKey: true, keyProblem: expect.stringContaining(`chmod 600 '${key}'`) })
+    expect(await say()).toContain('chmod 600')
+  } finally { a.server.stop(true) }
 })
 test('default mode: PUT saves it, status serves it, an unknown value is 400', async () => {
   expect((await call('/api/settings', 'PUT', { defaultMode: 'yolo' })).status).toBe(400)
@@ -471,6 +502,25 @@ describe('token usage store (ADR-145)', () => {
     u.flush()
     expect(statSync(join(dir, 'usage.json')).mode & 0o777).toBe(0o600)
     expect(createUsage(dir, () => now).report('all').totals.input).toBe(16)
+  })
+  test('a damaged history is kept as a copy; one from a newer version is left alone and said (ADR-172)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-usage-'))
+    const file = join(dir, 'usage.json')
+    writeFileSync(file, 'oops')
+    const u = createUsage(dir)
+    u.record({ provider: 'p', account: acct, model: 'm1', tokens: t(10) })
+    u.flush()
+    const [copy] = setAsideIn(dir)
+    expect(copy!.file).toBe('usage.json')
+    expect(readFileSync(copy!.copy, 'utf8')).toBe('oops')
+    expect(createUsage(dir).report('all').totals.input).toBe(10)
+    const newer = JSON.stringify({ version: 2, all: [] })
+    writeFileSync(file, newer)
+    const v2 = createUsage(dir)
+    v2.record({ provider: 'p', account: acct, model: 'm1', tokens: t(10) })
+    v2.flush()
+    expect(v2.report('all')).toMatchObject({ newer: true })
+    expect(readFileSync(file, 'utf8')).toBe(newer)
   })
   test('claude -p /usage text becomes the two windows, only in this computer\'s time zone, and the active login is named', () => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone

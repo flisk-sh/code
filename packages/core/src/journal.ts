@@ -61,15 +61,59 @@ export function writeAtomic(path: string, data: Buffer | string, only?: number):
   }
 }
 
+// State files that cannot be read (ADR-172): moved aside, never written over.
+
+/** Renames a damaged file to <name>.corrupt-<time> and says so. An earlier copy is never overwritten. Null: it could not be moved. */
+export function setAside(file: string): string | null {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  let target = `${file}.corrupt-${ts}`
+  for (let n = 1; existsSync(target); n++) target = `${file}.corrupt-${ts}-${n}`
+  try {
+    renameSync(file, target)
+    console.error(`could not read ${file}: it is kept as ${target}`)
+    return target
+  } catch {
+    console.error(`could not read ${file}, and could not set it aside`)
+    return null
+  }
+}
+
+/** A JSON state file, as `check` reads it. Undefined when there is none, or when it was damaged and is now set aside. */
+export function readState<T>(file: string, check: (v: any) => T | undefined): T | undefined {
+  try {
+    const got = check(JSON.parse(readFileSync(file, 'utf8')))
+    if (got !== undefined) return got
+  } catch (e) {
+    if (isMissing(e)) return undefined
+  }
+  setAside(file)
+  return undefined
+}
+
+/** What was set aside in the data folder in the last week, for the page. `file` is the name it had. */
+export function setAsideIn(dir: string): { file: string; copy: string }[] {
+  const from = new Date(Date.now() - 7 * 86400_000).toISOString().replace(/[:.]/g, '-')
+  return ['', 'threads', 'journal', 'factory'].flatMap((sub) => {
+    let names: string[] = []
+    try { names = readdirSync(join(dir, sub)) } catch { /* no such folder */ }
+    return names.flatMap((name) => {
+      const [, was, at] = /^(.+)\.corrupt-(\d{4}-[\dT-]+Z)(?:-\d+)?$/.exec(name) ?? []
+      return was && at! >= from ? [{ file: join(sub, was), copy: join(dir, sub, name) }] : []
+    })
+  })
+}
+
+export const readEntry = (file: string) => readState(file, (e): Entry | undefined => (typeof e?.key === 'string' && typeof e.path === 'string' && typeof e.preImage === 'string' && e.postHash !== undefined ? e : undefined))
+
 function saveEntry(dir: string, e: Entry): void {
   mkdirSync(jdir(dir), { recursive: true, mode: 0o700 })
   writeAtomic(entryFile(dir, e.key), JSON.stringify(e))
 }
 
 function mustLoad(dir: string, key: string): Entry {
-  const bytes = readBytes(entryFile(dir, key))
-  if (!bytes) throw new Error(`no journal entry for ${key}`)
-  return JSON.parse(bytes.toString('utf8')) as Entry
+  const e = readEntry(entryFile(dir, key))
+  if (!e) throw new Error(`no journal entry for ${key}`)
+  return e
 }
 
 // One past the highest live seq, so a new entry always sorts after every entry still in the journal.
@@ -78,7 +122,7 @@ function nextSeq(dir: string): number {
   let max = 0
   for (const name of readdirSync(jdir(dir))) {
     if (!name.endsWith('.json')) continue
-    const s = (JSON.parse(readFileSync(join(jdir(dir), name), 'utf8')) as Entry).seq ?? 0
+    const s = readEntry(join(jdir(dir), name))?.seq ?? 0
     if (s > max) max = s
   }
   return max + 1
@@ -173,7 +217,9 @@ export function recover(dir: string): string[] {
       rmSync(file, { force: true })
       continue
     }
-    const e = JSON.parse(readFileSync(file, 'utf8')) as Entry
+    if (!name.endsWith('.json')) continue
+    const e = readEntry(file)
+    if (!e) continue
     if (e.postHash !== null || e.conflict || heldWrites.has(e.key)) continue
     const now = hashFile(e.path)
     if (now === e.preHash) rmSync(file, { force: true })
@@ -221,7 +267,8 @@ function parseLog(bytes: Buffer): { lines: LogLine[]; keep: number; tornTail: bo
     .toString('utf8')
     .split('\n')
     .filter((l) => l.length > 0)
-    .map((l) => JSON.parse(l) as LogLine)
+    // A line that is no record breaks the chain where it stands. It must not stop the lines after it from being written.
+    .map((l) => { try { return JSON.parse(l) as LogLine } catch { return {} as LogLine } })
   const tail = bytes.subarray(cut).toString('utf8')
   if (tail.length === 0) return { lines, keep: bytes.length, tornTail: false, needsNewline: false }
   try {
@@ -236,22 +283,31 @@ const lineHash = (l: Omit<LogLine, 'lineSha256'>) =>
   sha(canonical({ seq: l.seq, ts: l.ts, type: l.type, payload: l.payload, payloadSha256: l.payloadSha256, prev: l.prev }))
 
 // Every line must have seq = its position, a payload hash matching its payload, and a chain link to the previous line.
-// Any edit, reorder, deletion or insertion breaks the chain, so readDecisions throws instead of returning it.
-function verifyChain(lines: LogLine[]): LogLine[] {
+// Any edit, reorder, deletion or insertion breaks the chain. A CHAIN_BROKEN record, which appendDecision writes when it
+// finds a break, names that line and starts a new chain after it; the lines before it are never rewritten.
+const CHAIN_BROKEN = 'chain-broken'
+
+/** The first line that fails and that no later CHAIN_BROKEN record reports, or 0. */
+function firstBreak(lines: LogLine[]): number {
   let prev = ''
+  let broken = 0
   lines.forEach((l, i) => {
-    const ok =
-      l.seq === i + 1 && l.payloadSha256 === payloadSha256(l.payload) && l.prev === prev && l.lineSha256 === lineHash(l)
-    if (!ok) throw new Error(`decisions.jsonl: line ${i + 1} fails verification (edited, reordered or removed)`)
+    const restart = broken > 0 && l.type === CHAIN_BROKEN && l.prev === '' && (l.payload as { line?: unknown } | null)?.line === broken
+    const ok = l.seq === i + 1 && l.payloadSha256 === payloadSha256(l.payload) && (restart || l.prev === prev) && l.lineSha256 === lineHash(l)
+    if (ok && restart) broken = 0
+    else if (!ok) broken ||= i + 1
     prev = l.lineSha256
   })
-  return lines
+  return broken
 }
 
 export function readDecisions(dir: string): LogLine[] {
   const bytes = readBytes(join(dir, LOG))
   if (!bytes) return []
-  return verifyChain(parseLog(bytes).lines)
+  const { lines } = parseLog(bytes)
+  const broken = firstBreak(lines)
+  if (broken) throw new Error(`decisions.jsonl: line ${broken} fails verification (edited, reordered or removed)`)
+  return lines
 }
 
 // The only writer of the decision log. Callers pass an event type and payload; seq, time and hash are set here.
@@ -261,8 +317,32 @@ export function readDecisions(dir: string): LogLine[] {
 const tails = new Map<string, { seq: number; size: number; hash: string }>()
 const fileSize = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 
+/** Runs `f` while no other process appends to the log. The lock is held for milliseconds, so one that is seconds old was left by a crash. */
+function locked<T>(lock: string, f: () => T): T {
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 })
+      break
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs
+      if (since !== undefined && Math.abs(Date.now() - since) > 5000) rmSync(lock, { force: true })
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+    }
+  }
+  try {
+    return f()
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
+
 export function appendDecision(dir: string, type: string, payload: unknown): LogLine {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return locked(join(dir, `${LOG}.lock`), () => append(dir, type, payload))
+}
+
+function append(dir: string, type: string, payload: unknown): LogLine {
   const file = join(dir, LOG)
   let prefix = ''
   let tail = tails.get(file)
@@ -274,8 +354,13 @@ export function appendDecision(dir: string, type: string, payload: unknown): Log
       truncateSync(file, log.keep)
     }
     if (log.needsNewline) prefix = '\n'
-    const last = log.lines.at(-1)
-    tail = { seq: last?.seq ?? 0, size: log.keep, hash: last?.lineSha256 ?? '' }
+    const broken = firstBreak(log.lines)
+    if (broken && type !== CHAIN_BROKEN) {
+      console.warn(`decisions.jsonl: line ${broken} fails verification. A new chain starts after line ${log.lines.length}; nothing is rewritten.`)
+      append(dir, CHAIN_BROKEN, { line: broken })
+      return append(dir, type, payload)
+    }
+    tail = { seq: log.lines.length, size: log.keep, hash: broken ? '' : log.lines.at(-1)?.lineSha256 ?? '' }
   }
   // Store the payload as JSON round-trips it, so the hash written here is the hash readDecisions recomputes.
   const stored: unknown = JSON.parse(JSON.stringify(payload) ?? 'null')

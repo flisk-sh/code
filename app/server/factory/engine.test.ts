@@ -164,6 +164,17 @@ describe('factory runs (ADR-158)', () => {
     expect(r.journal.map((j: any) => j.what)).toContain('verdict: pass')
   })
 
+  test('the queue file and a damaged run do not hide the other runs after a restart (ADR-172)', async () => {
+    const t = world()
+    await t.started()
+    const home = join(t.deps.dataDir, 'factory')
+    writeFileSync(join(home, '00.json'), '{"id":')
+    writeFileSync(join(home, 'queue-000000000000.json'), '[]')
+    t.restart()
+    expect((await t.call('/api/factory')).body.runs).toHaveLength(1)
+    expect(readdirSync(home).filter((f) => f.includes('.corrupt-'))).toEqual([expect.stringContaining('00.json.corrupt-')])
+  })
+
   test('the plan card shows every item command in full and cuts only titles and files, with a marker', async () => {
     const cmd = ['check', 'item', 'a'.repeat(450), 'then-evil.example/x']
     const t = world({ plan: { predicates: [{ id: 'g', argv: ['check', 'goal'] }], items: [{ id: 'one', title: 'T'.repeat(120), what: 'do it', files: ['src/'], predicates: [{ id: 'i', argv: cmd }] }] } })

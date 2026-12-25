@@ -23,18 +23,19 @@ import { describeError } from '../web/dom.js'
 import { readableTitle } from '../web/model.js'
 import { DEMO } from './agent'
 import { BabysitRows } from './Babysit'
+import { SetAside } from './SetAside'
 
 const REFRESH_MS = 10_000
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
 // The saved routines, kept fresh while the page is open. A failure to load is shown, never thrown.
 export function useRoutines() {
-  const [state, setState] = useState({ routines: [], dismissed: [], error: '' })
+  const [state, setState] = useState({ routines: [], dismissed: [], holder: undefined, error: '' })
   const load = useCallback(async () => {
     if (DEMO) return
     try {
       const got = await listRoutines(fetchImpl)
-      setState({ routines: got.routines ?? [], dismissed: got.dismissed ?? [], error: '' })
+      setState({ routines: got.routines ?? [], dismissed: got.dismissed ?? [], holder: got.holder, error: '' })
     } catch (err) {
       setState((s) => ({ ...s, error: describeError(err) }))
     }
@@ -156,7 +157,7 @@ function RoutineCard({ r, now, onRun, onToggle, onDelete }) {
   )
 }
 
-export function ScheduledPage({ routines, babysit, tasks = [], onOpen, onNew, onDelete }) {
+export function ScheduledPage({ status, routines, babysit, tasks = [], onOpen, onNew, onDelete }) {
   const toast = useToast()
   const [, tick] = useState(0)
   // Labels such as "Next run in 5m" move on without a request.
@@ -175,6 +176,8 @@ export function ScheduledPage({ routines, babysit, tasks = [], onOpen, onNew, on
         </VStack>
         <Button label="New routine" variant="primary" onClick={onNew} />
       </HStack>
+      <SetAside status={status} only="routines.json" />
+      {routines.holder && <Banner status="info" title="Another Flisk Code window runs the timer" description={`Routines, Babysit and Factory of this window wait until that one (process ${routines.holder}) is closed.`} />}
       {routines.error && <Banner status="error" title="Could not load routines" description={routines.error} />}
       {routines.routines.length === 0 && babysit.watches.length === 0 && !routines.error && (
         <EmptyState icon={<Icon icon={CalendarIcon} size="md" />} title="No scheduled routines yet" description="Use Convert to Scheduled on a task you run again and again, or make a new routine here." />

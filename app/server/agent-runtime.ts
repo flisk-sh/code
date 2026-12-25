@@ -115,6 +115,8 @@ export interface RuntimeOpts {
   unattended?: (taskId: string, call: { name: string; args: unknown }) => 'allow' | { note: string } | null
   /** Token warning and stop ceilings of a task (ADR-166); 0 is off. Read when asked. Absent: both off. */
   ceilings?: () => Ceilings
+  /** Why nothing may be sent now, for example settings that could not be read (ADR-172). */
+  blocked?: (pin?: Pin) => string | undefined
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
@@ -704,7 +706,7 @@ export class TaskAgent implements AgentSession {
     const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
     if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
     await this.restoreFolder()
-    const stuck = this.problem()
+    const stuck = this.problem() ?? this.o.blocked?.(this.startedWith)
     if (stuck) throw new AgentError(stuck)
     // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
     if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(rate limiting this key|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }

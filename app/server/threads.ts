@@ -1,11 +1,11 @@
 // Threads kept on disk, one file per task under <dataDir>/threads, so closing or restarting Flisk Code loses
-// nothing (ADR-131). Written on every transcript change. A file that cannot be read is logged, skipped and left in place.
+// nothing (ADR-131). Written on every transcript change. A file that cannot be read is set aside and listed on the page (ADR-172).
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Allowance, TurnUse } from './task-usage'
 import type { Tokens } from './usage'
 import type { Goal } from '../../packages/core/src/goal'
-import { writeAtomic } from '../../packages/core/src/journal'
+import { setAside, writeAtomic } from '../../packages/core/src/journal'
 import { INTERRUPTED, type Message } from '../../packages/core/src/session'
 import { checkMessages } from '../../packages/core/src/session-store'
 
@@ -111,8 +111,8 @@ export function loadThreads(dataDir: string, root: string): (Thread & { stamp: s
       if (asked.length && last?.role === 'assistant' && last.content.startsWith(INTERRUPTED)) messages[messages.length - 1] = { ...last, content: last.content.replace(INTERRUPTED, () => `${INTERRUPTED} This was waiting for your OK and was not run: ${asked.join('; ')}.`) }
       out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, asking: undefined, outcome: t.running ? undefined : outcomeIn(t.outcome), title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, failure: typeof t.failure === 'string' && t.failure ? t.failure.slice(0, 120) : undefined, pinned: t.pinned === true, outside: t.outside === true, mode: t.mode === 'autopilot' ? 'autopilot' : 'ask', unasked: typeof t.unasked === 'string' ? t.unasked : undefined, usage: sane(t.usage), turns: Array.isArray(t.turns) ? t.turns.map((u) => ({ ...sane(u), at: n(u?.at), steps: n(u?.steps) })) : undefined, limit: typeof t.limit?.base === 'number' ? { base: n(t.limit.base), stopped: t.limit.stopped === true } : undefined, pin: typeof t.pin?.provider === 'string' && typeof t.pin.model === 'string' ? { provider: t.pin.provider, model: t.pin.model } : undefined })
     } catch {
-      // The name only: a parse error can quote the content.
-      console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)
+      // The page lists it, so a task never disappears without a word.
+      setAside(join(folder(dataDir), name))
     }
   }
   return out.sort((a, b) => a.createdAt - b.createdAt)

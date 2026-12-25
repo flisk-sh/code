@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { middleOps } from './approval-card'
-import { type Entry, UndoRefused, recover, undo } from './journal'
+import { type Entry, UndoRefused, readEntry, recover, undo } from './journal'
 import { isSecretPath } from './paths'
 import { redact } from './redact'
 
@@ -116,7 +116,9 @@ function entriesFor(dir: string, task: string): Entry[] {
     const sig = `${st.mtimeMs}:${st.size}`
     let hit = parsed.get(file)
     if (!hit || hit.sig !== sig) {
-      hit = { sig, e: JSON.parse(readFileSync(file, 'utf8')) as Entry, mtime: st.mtimeMs }
+      const e = readEntry(file)
+      if (!e) continue
+      hit = { sig, e, mtime: st.mtimeMs }
       parsed.set(file, hit)
     }
     if (hit.e.key.startsWith(`${task}:`)) found.push(hit)

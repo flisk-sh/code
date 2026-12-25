@@ -6,7 +6,8 @@ import { goalLine } from '../../packages/core/src/goal-line'
 import type { Outcome } from './threads'
 import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { readState } from '../../packages/core/src/journal'
+import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Effort } from '../../packages/core/src/policy'
@@ -254,18 +255,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   const draftFile = join(deps.journalDir, 'drafts.json')
   type StoredDraft = { text: string; files: number }
   const loadDrafts = (): Record<string, StoredDraft> => {
-    try {
-      const raw = JSON.parse(readFileSync(draftFile, 'utf8')) as unknown
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
-      const out: Record<string, StoredDraft> = {}
-      for (const [k, v] of Object.entries(raw)) {
-        const d = v as Partial<StoredDraft> | null
-        if (d && typeof d.text === 'string' && typeof d.files === 'number' && (d.text !== '' || d.files > 0)) out[k] = { text: d.text, files: d.files }
-      }
-      return out
-    } catch {
-      return {}
+    const raw = readState(draftFile, (v) => (v === null || typeof v !== 'object' || Array.isArray(v) ? undefined : (v as object)))
+    const out: Record<string, StoredDraft> = {}
+    for (const [k, v] of Object.entries(raw ?? {})) {
+      const d = v as Partial<StoredDraft> | null
+      if (d && typeof d.text === 'string' && typeof d.files === 'number' && (d.text !== '' || d.files > 0)) out[k] = { text: d.text, files: d.files }
     }
+    return out
   }
   const saveDrafts = (all: Record<string, StoredDraft>) => {
     try {

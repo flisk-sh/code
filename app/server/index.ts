@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { setAsideIn } from '../../packages/core/src/journal'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -83,6 +84,8 @@ async function jsonObject(req: Request): Promise<Record<string, unknown> | null>
   const body: unknown = await req.json()
   return body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
 }
+
+const PICK_AGAIN = 'Your provider settings could not be read, so Flisk Code does not know which provider you chose. Pick a model, then send your message again.'
 
 export function start(port = 0, deps: Deps = {}) {
   const dataDir = deps.dataDir ?? join(homedir(), '.flisk-code')
@@ -199,6 +202,12 @@ export function start(port = 0, deps: Deps = {}) {
     chatFor,
     prePrompt: () => prePromptOf(settings),
     ceilings: () => tokenCeilings(settings),
+    blocked: (pin) => {
+      if (settings.unconfirmed) return PICK_AGAIN
+      // A key file others can read is refused by the store; its message says how to fix it.
+      const preset = presetOf(pin?.provider ?? settings.active)
+      try { if (preset && !preset.agent) loadKey(keyPathFor(preset.keyFile)) } catch (e) { return (e as Error).message }
+    },
     external: (pin) => {
       if ((pin?.provider ?? settings.active) !== 'claude-local') return null
       const model = pin?.model || settings.providers['claude-local'].model
@@ -234,7 +243,7 @@ export function start(port = 0, deps: Deps = {}) {
     openFolder,
     pullRequests: createPullRequests({ repo: deps.projectRoot ?? process.cwd(), gh: deps.gh }).for,
     // Claude on this computer answers through its own program: no tools, no session.
-    enhance: async (text) => (settings.active === 'claude-local' ? cleanEnhanced(await claude().enhance(text, ENHANCER_SYSTEM)) : enhancePrompt(chatFn, text)),
+    enhance: async (text) => (settings.unconfirmed ? Promise.reject(new AgentError(PICK_AGAIN)) : settings.active === 'claude-local' ? cleanEnhanced(await claude().enhance(text, ENHANCER_SYSTEM)) : enhancePrompt(chatFn, text)),
     log: (line) => {
       const clean = savedKeys().reduce((out, k) => redact(out, k), line)
       console.error(clean)
@@ -375,7 +384,11 @@ export function start(port = 0, deps: Deps = {}) {
             ...(preset.id === 'flisk' && settings.providers.flisk.baseUrl === FLISK_AI_URL ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          let keyProblem = ''
+          const damaged = setAsideIn(dataDir)
+          // A key that is refused is there: the page says what is wrong instead of asking for a new one.
+          const hasKey = (() => { try { return loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -450,6 +463,7 @@ export function start(port = 0, deps: Deps = {}) {
         }
         if (pathname === '/api/chat' && req.method === 'POST') {
           const a = activeProvider()
+          if (settings.unconfirmed) return json({ error: PICK_AGAIN }, 409)
           if (presetOf(a.id)?.agent) return json({ error: 'plain chat for this provider runs through the agent only' }, 400)
           const key = loadKey(a.keyPath)
           if (!key) return json({ error: 'no key' }, 400)
@@ -467,15 +481,13 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/') return serveFile('astryx.html', pageHeaders)
         return json({ error: 'not found' }, 404)
       } catch (e) {
-        let msg = (e as Error).message
-        try { msg = redact(msg, loadKey(keyPath)) } catch { msg = 'error' }
-        return json({ error: msg }, 400)
+        return json({ error: savedKeys().reduce((out, k) => redact(out, k), (e as Error).message) }, 400)
       }
     },
   })
   opts.port = server.port as number
   const cookies = cookieExchange(opts.port)
-  const api = deps.agentApi ? agentApi(dataDir, opts.port) : null
+  const api = deps.agentApi ? agentApi(dataDir, opts.port, { project: realpathSync(deps.projectRoot ?? process.cwd()) }) : null
   return {
     server,
     token,

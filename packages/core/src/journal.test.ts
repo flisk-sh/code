@@ -10,6 +10,7 @@ import {
   endWrite,
   journaledWrite,
   payloadSha256,
+  setAsideIn,
   readDecisions,
   recover,
   undo,
@@ -306,3 +307,39 @@ test('decision log: a deleted middle line is detected on read', () => {
   writeFileSync(file, `${[lines[0], lines[2]].join('\n')}\n`)
   expect(() => readDecisions(app)).toThrow()
 })
+
+test('a damaged journal entry is set aside, and the other entries still recover and undo (ADR-172)', () => {
+  const { app, file } = setup()
+  journaledWrite(app, 'k1', file('a.txt'), 'one')
+  const dir = join(app, 'journal')
+  const good = readdirSync(dir).filter((f) => f.endsWith('.json'))
+  writeFileSync(join(dir, 'zz.json'), '{"key":')
+  expect(() => recover(app)).not.toThrow()
+  expect(setAsideIn(app).map((f) => f.file)).toEqual([join('journal', 'zz.json')])
+  expect(readdirSync(dir).filter((f) => f.endsWith('.json'))).toEqual(good)
+  journaledWrite(app, 'k2', file('b.txt'), 'two')
+  undo(app, 'k1')
+  expect(existsSync(file('a.txt'))).toBe(false)
+})
+
+test('decision log: after a break the next record says which line failed and starts a new chain; nothing is rewritten (ADR-172)', () => {
+  const app = threeDecisions()
+  const file = join(app, 'decisions.jsonl')
+  tamper(app, 1, (l) => { l.payload = { to: 'x' } })
+  const before = readFileSync(file, 'utf8')
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  expect(readFileSync(file, 'utf8').startsWith(before)).toBe(true)
+  const lines = readDecisions(app)
+  expect(lines[3]).toMatchObject({ seq: 4, type: 'chain-broken', payload: { line: 2 }, prev: '' })
+  expect(lines.length).toBe(5)
+  tamper(app, 4, (l) => { l.payload = { to: 'y' } })
+  expect(() => readDecisions(app)).toThrow('line 5')
+})
+
+test('decision log: two processes that append at the same time keep one chain (ADR-172)', async () => {
+  const { app } = setup()
+  const code = `import { appendDecision } from ${JSON.stringify(join(import.meta.dir, 'journal.ts'))}; for (let i = 0; i < 60; i++) appendDecision(${JSON.stringify(app)}, 'n', { i })`
+  const runs = [0, 1, 2].map(() => Bun.spawn(['bun', '-e', code], { stdout: 'ignore', stderr: 'pipe' }))
+  expect(await Promise.all(runs.map((r) => r.exited))).toEqual([0, 0, 0])
+  expect(readDecisions(app).length).toBe(180)
+}, 20_000)

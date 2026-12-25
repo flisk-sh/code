@@ -19,6 +19,7 @@ The owner typed `/pr-fast-lane` in Flisk Code and nothing found it. Claude Code 
    - What is typed after the name, up to the next skill, fills `$ARGUMENTS`, `$ARGUMENTS[0]` and `$1`. Claude Code now counts from `$0`; a skill that uses neither `$0` nor `$ARGUMENTS[n]` is read the older way, where `$1` is the first. A placeholder with no argument, `\$1`, and a `$1` inside braces (awk) stay as written. Named arguments (`arguments:` in the frontmatter) are not filled in.
    - The name is found in capitals, quotes and parentheses, and between two separate code blocks. When code fences do not pair up, everything from the first to the last is still code.
    - A skill that is named or present but cannot be used is never silent: the thread gets a "not loaded: reason" row, and the `/` list shows it with the reason. `/plugin:skill` is refused with the reason, since plugins are not read.
+   - Command files load too (issue 377): `.claude/commands/ship.md` is `/ship` and `.claude/commands/team/release.md` is `/team:release`, one folder deep. A skill wins over a command of the same name in the same place. A command brings no folder (ADR-140). Its shell lines (`` !`cmd` ``) and `@file` are plain text here: nothing is run or read.
 
 Ranker ranks repositories and `flisk-sh/flisk-tools` is a catalog of links to other people's repositories; neither holds skills of its own, so neither is a source.
 

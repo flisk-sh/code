@@ -6,7 +6,7 @@ import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC
 import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
 import { bindModeControl } from './mode-control.js'
-import { wireKeyboard } from './keyboard-wire.js'
+import { focusById, wireKeyboard } from './keyboard-wire.js'
 import { mountGitPanel } from './git-panel-mount.js'
 import { createPrettify } from './prettify.js'
 import {
@@ -217,14 +217,15 @@ function singleFlight(handler) {
   }
 }
 
+const tabs = typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('.preview-tab')] : []
+// Shows one view of the right panel: 'preview' or 'details'.
+function showView(view) {
+  for (const t of tabs) t.setAttribute('aria-selected', String(t.getAttribute('data-view') === view))
+  if (tabs.length > 0) document.querySelector('.side-panels').setAttribute('data-view', view)
+}
+
 function wire() {
-  const tabs = typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('.preview-tab')] : []
-  for (const tab of tabs) {
-    tab.addEventListener('click', () => {
-      document.querySelector('.side-panels').setAttribute('data-view', tab.getAttribute('data-view'))
-      for (const t of tabs) t.setAttribute('aria-selected', String(t === tab))
-    })
-  }
+  for (const tab of tabs) tab.addEventListener('click', () => showView(tab.getAttribute('data-view')))
   $('transcript')?.addEventListener?.('click', (event) => {
     const chip = event.target.closest('button[data-prompt]')
     if (!chip) return
@@ -322,6 +323,7 @@ function wire() {
     if (!window.confirm(`Undo all recorded changes for "${name}"?`)) return
     try {
       renderUndoResult(await undoTask(fetchImpl, state.activeId))
+      showView('details') // the result, with what was skipped or refused, is in that view
       await refreshAll()
     } catch (err) {
       setStatus('composer-status', describeError(err))
@@ -364,7 +366,12 @@ async function showServerModel() {
 
 wire()
 bindModeControl($('mode'), ({ mode }) => chooseMode(mode))
-wireKeyboard(document)
+wireKeyboard(document, {
+  focusGitPanel: () => {
+    showView('details')
+    focusById(document, 'git-panel')
+  },
+})
 if (DEMO) {
   $('mode').value = DEMO_COMPOSER.mode
   state.activeId = DEMO_ACTIVE_ID

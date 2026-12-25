@@ -24,7 +24,7 @@ beforeAll(() => {
   writeFileSync(join(root, '.ssh', 'id'), 'needle\n')
   writeFileSync(join(root, 'app-data', 'log.json'), 'needle\n')
   writeFileSync(join(root, 'bin.dat'), Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x01]))
-  writeFileSync(join(root, 'token.txt'), 'ghp_' + 'b'.repeat(24) + ' needle\n')
+  writeFileSync(join(root, 'tokens.txt'), 'ghp_' + 'b'.repeat(24) + ' needle\n')
   writeFileSync(join(base, 'elsewhere', 'out.txt'), 'needle outside\n')
   symlinkSync(join(base, 'elsewhere', 'out.txt'), join(root, 'link.txt'))
 })
@@ -42,7 +42,7 @@ test('substring search returns path, 1-based line number and line text', () => {
     expect(r.hits).toEqual([
       { path: 'src/a.ts', line: 1, text: 'const needle = 1' },
       { path: 'src/a.ts', line: 3, text: 'needle again' },
-      { path: 'token.txt', line: 1, text: '[redacted] needle' },
+      { path: 'tokens.txt', line: 1, text: '[redacted] needle' },
     ])
     expect(r.truncated).toBe(false)
   }

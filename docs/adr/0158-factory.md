@@ -301,3 +301,7 @@ A plan holds at most 30 items, 12 goal predicates, 30 files and 8 predicates per
 ## Threat model for checks and file scopes
 
 The plan is written by a model that has read untrusted text, and its checks run unattended as the person. A check may not be a shell, an eval, a wrapper around one (`env`, `command`, `xargs`, `sudo`), a network client (`curl`, `wget`, `nc`, `ssh`), or an inline script of python, ruby, perl or php; `node`/`bun -e` scripts that start a process or reach the network are refused. A file scope must be a relative path inside the repository: no leading `/` or `~`, no `..`, no `.git`. A refused plan goes back to the planner with the reason.
+
+## Update: one list of protected paths (ADR-173)
+
+Point 7's list is now `heldAs` in `packages/core/src/path-class.ts`, shared with the file tools. It also holds test and coverage settings, access and session code, database schemas and data files that hold secrets. Whole words of a path count, so `src/author.ts` merges and `src/authLogin.ts` waits. A project adds globs in `.flisk/protected`; Factory reads it from the base branch, so a pull request cannot shorten the list it is judged by.

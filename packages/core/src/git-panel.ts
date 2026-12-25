@@ -1,6 +1,7 @@
 // Git panel and Changes data (plan v0.4 M1, backlog 4; ADR-134). Pure data: an injected read function runs the
 // read-only git calls and this module parses their output. No process is spawned here and no DOM is touched.
 // The commit draft is text held as data only. Committing is a carded git_write (M3) and is out of scope.
+import { isSecretName } from './path-class'
 import type { GitReadResult, ReadCall } from './git'
 
 export type GitRead = (call: ReadCall) => Promise<GitReadResult>
@@ -117,6 +118,8 @@ function pickVerb(files: FileChange[]): string {
 
 // Commit-message draft as plain text. Nothing here runs git or reads a file.
 export function buildCommitDraft(files: FileChange[]): string {
+  // The draft is made to be pasted into a commit, so it never proposes a file whose name says it holds secrets.
+  files = files.filter((f) => !isSecretName(f.path)).map((f) => (/[\x00-\x1f\x7f]/.test(f.path) ? { ...f, path: JSON.stringify(f.path) } : f))
   if (files.length === 0) return ''
   const verb = pickVerb(files)
   const subject = files.length === 1 ? `${verb} ${files[0].path}` : `${verb} ${files.length} files`

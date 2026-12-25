@@ -197,12 +197,11 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
       label={task.title}
       href="#"
       isSelected={task.active}
-      icon={task.waiting ? <StatusDot variant="warning" label="Waiting for you" /> : task.working ? <Spinner size="sm" label="Running" isLabelHidden /> : task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.working && !task.waiting && <Spinner size="sm" label="Running" isLabelHidden />}{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
@@ -262,7 +261,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     <SideNav
       handleRef={handleRef}
       collapsible
-      resizable={{ defaultWidth: 220, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-6' }}
+      resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-7' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
           <HStack gap={2} vAlign="center" className="fl-lights">
@@ -289,15 +288,17 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
         {planning && !archived && !query.trim() && <><SideNavItem label={planning.label} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} /><Text type="supporting" color="secondary" className="fl-time">{planning.detail}</Text></>}
         {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
-        {groups.map(([name, items]) => (
-          <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
-            <VStack gap={0.5}>
+        {groups.map(([name, items]) => {
+          const rows = (
+            <VStack key={name} gap={0.5}>
               {items.map((t) => (
                 <TaskItem key={t.id} task={t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
               ))}
             </VStack>
-          </SideNavItem>
-        ))}
+          )
+          // One project, the open one: its name is at the bottom of the sidebar already, so no folder row over the tasks.
+          return groups.length === 1 && name === agent.status.project ? rows : <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>{rows}</SideNavItem>
+        })}
       </SideNavSection>
     </SideNav>
   )
@@ -747,7 +748,7 @@ function Queue({ agent }) {
   return (
     <VStack gap={1} hAlign="stretch" className="fl-queue">
       <HStack gap={2} vAlign="center" hAlign="between">
-        <Text type="supporting" color="secondary">{!held ? 'Queued. Sends when this turn ends.' : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
+        <Text type="supporting" color="secondary">{!held ? `Queued (${items.length}). Sends when this turn ends.` : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
         {held && !agent.occupied && !agent.lost && <Button label="Send next" variant="secondary" size="sm" onClick={() => agent.sendQueued(agent.activeId)} />}
       </HStack>
       <VStack gap={0} hAlign="stretch" role="list" aria-label="Queued messages">
@@ -1035,6 +1036,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
+          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan goal" title={`Plan the proposed goal: ${factory.proposed.goal}`} variant="ghost" size="sm" className="fl-plan-goal" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
@@ -1285,7 +1287,8 @@ function DocumentView({ doc }) {
           <IconButton label="Copy" variant="ghost" size="sm" icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
         </HStack>
       </HStack>
-      <Markdown>{doc.markdown}</Markdown>
+      {/* The header above already says the title, so the copy's own first heading is not drawn twice. */}
+      <Markdown>{doc.markdown.replace(/^# [^\n]*\n+/, '')}</Markdown>
     </Pane>
   )
 }
@@ -1688,6 +1691,10 @@ function ProfilePanel({ status, setStatus, onChanged }) {
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={3}>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
@@ -1760,7 +1767,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
       {/* The dialog is at most 75% of the window high and clips what is longer: the panel scrolls under the header (90px with the padding). */}
-      <HStack gap={0} style={{ minHeight: 'min(420px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
+      <HStack gap={0} style={{ height: 'min(520px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
         <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'clip', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Profile" isHeaderHidden>

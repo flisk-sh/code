@@ -5,12 +5,12 @@ const names = (s: { name: string }[]) => s.map((t) => t.name)
 
 test('the model is offered every tool, with no internal class field', () => {
   expect(names(schemasFor())).toEqual(TOOLS.map((t) => t.name))
-  expect(schemasFor().length).toBe(17)
+  expect(schemasFor().length).toBe(16)
   for (const s of schemasFor()) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
 })
 
 test('every W call is carded, reads are auto', () => {
-  for (const w of ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']) expect(decideCall(w, CLEAN)).toBe('card')
+  for (const w of ['write_file', 'edit_file', 'run_command', 'web_fetch']) expect(decideCall(w, CLEAN)).toBe('card')
   for (const r of ['read_file', 'list_dir', 'search', 'git_read']) expect(decideCall(r, { tainted: true })).toBe('auto')
 })
 
@@ -19,7 +19,7 @@ test('unknown tool names are denied', () => {
 })
 
 test('content-bearing results taint; write results do not', () => {
-  for (const t of ['read_file', 'list_dir', 'search', 'git_read', 'web_fetch', 'run_command', 'git_write', 'mystery_tool']) {
+  for (const t of ['read_file', 'list_dir', 'search', 'git_read', 'web_fetch', 'run_command', 'mystery_tool']) {
     expect(afterResult(CLEAN, t).tainted).toBe(true)
   }
   expect(afterResult(CLEAN, 'write_file').tainted).toBe(false)

@@ -126,14 +126,14 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
     document.execCommand('insertText', false, '')
     onCommand?.(name)
   }
-  const choose = (item) => (item.command ? run(item.name) : pick(item.name))
+  const choose = (item) => (item.unavailable ? undefined : item.command ? run(item.name) : pick(item.name))
   const keys = (e) => {
     // Keys that finish an input-method composition belong to the input method.
     if (!isOpen || e.nativeEvent.isComposing || e.keyCode === 229) return
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
     if (step) setAt((i) => (i + step + items.length) % (items.length || 1))
     else if (e.key === 'Escape') close()
-    else if (items[at] && (e.key === 'Tab' || e.key === 'Enter' && !e.shiftKey && (items[at].command ? items[at].name === query : items[at].name.includes(query)))) choose(items[at])
+    else if (items[at] && !items[at].unavailable && (e.key === 'Tab' || e.key === 'Enter' && !e.shiftKey && (items[at].command ? items[at].name === query : items[at].name.includes(query)))) choose(items[at])
     else return
     e.preventDefault()
     e.stopPropagation()
@@ -152,8 +152,8 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
           </div>
           <div className="fl-skills-list" role="listbox" aria-label="Skills">
             {items.map((s, i) => (
-              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" tabIndex={-1} aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
-                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
+              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" aria-disabled={Boolean(s.unavailable)} tabIndex={-1} aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
+                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.unavailable ? `Cannot be used: ${s.unavailable}` : s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary">{s.source}</Text> : undefined} />
               </div>
             ))}
             {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills in the project’s .claude/skills or ~/.claude/skills.'}</p>}

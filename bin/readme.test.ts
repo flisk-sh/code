@@ -1,4 +1,5 @@
 // Checks the README: required sections and commands are present, and every relative link resolves.
+import { ALLOW } from '../packages/core/src/env'
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -132,8 +133,7 @@ describe('docs state the values the code uses', () => {
   })
 
   test('the variables a command inherits', () => {
-    const allow = read('packages', 'core', 'src', 'env.ts').match(/const ALLOW = \[([^\]]+)\]/)![1]!.replaceAll("'", '').split(',').map((v) => v.trim())
-    expect(architecture).toContain(`(${allow.map((v) => `\`${v}\``).join(', ')}; ADR-139)`)
+    expect(architecture).toContain(`(${ALLOW.map((v) => `\`${v}\``).join(', ')}; ADR-139, ADR-175)`)
   })
 
   test('what Autopilot asks and remembers (ADR-148, ADR-163)', () => {

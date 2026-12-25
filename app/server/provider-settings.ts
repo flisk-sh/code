@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'nod
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
 import { readState } from '../../packages/core/src/journal'
+import { envNameRefusal } from '../../packages/core/src/env'
 import { readDefinition } from '../../packages/core/src/claude-code'
 import { apiUrl } from '../../packages/core/src/provider'
 import claudeLocal from '../connectors/claude-local.json'
@@ -53,6 +54,10 @@ export interface Settings {
   /** Tokens at which a task is warned, and stopped (ADR-166). Absent: the default; 0: off. */
   tokenWarn?: number
   tokenStop?: number
+  /** The most history one request may carry, in tokens. Unset or 0: what the model takes (ADR-174). */
+  historyTokens?: number
+  /** Names of environment variables that commands may see, besides the built-in list (ADR-175). */
+  allowEnv?: string[]
   /** The mode a new task starts in. Absent or unknown: Co-pilot ('ask'). */
   defaultMode: DefaultMode
   /** An Auto-Factory run starts its own plan. Absent: on. */
@@ -100,7 +105,7 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
@@ -122,14 +127,18 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
-  const ceilings: Pick<Settings, 'tokenWarn' | 'tokenStop'> = {}
-  for (const key of ['tokenWarn', 'tokenStop'] as const) {
+  const ceilings: Pick<Settings, 'tokenWarn' | 'tokenStop' | 'historyTokens'> = {}
+  for (const key of ['tokenWarn', 'tokenStop', 'historyTokens'] as const) {
     const v = input[key] === undefined ? current[key] : input[key]
     if (v === undefined) continue
     if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
     ceilings[key] = v as number
   }
-  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings, ...(current.unconfirmed && input.active === undefined ? { unconfirmed: true } : {}) } }
+  const allowEnv = input.allowEnv ?? current.allowEnv ?? []
+  if (!Array.isArray(allowEnv) || allowEnv.length > 50 || !allowEnv.every((n) => typeof n === 'string')) return { ok: false, error: 'allowEnv must be a list of at most 50 variable names' }
+  const refused = allowEnv.map(envNameRefusal).find(Boolean)
+  if (refused) return { ok: false, error: refused }
+  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings, ...(allowEnv.length ? { allowEnv: [...new Set(allowEnv as string[])] } : {}), ...(current.unconfirmed && input.active === undefined ? { unconfirmed: true } : {}) } }
 }
 
 /** The saved settings. A damaged file is set aside, and then `unconfirmed` holds until the person picks a provider. */
@@ -143,7 +152,7 @@ export function loadSettings(path: string, fallback: Settings): Settings {
   return lost
 }
 
-function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
+function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
   if (v.unconfirmed === true) fallback = { ...fallback, unconfirmed: true }
   const checked = validateSettings(v.unconfirmed === true ? { ...v, active: undefined } : v, fallback)
   if (checked.ok) return checked.value
@@ -158,7 +167,7 @@ function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?
   kept = active.ok ? active.value : { ...kept, unconfirmed: true }
   const flag = validateSettings({ attribution: v.attribution }, kept)
   if (flag.ok) kept = flag.value
-  for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
+  for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }, { historyTokens: v.historyTokens }, { allowEnv: v.allowEnv }]) {
     const next = validateSettings(one, kept)
     if (next.ok) kept = next.value
   }
@@ -189,6 +198,11 @@ function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown 
 }
 
 // The provider's model ids. The key goes only as a bearer header; redirects are refused; the reply carries ids only.
+// The context window each model reported in its provider's list, by base URL and model id. Providers name it differently.
+const contexts = new Map<string, number>()
+const CONTEXT_FIELDS = ['context_length', 'context_window', 'max_context_length', 'max_model_len', 'max_input_tokens']
+export const contextOf = (baseUrl: string, model: string): number | undefined => contexts.get(`${baseUrl} ${model}`)
+
 export async function listModels(baseUrl: string, key: string, f: typeof fetch = fetch): Promise<string[]> {
   const res = await f(apiUrl(baseUrl, 'models'), {
     headers: { authorization: `Bearer ${key}` },
@@ -197,6 +211,10 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
   })
   if (!res.ok) throw Object.assign(new Error(`provider answered ${res.status}`), { status: res.status })
   const body = (await res.json()) as { data?: Array<{ id?: unknown; supports_chat?: unknown; type?: unknown }> }
+  for (const m of body.data ?? []) {
+    const size = CONTEXT_FIELDS.map((f) => (m as Record<string, unknown>)[f]).find((v) => Number.isSafeInteger(v) && (v as number) > 0)
+    if (size) contexts.set(`${baseUrl} ${String(m.id)}`, size as number)
+  }
   return (body.data ?? []).filter(isChatModel).map((m) => String(m.id)).slice(0, 500)
 }
 

@@ -184,7 +184,7 @@ export function transcriptRows(messages = []) {
       else agent.steps.push(toolItem(m, i))
       return
     }
-    if (m.role === 'tool' && !NO_WORKTREE.test(text)) {
+    if (m.role === 'tool' && !m.notice && !NO_WORKTREE.test(text)) {
       if (steps === null) {
         steps = { kind: 'steps', key: `steps-${i}`, items: [] }
         rows.push(steps)
@@ -193,10 +193,10 @@ export function transcriptRows(messages = []) {
       return
     }
     steps = null
-    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
+    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}), ...(m.waitUntil ? { waitUntil: m.waitUntil } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
   })
   for (const r of rows) {
-    if ((r.role === 'assistant' && SESSION_NOTICE.test(r.text)) || (r.role === 'tool' && NO_WORKTREE.test(r.text))) r.role = 'notice'
+    if ((r.role === 'assistant' && SESSION_NOTICE.test(r.text)) || (r.kind === 'message' && r.role === 'tool')) r.role = 'notice'
     if (r.kind === 'steps') r.label = plural(r.items.length, 'step')
   }
   return rows
@@ -614,10 +614,16 @@ const clause = (text) => {
   return cut.length < 12 ? '' : cut
 }
 
+// A wait for the provider with the time left, counted down on the page.
+export const waitText = (row, now = Date.now()) => (row.waitUntil > now ? `${row.text} in ${duration(row.waitUntil - now)}` : `${row.text} now`)
+
 // The words of the live line of a working turn, from the model's own activity, first source that applies:
 // 'about' (a command's own description), 'tool' (a phrase built from the call), 'say' (the first clause of what it
 // last said), then 'thinking'. Several actions at once: the oldest one's words and "+N". Never a generic word.
 export function liveLine(rows = [], now = Date.now()) {
+  // Without the seconds: the thread counts them down, and a screen reader would hear every one.
+  const wait = rows.at(-1)
+  if (wait?.waitUntil) return { text: wait.text, source: 'wait' }
   const { running } = liveWork(rows)
   const [first] = running.filter((r) => r.about).concat(running)
   if (first) {
@@ -757,7 +763,7 @@ export function liveWork(rows = []) {
     if (endedAt && endedAt >= (last?.endedAt ?? 0)) last = { name, failed, endedAt, ...more, ...(startedAt ? timed(startedAt, endedAt) : {}) }
   }
   for (const row of rows.slice(Math.max(0, rows.findLastIndex((r) => r.role === 'user')))) {
-    seen(row.at, row.startedAt, row.endedAt)
+    seen(row.at, row.startedAt, row.endedAt, row.waitUntil)
     for (const it of row.steps ?? []) seen(it.at, it.endedAt)
     if (row.kind === 'agent') {
       if (row.status === 'running') running.push({ name: `Agent: ${row.title}`, startedAt: row.startedAt })

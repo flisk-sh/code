@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
-import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import { DEFAULT_TOKEN_BUDGET, REPEAT_NOTE, runAgent, type ChatFn } from '../../packages/core/src/loop'
 import { ASK } from '../../packages/core/src/claude-code'
 import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
@@ -24,7 +24,7 @@ import { linkedRoots } from '../../packages/core/src/paths'
 import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
-import { Session, WAITING, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
+import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
@@ -59,7 +59,8 @@ function targetOf(args: unknown): string {
 }
 
 // The transcript says what each call did, in the same words for every model. The model history keeps the raw result.
-function resultRow(call: WireCall['function'], result: string): Message {
+function resultRow(call: WireCall['function'], answer: string): Message {
+  const result = answer.split(REPEAT_NOTE)[0]!
   const target = targetOf(JSON.parse(call.arguments))
   if (/^(denied|declined):/.test(result)) return { role: 'tool', content: `Not done: ${`${call.name} ${target}`.trim()} (${result.slice(0, 200)})` }
   const ran = call.name === 'run_command'
@@ -77,7 +78,7 @@ function resultRow(call: WireCall['function'], result: string): Message {
 // Null for every other tool, so web_fetch can never be allowed this way (ADR-132).
 function exactKey(call: ProviderCall, root: string): string | null {
   const a = (call.args ?? {}) as Record<string, unknown>
-  if (call.name === 'run_command' && a.argv !== undefined) return JSON.stringify([call.name, a.argv, root])
+  if (call.name === 'run_command' && a.argv !== undefined) return JSON.stringify([call.name, a.argv, root, ...(a.timeout_seconds === undefined ? [] : [a.timeout_seconds])])
   if (call.name === 'Bash' && typeof a.command === 'string') return JSON.stringify([call.name, a.command, a.cwd ?? root])
   return null
 }
@@ -124,6 +125,10 @@ export interface RuntimeOpts {
   pinNow?: () => Pin
   /** The chat function for a pinned provider and model. Without it `chat` is used. */
   chatFor?: (pin: Pin) => ChatFn
+  /** Variable names from Settings that commands may see (ADR-175). */
+  allowEnv?: () => readonly string[]
+  /** Estimated tokens of history one request may carry, for a pinned provider and model (ADR-174). */
+  tokenBudget?: (pin?: Pin) => number
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
@@ -152,6 +157,7 @@ const MAX_STEPS = 50
 const MAX_EARLIER_CHARS = 40_000
 const MAX_SUBAGENTS = 16
 const SUBAGENT_STEPS = 6
+const SUBAGENT_LAST = 'You are out of steps. Without any more tools, answer now with what you found, and say what you did not get to.'
 const SUBAGENT_SYSTEM = [
   'You are one of several agents working at the same time. Only what you answer is returned to the agent that asked.',
   'Use the read tools you have (project files, git, maps, weather). You cannot write, run commands or start more agents.',
@@ -199,7 +205,14 @@ const STOP_NOTES = {
   stopped: 'Stopped by you.',
   max_steps: `Paused at the limit of ${MAX_STEPS} steps for one message. Send "continue" to go on.`,
   cut: "The model's reply hit its output limit and was cut off. Nothing from a half-written tool call was run. Ask for a smaller step.",
+  filtered: "The provider's content filter ended this reply early. Say it in other words, or pick another model.",
+  repeat: 'Paused: the model kept making the same call and got the same result each time. Say what to do differently, or pick another model.',
 }
+const LEFT_OUT = 'This thread is longer than what is sent to the model, so the oldest tool output, and then the oldest replies, are left out of each request.'
+const WAITS: Record<string, string> = { 'rate-limit': 'Rate limited by the provider', server: 'The provider had an error', network: 'The provider could not be reached' }
+
+const SUBAGENT_CHARS = 20_000
+const cutTo = (text: string, most = SUBAGENT_CHARS) => (text.length > most ? `${text.slice(0, most)}\n[cut here: over ${most.toLocaleString('en')} characters]` : text)
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -271,6 +284,7 @@ export class TaskAgent implements AgentSession {
   private deleted = false
   private static all = new WeakMap<RuntimeOpts, Set<TaskAgent>>()
   // Exact commands the person allowed for this task. In memory only: a restart forgets them.
+  private readonly fits = new Map<string, number>()
   private readonly grants = new Set<string>()
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
   private outside = false
@@ -318,6 +332,7 @@ export class TaskAgent implements AgentSession {
         dataDir: o.dataDir,
         webFetch: { fetch: pinnedFetch },
         get signal() { return stopSignal() },
+        get allowEnv() { return o.allowEnv?.() },
         // Read on every call: a skill loaded by the latest message is readable at once.
         get readRoots() { return skillRoots() },
       },
@@ -357,7 +372,7 @@ export class TaskAgent implements AgentSession {
       }
       if (m.role === 'tool') {
         // The line only: a command's output stays out.
-        if (!m.parent && m.content && !m.content.startsWith(WAITING)) steps.push(m.content)
+        if (!m.parent && m.content && !m.notice) steps.push(m.content)
         continue
       }
       noteSteps()
@@ -709,7 +724,7 @@ export class TaskAgent implements AgentSession {
     const stuck = this.problem() ?? this.o.blocked?.(this.startedWith)
     if (stuck) throw new AgentError(stuck)
     // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
-    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(rate limiting this key|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
+    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(this task moves to it|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
     const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external, askAgain)
     const snapshot = [...this.history]
@@ -726,6 +741,7 @@ export class TaskAgent implements AgentSession {
     try {
       result = await runAgent({
         chat: this.counted,
+        ...this.fitting(true),
         signal: stopper.signal,
         execute: async (call) => {
           // Here and not from the result, so a turn that fails later stays tainted.
@@ -806,6 +822,20 @@ export class TaskAgent implements AgentSession {
     return false
   }
 
+  // How much history one run sends. What a provider refused as too long is remembered for this task and model.
+  private fitting(say: boolean) {
+    const pin = this.startedWith ?? this.o.pinNow?.()
+    const key = `${pin?.provider} ${pin?.model}`
+    const most = this.o.tokenBudget?.(this.startedWith) ?? DEFAULT_TOKEN_BUDGET
+    return {
+      tokenBudget: Math.min(most, this.fits.get(key) ?? most),
+      onLeftOut: (budget: number, refused: boolean) => {
+        if (refused) this.fits.set(key, budget)
+        if (say && !this.messages.some((m) => m.notice && m.content === LEFT_OUT)) this.say({ role: 'tool', notice: true, content: LEFT_OUT })
+      },
+    }
+  }
+
   private spend(u: Tokens, steps: number): void {
     this.meter.add(u, steps)
     this.keep()
@@ -830,12 +860,20 @@ export class TaskAgent implements AgentSession {
       await new Promise((r) => setTimeout(r, 0))
       return { text: '', toolCalls: [], model: '' }
     }
-    const onWait = (ms: number) => {
-      const content = `${WAITING}, trying again in ${Math.ceil(ms / 1000)} s`
-      if (row) Object.assign(row, { content }), this.keep()
-      else this.say((row = { role: 'tool', content }))
+    let why = ''
+    let waited = 0
+    const onWait = (ms: number, kind = 'rate-limit') => {
+      why = WAITS[kind] ?? WAITS.server!
+      waited += ms
+      const now = { content: `${why}, trying again`, waitUntil: Date.now() + ms }
+      if (row) Object.assign(row, now), this.keep()
+      else this.say((row = { role: 'tool', notice: true, ...now }))
     }
-    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait })
+    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait }).finally(() => {
+      if (!row) return
+      Object.assign(row, { content: `${why}. Waited ${Math.ceil(waited / 1000)} s.`, waitUntil: undefined })
+      this.keep()
+    })
     if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 }, 1)
     return r
   }
@@ -850,7 +888,7 @@ export class TaskAgent implements AgentSession {
     }
     const wanted = asked
       .map((t, i) => ({
-        prompt: String((t as { prompt?: unknown })?.prompt ?? '').trim().slice(0, 4000),
+        prompt: cutTo(String((t as { prompt?: unknown })?.prompt ?? '').trim()),
         label: String((t as { label?: unknown })?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${i + 1}`,
       }))
       .filter((t) => t.prompt !== '')
@@ -860,13 +898,15 @@ export class TaskAgent implements AgentSession {
   }
 
   // One nested agent: its own context, read-only tools, rows under `batch` so the page groups it with its siblings.
-  private async runSubagent(task: { prompt: string; label: string }, batch: string, index: number, signal: AbortSignal): Promise<{ label: string; answer: string }> {
+  private async runSubagent(task: { prompt: string; label: string }, batch: string, index: number, signal: AbortSignal): Promise<{ label: string; answer: string; finished?: false }> {
     const id = `${batch}-${index}`
     this.say({ role: 'tool', content: `Agent: ${task.label}`, spawn: id, detail: task.prompt, batch })
     const uses = new Map<string, WireCall['function']>()
     try {
       const result = await runAgent({
         chat: this.counted,
+        ...this.fitting(false),
+        lastStep: SUBAGENT_LAST,
         signal,
         messages: [{ role: 'system', content: SUBAGENT_SYSTEM }, { role: 'user', content: task.prompt }],
         maxSteps: SUBAGENT_STEPS,
@@ -882,9 +922,12 @@ export class TaskAgent implements AgentSession {
           }
         },
       })
-      const answer = result.text.trim().slice(0, 4000)
-      this.say({ role: 'tool', content: '', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
-      return { label: task.label, answer }
+      const text = cutTo(result.text.trim())
+      const done = result.stopReason === 'done'
+      const why = result.stopReason === 'max_steps' ? `This agent ran out of steps (${SUBAGENT_STEPS}) and did not finish.` : result.stopReason === 'stopped' ? 'This agent was stopped before it finished.' : STOP_NOTES[result.stopReason as keyof typeof STOP_NOTES]
+      const answer = done ? text : [why, text].filter(Boolean).join('\n\n')
+      this.say({ role: 'tool', content: '', parent: id, done: done ? 'ok' : 'error', detail: answer })
+      return { label: task.label, answer, ...(done ? {} : { finished: false }) }
     } catch (err) {
       const why = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
       this.say({ role: 'tool', content: '', parent: id, done: 'error', detail: why })
@@ -925,7 +968,7 @@ export class TaskAgent implements AgentSession {
       if (stop.signal.aborted) throw new Error('stopped')
       if (made >= MAX_WORKFLOW_AGENTS) throw new Error(`at most ${MAX_WORKFLOW_AGENTS} agents in one workflow`)
       const task = {
-        prompt: String(prompt ?? '').trim().slice(0, 4000),
+        prompt: cutTo(String(prompt ?? '').trim()),
         label: String(label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${made + 1}`,
       }
       if (task.prompt === '') throw new Error('agent(): a prompt is required')
@@ -956,7 +999,7 @@ export class TaskAgent implements AgentSession {
         worker.postMessage({ source })
       })
       const text = await done
-      return JSON.stringify({ ok: true, agents: made, result: text.slice(0, 4000) })
+      return JSON.stringify({ ok: true, agents: made, result: cutTo(text) })
     } catch (err) {
       return JSON.stringify({ ok: false, agents: made, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
     } finally {

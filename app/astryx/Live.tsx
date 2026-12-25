@@ -2,7 +2,7 @@
 // How a working task is going: the header line of its turn, and when the Background tasks tab offers itself.
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '@astryxdesign/core/Spinner'
-import { attention, duration, KEEP_COMMAND_MS, liveLine, liveWork, marks, workText } from '../web/model.js'
+import { attention, duration, KEEP_COMMAND_MS, liveLine, liveWork, marks, waitText, workText } from '../web/model.js'
 import { Marks } from './Steps'
 
 function useNow() {
@@ -54,6 +54,11 @@ export function WorkSay({ rows, busy, ask, card }) {
   const work = workText({ busy, ask, card, text })
   const spoken = useHold(useHold(text, 1500), 5000)
   return <span className="fl-sr" role="status" aria-live="polite" aria-atomic="true">{busy ? (work.say === text ? spoken : work.say).slice(0, 120) : ''}</span>
+}
+
+// A wait for the provider, in the thread: one sentence whose seconds count down.
+export function WaitLine({ row }) {
+  return waitText(row, useNow())
 }
 
 // The Background tasks tab appears when a run starts agents, or a command has run for a while, without taking the

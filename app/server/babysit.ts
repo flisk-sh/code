@@ -136,9 +136,11 @@ export function assess(pr: BabysitPr, seen: readonly string[], at = Date.now()):
 
 /** The pull request from `gh api graphql`, or null when gh failed or the answer is not what was asked. */
 export async function ghView(url: string, gh = 'gh', cwd = process.cwd()): Promise<BabysitPr | null> {
-  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url)
+  // Only a pull request of the task gets here, so its host is one that createPullRequests accepted.
+  const m = /^https:\/\/[\w.-]+\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url)
+  const host = m && !url.startsWith('https://github.com/') ? ['--hostname', new URL(url).host] : []
   try {
-    return m && parseView(await readPages(async (args) => JSON.parse((await run(gh, args, cwd)) || 'null'), m[1]!, m[2]!, m[3]!))
+    return m && parseView(await readPages(async (args) => JSON.parse((await run(gh, [...args, ...host], cwd)) || 'null'), m[1]!, m[2]!, m[3]!))
   } catch {
     return null
   }

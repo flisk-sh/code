@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { childEnv } from '../../packages/core/src/env'
 import { GUARD, runGit } from '../../packages/core/src/git'
+import { run } from './pull-requests'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 import { bin } from '../../packages/core/src/bin'
 
@@ -20,7 +21,7 @@ export interface Worktree {
   base: string
   /** A fork of a task that has one shares its folder and never removes it. */
   shared?: boolean
-  /** Said once in the thread when the base was not the default branch. Never saved. */
+  /** Said once in the thread: the base is old or not the default branch, or files are missing. Never saved. */
   note?: string
 }
 
@@ -39,12 +40,68 @@ function homes(repo: string, dataDir: string): { own: string; data: string } {
   return { own: join(real, '.claude', 'worktrees'), data: join(realpathOfExisting(dataDir), 'worktrees', createHash('sha256').update(real).digest('hex').slice(0, 12)) }
 }
 
-async function baseOf(repo: string): Promise<string> {
-  const head = await git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
-  for (const c of [head.ok ? head.stdout.trim() : '', 'main', 'master']) {
-    if (NAME.test(c) && !c.startsWith('-') && (await git(repo, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`)).ok) return c
+/** How long origin may take in all before a task starts from what this computer has (ADR-179). */
+const ORIGIN_MS = 15_000
+
+// One read from origin, with the person's own credential helpers only when it fails without them. A clone's config
+// cannot name a program here: its ssh command, askpass, credential helper, upload-pack and ext:: address are all replaced.
+async function askOrigin(repo: string, until: number, ...argv: string[]) {
+  const env = { GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=10' }
+  const attempt = async (helpers: string[]) => {
+    const left = Math.max(0, until - Date.now())
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A killed git can leave its ssh or https child holding the pipe, so the limit does not wait for that.
+    const late = new Promise<{ ok: false; reason: string }>((r) => { timer = setTimeout(() => r({ ok: false, reason: `origin did not answer within ${ORIGIN_MS / 1000} seconds` }), left) })
+    return Promise.race([runGit(repo, [...GUARD, '-c', 'protocol.ext.allow=never', '-c', 'credential.helper=', ...helpers.flatMap((h) => ['-c', h]), ...argv], left + 1000, env), late]).finally(() => clearTimeout(timer))
   }
-  return 'HEAD'
+  const r = await attempt([])
+  const helpers = !r.ok && needsCredentials(r.reason) ? ownHelpers() : []
+  return helpers.length ? attempt(helpers) : r
+}
+
+/** The default branch, fetched just now when origin answers in time (ADR-179). `note` says how old it is when it did not. */
+export async function freshBase(repo: string): Promise<{ base: string; note?: string }> {
+  const until = Date.now() + ORIGIN_MS
+  const head = await git(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+  let named = head.ok ? head.stdout.trim() : ''
+  let failed = ''
+  if ((await git(repo, 'remote', 'get-url', 'origin')).ok) {
+    if (!named) {
+      const asked = await askOrigin(repo, until, 'ls-remote', '--upload-pack=git-upload-pack', '--symref', 'origin', 'HEAD')
+      if (asked.ok) named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(asked.stdout)?.[1]?.replace(/^/, 'origin/') ?? ''
+      else failed = asked.reason
+    }
+    const branch = named.replace(/^origin\//, '')
+    if (named.startsWith('origin/') && NAME.test(branch) && !/^[-.]|\.\./.test(branch)) {
+      const got = await askOrigin(repo, until, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--upload-pack=git-upload-pack', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`)
+      if (!got.ok) failed = got.reason
+      // What a clone records. Changes then compares with the same branch.
+      else if (!head.ok) await git(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${branch}`)
+    }
+  }
+  for (const c of [named, 'main', 'master']) {
+    if (!NAME.test(c) || c.startsWith('-') || !(await git(repo, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`)).ok) continue
+    if (!failed) return { base: c }
+    const age = await git(repo, 'log', '-1', '--format=%cr', '--end-of-options', c)
+    return { base: c, note: `Origin could not be reached (${failed.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree starts from ${c} as this computer last saw it${age.ok && age.stdout.trim() ? `: its last commit is from ${age.stdout.trim()}` : ''}.` }
+  }
+  return { base: 'HEAD' }
+}
+
+/** What git leaves out of a new worktree, with the command that brings it (ADR-179). Neither is run by itself: both can
+ *  run programs or need credentials. */
+export async function missingParts(path: string): Promise<string> {
+  const said: string[] = []
+  if (existsSync(join(path, '.gitmodules'))) {
+    const r = await git(path, 'config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$')
+    const dirs = r.ok ? r.stdout.split('\n').filter(Boolean).map((l) => l.slice(l.indexOf(' ') + 1)) : []
+    if (dirs.length) said.push(`Submodule folders are empty here: ${dirs.slice(0, 5).join(', ')}${dirs.length > 5 ? ` and ${dirs.length - 5} more` : ''}. To fill them: git submodule update --init --recursive`)
+  }
+  // A pointer file is a few lines that start with this address.
+  const lfs = await git(path, 'grep', '-lE', '^version https://git-lfs\\.github\\.com/spec/')
+  const files = lfs.ok ? lfs.stdout.split('\n').filter(Boolean) : []
+  if (files.length) said.push(`Git LFS files are small pointers here, not the real content: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}. To get them: git lfs pull`)
+  return said.join('\n')
 }
 
 /** True when git could not fetch the files of the base because it has no credentials: a blobless or other partial clone
@@ -78,9 +135,10 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   const h = homes(repo, dataDir)
   const parent = existsSync(h.own) ? h.own : h.data
   mkdirSync(parent, { recursive: true, mode: 0o700 })
-  const [base, path] = [await baseOf(repo), join(parent, name)]
+  const [{ base, note }, path] = [await freshBase(repo), join(parent, name)]
+  const said = async (why = '') => { const all = [why, await missingParts(path)].filter(Boolean).join('\n'); return all ? { note: all } : {} }
   const r = await addWorktree(repo, branch, path, base)
-  if (r.ok) return { path: realpathSync(path), branch, base }
+  if (r.ok) return { path: realpathSync(path), branch, base, ...(await said(note)) }
   // A partial clone whose origin cannot be reached lacks the base branch's files. The local default branch, then HEAD, are on
   // disk: a worktree cut from one still leaves the person's checkout, branch and unsaved changes alone, which the project
   // folder does not. Lazy fetch is off so a missing file fails at once instead of asking origin again.
@@ -92,7 +150,7 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
       // How far the local copy is behind what this machine last saw of origin: local refs only, no fetch.
       const behind = from === 'HEAD' ? '' : await git(repo, 'rev-list', '--count', `${from}..origin/${from}`).then((c) => (c.ok ? c.stdout.trim() : ''))
       const age = behind && behind !== '0' ? `${behind} commit${behind === '1' ? '' : 's'} behind origin/${from}` : 'possibly out of date'
-      return { path: realpathSync(path), branch, base: from, note: `Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.` }
+      return { path: realpathSync(path), branch, base: from, ...(await said(`Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.`)) }
     }
   }
   throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
@@ -161,23 +219,48 @@ async function unpushed(repo: string, t: Worktree): Promise<number | undefined> 
   return r.ok ? Number(r.stdout.trim()) : undefined
 }
 
-/** Takes the worktree away: null when it is gone, else why not. A folder with uncommitted work, or with ignored files
- *  that are not plainly rebuildable (`ignored`: a few names), is kept unless `force`. The branch stays in the repository. */
-export async function removeWorktree(repo: string, dataDir: string, wt: Worktree, force: boolean): Promise<null | { dirty: number; ignored?: string[] } | { error: string }> {
+// Whether what `tip` holds is already in the default branch (merged, squashed or rebased), or was merged at that very
+// commit by a pull request of `branch` (ADR-179). The default branch is fetched first: a squash merge is seldom local yet.
+async function delivered(repo: string, branch: string, tip: string, gh: string): Promise<boolean> {
+  const { base } = await freshBase(repo)
+  const fork = await git(repo, 'merge-base', base, tip)
+  if (fork.ok) {
+    const [from, tree] = [fork.stdout.trim(), (await git(repo, 'rev-parse', `${tip}^{tree}`))]
+    // `git cherry` marks a commit "-" when the default branch has one with the same change.
+    const has = async (rev: string) => { const r = await git(repo, 'cherry', base, rev); return r.ok && !/^\+/m.test(r.stdout) }
+    if (await has(tip)) return true
+    const who = { GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x' }
+    const squash = tree.ok ? await runGit(repo, [...GUARD, 'commit-tree', tree.stdout.trim(), '-p', from, '-m', 'squash'], 20_000, who) : tree
+    if (squash.ok && (await has(squash.stdout.trim()))) return true
+  }
+  const prs = await run(gh, ['pr', 'list', '--head', branch, '--state', 'merged', '--limit', '10', '--json', 'headRefOid'], repo)
+  try { return (JSON.parse(prs ?? '[]') as { headRefOid?: string }[]).some((p) => p.headRefOid === tip) } catch { return false }
+}
+
+export interface Kept { dirty: number; ignored?: string[]; /** Commits that only this computer has. They stay on the branch. */ unpushed?: number; branch?: string }
+
+/** Takes the worktree away: null when it is gone, else why not. A folder with uncommitted work, with ignored files that
+ *  are not plainly rebuildable (`ignored`: a few names) or with commits no remote has is kept unless `force`. The branch
+ *  stays in the repository. Commits that no branch holds would be lost, so those keep the folder even then. */
+export async function removeWorktree(repo: string, dataDir: string, wt: Worktree, force: boolean, gh = 'gh'): Promise<null | Kept | { error: string }> {
   const t = trusted(repo, dataDir, wt)
   if (!t || t.path === realpathOfExisting(repo)) return { error: 'This is not a worktree Flisk Code made, so it is not removed.' }
   if (existsSync(t.path)) {
-    // Even forced (ADR-162): a folder with commits that only this computer has is kept.
     const n = await unpushed(repo, t)
     if (n === undefined) return { error: 'Could not check the worktree for commits that are not on a remote, so it is kept.' }
-    if (n) return { error: `Its branch has ${n} commit${n === 1 ? '' : 's'} that ${n === 1 ? 'is' : 'are'} not on any remote. Push ${n === 1 ? 'it' : 'them'} first; the worktree is kept.` }
+    if (n) {
+      const loose = await git(t.path, 'rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes')
+      if (!loose.ok || Number(loose.stdout.trim())) return { error: 'Its worktree has commits that are on no branch, so removing it would lose them. Make a branch there first; the worktree is kept.' }
+    }
     if (!force) {
+      const tip = n ? await git(t.path, 'rev-parse', 'HEAD') : undefined
+      const alone = n && !(tip?.ok && (await delivered(repo, t.branch, tip.stdout.trim(), gh))) ? { unpushed: n, branch: t.branch } : {}
       const s = await git(t.path, 'status', '--porcelain', '--ignored=matching', '--untracked-files=all')
       if (!s.ok) return { error: `Could not check the worktree for uncommitted changes: ${s.reason}` }
       const rows = s.stdout.split('\n').filter(Boolean)
       const ignored = rows.filter((r) => r.startsWith('!! ')).map((r) => r.slice(3)).filter((p) => !rebuildable(p))
-      const n = rows.filter((r) => !r.startsWith('!! ')).length + ignored.length
-      if (n) return { dirty: n, ...(ignored.length ? { ignored: ignored.slice(0, 5) } : {}) }
+      const dirty = rows.filter((r) => !r.startsWith('!! ')).length + ignored.length
+      if (dirty || alone.unpushed) return { dirty, ...(ignored.length ? { ignored: ignored.slice(0, 5) } : {}), ...alone }
     }
     const r = await git(repo, 'worktree', 'remove', ...(force ? ['--force'] : []), '--', t.path)
     if (!r.ok) return { error: r.reason }

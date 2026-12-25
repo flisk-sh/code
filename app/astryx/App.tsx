@@ -1100,7 +1100,10 @@ function FileText({ agent, path, stat }) {
     return () => { off = true }
   }, [path, stat, agent.working])
   if (got?.asked !== path) return <Spinner size="sm" label="Loading file" />
-  if (got.text === undefined) return <Text type="supporting" color="secondary">{got.note || 'Nothing to show.'}</Text>
+  const note = <Text type="supporting" color="secondary">{got.note || 'Nothing to show.'}</Text>
+  if (got.diff !== undefined) return <VStack gap={1} hAlign="stretch">{note}<DiffView diff={got.diff} path={path} /></VStack>
+  if (got.text === undefined) return note
+  if (got.note) return <VStack gap={1} hAlign="stretch">{note}<CodeBlock code={got.text} language={langOf(path)} hasLineNumbers isWrapped size="sm" width="100%" /></VStack>
   if (/\.(md|markdown)$/i.test(path)) return <Markdown>{got.text}</Markdown>
   return <CodeBlock code={got.text} language={langOf(path)} hasLineNumbers isWrapped size="sm" width="100%" />
 }
@@ -1123,7 +1126,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
           <IconButton label="All files" variant="ghost" size="sm" icon={<Icon icon={ArrowLeftIcon} size="sm" />} onClick={() => setPick(null)} />
           <Heading level={3} accessibilityLevel={2} maxLines={1}>{sel.split('/').pop()}</Heading>
         </HStack>
-        <Text type="supporting" color="secondary" maxLines={1}>{sel} · {row?.statusLabel ?? 'Changed'}{stat ? ` · +${stat.added} −${stat.removed}` : ''}</Text>
+        <Text type="supporting" color="secondary" maxLines={1}>{sel} · {row?.statusLabel ?? 'Changed'}{row?.from ? ` from ${row.from}` : ''}{stat ? ` · +${stat.added} −${stat.removed}` : ''}</Text>
         {stat && (
           <TabList size="sm" value={mode} onChange={setMode} aria-label="File view">
             <Tab value="content" label="Content" />
@@ -1977,7 +1980,7 @@ export function App() {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
         const held = await removeTasks(list.map((t) => t.id))
-        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
+        if (held.length) confirm.show({ title: 'This work is only on this computer', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
       },
     })
   }

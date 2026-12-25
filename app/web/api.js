@@ -171,12 +171,12 @@ export function getBranchDiff(fetchImpl, path, task) {
   return call(fetchImpl, forTask(`/api/changes?path=${encodeURIComponent(path)}`, task)).then((r) => (outdated(r) ? { path, note: RESTART_FOR_CHANGES } : must(r)))
 }
 
-// The file as it is now. A server from before this answers with the diff, so say what to do.
+// The file as it is now, or for a very large one its diff with a note. A server from before this answers with the diff alone.
 export function getFileText(fetchImpl, path, task) {
   return call(fetchImpl, forTask(`/api/changes?path=${encodeURIComponent(path)}&view=text`, task)).then((r) => {
     if (outdated(r)) return { path, note: RESTART_FOR_CHANGES }
     const got = must(r)
-    return got.diff === undefined ? got : { path, note: RESTART_FOR_CHANGES }
+    return got.diff === undefined || got.note ? got : { path, note: RESTART_FOR_CHANGES }
   })
 }
 

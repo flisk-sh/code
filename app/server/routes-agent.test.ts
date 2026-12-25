@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { toolLine } from '../../packages/core/src/claude-code'
 import { turnEnd } from './index'
-import { taskGit } from '../../packages/core/src/task-git'
+import { hostOf, taskGit } from '../../packages/core/src/task-git'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine, type Schedule } from './routines'
@@ -1563,6 +1563,22 @@ describe('pull requests in the task summary', () => {
     await settle()
     const t = await list(call)
     expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine']])
+  })
+
+  test('GitHub Enterprise: a link on the host of origin counts once gh is signed in there, and no other host does (ADR-179)', async () => {
+    expect(['https://github.acme-corp.com/a/b.git', 'git@github.acme-corp.com:a/b.git', 'ssh://git@github.acme-corp.com:22/a/b', 'https://u:p@GitHub.acme-corp.com/a/b'].map(hostOf)).toEqual(Array(4).fill('github.acme-corp.com'))
+    const link = 'https://github.acme-corp.com/acme/app/pull/12'
+    const rows = [{ role: 'tool', content: 'Ran gh pr create --fill', detail: `${link}\nhttps://github.com.evil.example/a/b/pull/1\nhttps://github.com/a/b/pull/2` }]
+    const urls = async (known: string) => {
+      const r = repo('main', `[ "$1 $2" = 'auth status' ] && { [ "$4" = ${known} ]; exit $?; }; exit 1`)
+      Bun.spawnSync(['git', 'remote', 'add', 'origin', 'git@github.acme-corp.com:acme/app.git'], { cwd: r.dir })
+      const prs = createPullRequests({ repo: r.dir, gh: r.bin })
+      prs.for('t', rows)
+      await settle()
+      return prs.for('t', rows).map((p) => p.url)
+    }
+    expect(await urls('github.acme-corp.com')).toEqual([link, 'https://github.com/a/b/pull/2'])
+    expect(await urls('other')).toEqual(['https://github.com/a/b/pull/2'])
   })
 
   test('flags before -b, and a gh pr create whose line break an older row lost, still count', () => {

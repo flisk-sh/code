@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process'
 import { childEnv } from '../../packages/core/src/env'
 import { GUARD, GUARD_ENV, runGit } from '../../packages/core/src/git'
-import { taskGit, TRUNK, type TaskGit } from '../../packages/core/src/task-git'
+import { hostOf, prHost, taskGit, TRUNK, type TaskGit } from '../../packages/core/src/task-git'
 
 export interface PullRequest {
   url: string
@@ -18,7 +18,6 @@ export interface PullRequest {
   branch?: string
 }
 
-const PR_ONE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
 const FIELDS = 'url,number,state,title'
 
 export function run(bin: string, args: string[], cwd: string): Promise<string | null> {
@@ -35,9 +34,9 @@ export function run(bin: string, args: string[], cwd: string): Promise<string | 
   })
 }
 
-function parse(v: unknown): PullRequest | null {
+function parse(v: unknown, hosts: readonly string[]): PullRequest | null {
   const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
-  if (typeof o.url !== 'string' || !PR_ONE.test(o.url)) return null
+  if (typeof o.url !== 'string' || !hosts.includes(prHost(o.url))) return null
   const state = typeof o.state === 'string' ? o.state.toLowerCase() : ''
   return {
     url: o.url,
@@ -51,7 +50,7 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
   const gh = o.gh ?? 'gh'
   const ttl = o.ttlMs ?? 60_000
   const cache = new Map<string, { at: number; value: PullRequest[]; busy: boolean }>()
-  const seen = new Map<string, { n: number } & TaskGit>() // per task: what it did so far
+  const seen = new Map<string, { n: string } & TaskGit>() // per task: what it did so far
 
   // The cached answer. A stale or missing one starts a refresh; a failure keeps the old answer.
   function cached(key: string, load: () => Promise<PullRequest[] | null>): PullRequest[] {
@@ -63,7 +62,17 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
     }
     return hit.value
   }
-  const list = (out: string | null) => (out === null ? null : (JSON.parse(out) as unknown[]).map(parse).filter((p): p is PullRequest => p !== null))
+  // github.com, and the host of origin when it is another one that gh is signed in to: GitHub Enterprise (ADR-179).
+  function hosts(): string[] {
+    const own = cached('host', async () => {
+      const r = await runGit(o.repo, [...GUARD, 'remote', 'get-url', 'origin'], 8000)
+      const host = r.ok ? hostOf(r.stdout) : ''
+      const known = host !== '' && host !== 'github.com' && (await run(gh, ['auth', 'status', '--hostname', host], o.repo)) !== null
+      return known ? [{ url: host }] : []
+    })[0]?.url
+    return own ? ['github.com', own] : ['github.com']
+  }
+  const list = (out: string | null) => (out === null ? null : (JSON.parse(out) as unknown[]).map((v) => parse(v, hosts())).filter((p): p is PullRequest => p !== null))
 
   // The branch checked out in a task's own worktree.
   function branch(dir: string): string {
@@ -79,9 +88,10 @@ export function createPullRequests(o: { repo: string; gh?: string; ttlMs?: numbe
     for(taskId: string, messages: readonly { role: string; content: string; detail?: string }[], dir = o.repo): PullRequest[] {
       let s = seen.get(taskId)
       // A command's output (`gh pr create` prints the link) is kept in `detail`, added to its row when it ends, so the key counts it too.
-      const n = messages.reduce((a, m) => a + 1 + (m.detail?.length ?? 0), 0)
+      const from = hosts()
+      const n = `${messages.reduce((a, m) => a + 1 + (m.detail?.length ?? 0), 0)} ${from.length}`
       if (!s || s.n !== n) {
-        const did = taskGit(messages)
+        const did = taskGit(messages, from)
         s = { n, branches: did.branches.slice(-3), urls: did.urls.slice(-10) }
         seen.set(taskId, s)
       }

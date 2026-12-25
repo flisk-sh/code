@@ -741,7 +741,7 @@ function Queue({ agent }) {
   return (
     <VStack gap={1} hAlign="stretch" className="fl-queue">
       <HStack gap={2} vAlign="center" hAlign="between">
-        <Text type="supporting" color="secondary">{!held ? 'Queued. Sends when this turn ends.' : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
+        <Text type="supporting" color="secondary">{!held ? `Queued (${items.length}). Sends when this turn ends.` : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
         {held && !agent.occupied && !agent.lost && <Button label="Send next" variant="secondary" size="sm" onClick={() => agent.sendQueued(agent.activeId)} />}
       </HStack>
       <VStack gap={0} hAlign="stretch" role="list" aria-label="Queued messages">
@@ -1029,7 +1029,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
-          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
+          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan goal" title={`Plan the proposed goal: ${factory.proposed.goal}`} variant="ghost" size="sm" className="fl-plan-goal" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}

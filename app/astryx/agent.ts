@@ -523,24 +523,28 @@ export function useAgent() {
   }, [refresh])
   const stop = useCallback(() => stopThread(activeRef.current), [stopThread])
 
+  // Resolves to why it failed, or ''.
   const update = useCallback(
     async (id, patch) => {
-      if (DEMO) return
+      if (DEMO) return ''
       try {
         await updateTask(fetchImpl, id, patch)
         // An archived task leaves the screen with its row.
         if (patch.archived === true && activeRef.current === id) select(null)
         else await refresh()
+        return ''
       } catch (err) {
         setNotice(describeError(err))
+        return describeError(err)
       }
     },
     [refresh, select],
   )
   // One at a time, so one that is refused (still working) does not stop the others.
-  // Returns the tasks whose worktree holds uncommitted files: they stay until the person agrees (`force`).
+  // `held` are the tasks whose worktree holds uncommitted files: they stay until the person agrees (`force`). `failed` is
+  // why another one was refused, or ''.
   const remove = useCallback(async (ids, force = false) => {
-    if (DEMO) return []
+    if (DEMO) return { held: [], failed: '' }
     let failed
     const held = []
     for (const id of ids) {
@@ -556,7 +560,7 @@ export function useAgent() {
     }
     await refresh()
     if (failed) setNotice(describeError(failed))
-    return held
+    return { held, failed: failed ? describeError(failed) : '' }
   }, [refresh, select])
   // Fork opens the new task; Pin shows with the next poll. `index` is the message's place in the transcript.
   const mark = useCallback(async (change) => {

@@ -2,7 +2,7 @@
 // The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppShell } from '@astryxdesign/core/AppShell'
+import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
@@ -142,7 +142,7 @@ import { topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
 import { Actions, BranchGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
-import { pullRequestLinks } from '../web/tasks-list.js'
+import { keepsWorktree, pullRequestLinks } from '../web/tasks-list.js'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
 import { ParallelView } from './Parallel'
@@ -206,8 +206,9 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
-  const toast = useToast()
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef }) {
+  // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
+  const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
   const [query, setQuery] = useState('')
@@ -242,7 +243,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     const pin = !on.every((t) => t.pinned)
     const change = async (patch) => {
       setPicked([])
-      for (const t of on) await agent.update(t.id, patch)
+      for (const t of on) await onUpdate(t.id, patch)
     }
     return [
       ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }, { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => onConvert(task) }]),
@@ -265,7 +266,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
             <StatusDot variant="warning" label="Minimize" />
             <StatusDot variant="success" label="Zoom" />
           </HStack>
-          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
+          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => (isMobile ? toggleMobileNav() : handleRef?.current?.getCollapseState()?.toggle())} />
           <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
           <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
         </HStack>
@@ -1335,19 +1336,22 @@ export function Details({ agent, factory, onOpen }) {
   )
 }
 
-function RenameDialog({ agent, task, onClose }) {
+// The longest name the server takes (MAX_TITLE_CHARS in routes-agent.ts).
+const TITLE_LIMIT = 200
+
+function RenameDialog({ onUpdate, task, onClose }) {
   const [text, setText] = useState('')
   useEffect(() => setText(task?.title ?? ''), [task?.id])
   const save = () => {
     if (text.trim() === '') return
-    agent.update(task.id, { title: text.trim() })
+    onUpdate(task.id, { title: text.trim() })
     onClose()
   }
   return (
     <Dialog isOpen={task !== null} onOpenChange={onClose} purpose="form" width={520}>
       <DialogHeader title="Rename task" onOpenChange={onClose} hasDivider />
       <VStack gap={3} className="fl-dialog-body">
-        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus />
+        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus maxLength={TITLE_LIMIT} />
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={onClose} />
           <Button label="Rename" variant="primary" isDisabled={text.trim() === ''} onClick={save} />
@@ -1791,18 +1795,41 @@ export function App() {
         agent.undoAll()
       },
     })
-  const deleteTasks = (list) =>
+  // The thread shows why an action on a task failed. A page in its place (Usage, Scheduled) does not, so a toast says it.
+  const sayFailed = (failed) => { if (failed && page) toast({ body: failed, type: 'error', uniqueID: 'task' }) }
+  const updateTask = async (id, patch) => sayFailed(await agent.update(id, patch))
+  const removeTasks = async (ids, force) => {
+    const { held, failed } = await agent.remove(ids, force)
+    sayFailed(failed)
+    return held
+  }
+  const deleteTasks = (all) => {
+    // The server refuses these until they are archived (ADR-162), so the dialog does not offer to delete them.
+    const kept = all.filter((t) => keepsWorktree(t.id, agent.rawTasks))
+    const list = all.filter((t) => !kept.includes(t))
+    if (list.length === 0) {
+      return confirm.show({
+        title: kept.length > 1 ? `Archive ${kept.length} tasks first?` : `Archive "${kept[0].title}" first?`,
+        description: `${kept.length > 1 ? `${kept.map((t) => t.title).join(', ')}. ` : ''}A task that is not archived keeps its worktree, so no work is lost. Archive it now, then delete it from the archived tasks.`,
+        actionLabel: 'Archive',
+        onAction: async () => {
+          confirm.hide()
+          for (const t of kept) await updateTask(t.id, { archived: true })
+        },
+      })
+    }
     confirm.show({
       title: list.length > 1 ? `Delete ${list.length} tasks?` : `Delete "${list[0].title}"?`,
-      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.`,
+      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.${kept.length ? ` Not deleted, because a task keeps its worktree until it is archived: ${kept.map((t) => t.title).join(', ')}.` : ''}`,
       actionLabel: 'Delete',
       onAction: async () => {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
-        const held = await agent.remove(list.map((t) => t.id))
-        if (held?.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); agent.remove(held.map((h) => h.id), true) } })
+        const held = await removeTasks(list.map((t) => t.id))
+        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); removeTasks(held.map((h) => h.id), true) } })
       },
     })
+  }
   const deleteRoutine = (r) =>
     confirm.show({
       title: `Delete "${r.name}"?`,
@@ -1814,12 +1841,14 @@ export function App() {
         if (failed) toast({ body: failed, uniqueID: 'routine' })
       },
     })
+  // After the next paint: the box may only now be coming back in place of a page.
+  const focusBox = () => requestAnimationFrame(() => document.querySelector(COMPOSER_BOX)?.focus())
   // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
   const newTask = () => {
     setWide(false)
     setPage(null)
     agent.select(null)
-    requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
+    focusBox()
   }
   useEffect(() => wireZoom(document), [])
   // A flisk-code:// link (mac/FliskCode.swift) opens New Task with its text in the box. Nothing is sent.
@@ -1856,7 +1885,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
@@ -1938,7 +1967,7 @@ export function App() {
           return failed
         }}
       />
-      <RenameDialog agent={agent} task={renaming} onClose={() => setRenaming(null)} />
+      <RenameDialog onUpdate={updateTask} task={renaming} onClose={() => setRenaming(null)} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
   )

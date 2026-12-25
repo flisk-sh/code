@@ -1433,7 +1433,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
               <Text type="label" weight="semibold">Use for chat</Text>
               <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
             </VStack>
-            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off} value={isActive} onChange={(on) => on && save()} />
+            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off || isActive} disabledMessage={isActive ? 'Chat runs on this provider. To change it, turn on another one.' : undefined} value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
           {current?.agent ? <Text color="secondary">{current.note} {current.off ? 'It is off. To turn it on, pick one of its models in the model picker under the message box. ' : ''}{current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
@@ -1453,7 +1453,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden isDisabled={!!current?.off} value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>

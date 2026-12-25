@@ -1,8 +1,9 @@
 // Provider settings: which provider is active, and each provider's base URL and model. This file holds no secrets.
 // Each provider keeps its key in its own 0600 key file (ADR-106), named by `keyFile` below.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
+import { readState } from '../../packages/core/src/journal'
 import { readDefinition } from '../../packages/core/src/claude-code'
 import { apiUrl } from '../../packages/core/src/provider'
 import claudeLocal from '../connectors/claude-local.json'
@@ -60,6 +61,8 @@ export interface Settings {
   factoryMode?: 'auto' | 'co'
   /** Rebuild from a newer main and relaunch while nothing is working. Absent: on. */
   autoUpdate?: boolean
+  /** The saved file was damaged, so `active` is only the default: nothing is sent until the person picks a provider (ADR-172). */
+  unconfirmed?: true
 }
 
 export const DEFAULT_MODES = ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'] as const
@@ -126,33 +129,40 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
     ceilings[key] = v as number
   }
-  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings } }
+  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings, ...(current.unconfirmed && input.active === undefined ? { unconfirmed: true } : {}) } }
 }
 
+/** The saved settings. A damaged file is set aside, and then `unconfirmed` holds until the person picks a provider. */
 export function loadSettings(path: string, fallback: Settings): Settings {
-  if (!existsSync(path)) return fallback
-  try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
-    const checked = validateSettings(v, fallback)
-    if (checked.ok) return checked.value
-    // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
-    let kept = fallback
-    for (const [id, fields] of Object.entries(v.providers ?? {})) {
-      const one = validateSettings({ providers: { [id]: fields } }, kept)
-      if (one.ok) kept = one.value
-    }
-    const active = validateSettings({ active: v.active }, kept)
-    if (active.ok) kept = active.value
-    const flag = validateSettings({ attribution: v.attribution }, kept)
-    if (flag.ok) kept = flag.value
-    for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
-      const next = validateSettings(one, kept)
-      if (next.ok) kept = next.value
-    }
-    return kept
-  } catch {
-    return fallback
+  const had = existsSync(path)
+  const got = readState(path, (v) => (v && typeof v === 'object' && !Array.isArray(v) ? settingsFrom(v, fallback) : undefined))
+  if (got || !had) return got ?? fallback
+  const lost: Settings = { ...fallback, unconfirmed: true }
+  // Saved, so that a restart does not forget it.
+  try { saveSettings(path, lost) } catch { /* said again by the next start */ }
+  return lost
+}
+
+function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
+  if (v.unconfirmed === true) fallback = { ...fallback, unconfirmed: true }
+  const checked = validateSettings(v.unconfirmed === true ? { ...v, active: undefined } : v, fallback)
+  if (checked.ok) return checked.value
+  // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
+  let kept = fallback
+  for (const [id, fields] of Object.entries(v.providers ?? {})) {
+    const one = validateSettings({ providers: { [id]: fields } }, kept)
+    if (one.ok) kept = one.value
   }
+  const active = validateSettings({ active: v.active }, kept)
+  // The chosen provider is not one this version knows: the default must not take its place unseen.
+  kept = active.ok ? active.value : { ...kept, unconfirmed: true }
+  const flag = validateSettings({ attribution: v.attribution }, kept)
+  if (flag.ok) kept = flag.value
+  for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }]) {
+    const next = validateSettings(one, kept)
+    if (next.ok) kept = next.value
+  }
+  return kept
 }
 
 /** The text that reaches the model: the person's own, or the default. Empty means nothing is added. */

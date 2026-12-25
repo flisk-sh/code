@@ -13,7 +13,7 @@ export function saveKey(path: string, key: string): void {
 
 export function loadKey(path: string): string | null {
   try {
-    if ((statSync(path).mode & 0o077) !== 0) throw new Error('key file permissions too open')
+    if ((statSync(path).mode & 0o077) !== 0) throw Object.assign(new Error(`Other accounts on this computer can read the key file, so it is not used. Run this, then try again: chmod 600 '${path}'`), { code: 'key-file' })
     return readFileSync(path, 'utf8').trim()
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null

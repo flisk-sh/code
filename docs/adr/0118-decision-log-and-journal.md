@@ -17,7 +17,7 @@ The app data dir also holds the paste-key, task JSON and the journal. Section 6 
 
 1. **Location.** Both the decision log and the journal live in the app data dir, a per-user directory outside the project root. The dir is on the path deny list for every tool (R and W classes, all modes).
 2. **Sole writer.** Only the main process writes the decision log. The agent loop, tools and the approval page do not hold a write handle. Approval results reach the log through the approval route's own call into main, not through model output.
-3. **Format.** Append-only JSON lines. Each line has a monotonically increasing sequence number, a timestamp, an event type and a payload. Lines are never rewritten or truncated by the app.
+3. **Format.** Append-only JSON lines. Each line has a monotonically increasing sequence number, a timestamp, an event type and a payload. Lines are never rewritten or truncated by the app. Since ADR-172 an append takes `decisions.jsonl.lock`, and after a line that fails verification a `chain-broken` record names that line and starts a new chain.
 4. **Contents.** Approval id, SHA-256 of the canonical payload, decision (approved or denied), taint clear (with the user action that caused it), run_command argv and cwd, web_fetch target URL and pinned IP, and mode change. git_write entries are added in M3.
 5. **Journal.** One pre-image per write_file and edit_file call, keyed by task and call id. Undo is file-only. The journal is not a substitute for the decision log.
 6. **Known residual.** An approved run_command can still write into the app data dir (ADR-119). The OS sandbox decision in M3 is the control that closes this. Until then the residual is accepted and listed in section 13.

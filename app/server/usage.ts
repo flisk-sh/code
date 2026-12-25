@@ -2,9 +2,9 @@
 // Honest by rule: a call whose provider reported no tokens is counted as "unreported", never estimated; plan limits
 // are only what Claude Code itself reported, with the time it was seen; no money amount is stored.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeAtomic } from '../../packages/core/src/journal'
+import { readState, writeAtomic } from '../../packages/core/src/journal'
 
 export interface Account { id: string; label: string; plan?: string; kind: 'login' | 'key' }
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -127,13 +127,12 @@ const empty = (): Bucket => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
 export function createUsage(dataDir: string, now: () => number = Date.now) {
   const path = join(dataDir, 'usage.json')
   const fresh = (): Saved => ({ version: 1, accounts: {}, days: {}, limits: {} })
-  const readDisk = (): Saved => {
-    try {
-      const j = JSON.parse(readFileSync(path, 'utf8'))
-      if (j?.version === 1 && j.days && j.accounts && j.limits) return j
-    } catch { /* none yet, or unreadable: start empty */ }
-    return fresh()
-  }
+  /** The file is from a newer version of Flisk Code: it is left alone, and nothing is written. */
+  let newer = false
+  const readDisk = (): Saved => readState(path, (j) => {
+    newer = typeof j?.version === 'number' && j.version > 1
+    return newer ? fresh() : j?.version === 1 && j.days && j.accounts && j.limits ? (j as Saved) : undefined
+  }) ?? fresh()
   let saved = readDisk()
   // What this process added since its last write. Two processes on one folder merge by adding deltas to a fresh read, never by rewriting a stale copy.
   let pending = fresh()
@@ -150,6 +149,7 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
     try {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       const disk = readDisk()
+      if (newer) return
       // Removed accounts go from the fresh read first, so a pending delta never brings one back.
       for (const id of gone) dropAccount(disk, id)
       gone.clear()
@@ -261,7 +261,7 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
     }
     const a = saved.active ? saved.accounts[saved.active] : undefined
     const names = Object.fromEntries(Object.keys(limits).map((id) => [id, { label: saved.accounts[id]?.label ?? id, ...(saved.accounts[id]?.plan ? { plan: saved.accounts[id].plan } : {}), provider: saved.accounts[id]?.provider ?? 'claude-local' }]))
-    return { range, rows: list, totals, limits, names, ...(a ? { active: { id: a.id, label: a.label, ...(a.plan ? { plan: a.plan } : {}) } } : {}) }
+    return { range, ...(newer ? { newer } : {}), rows: list, totals, limits, names, ...(a ? { active: { id: a.id, label: a.label, ...(a.plan ? { plan: a.plan } : {}) } } : {}) }
   }
 
   /** `busy`: accounts the saved keys count into now. Removing one would only bring it back at the next call. */

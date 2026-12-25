@@ -2,10 +2,10 @@
 // <appDataDir>/transcripts/<taskId>.json and is written atomically (journal.ts). A corrupt or invalid
 // transcript is renamed aside to <name>.corrupt-<ts> and skipped: restore never throws on file content.
 // This module does not touch pin state (tasks-meta.ts), so it stays file-disjoint from that work.
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { IMAGE_TYPES } from './claude-code'
-import { writeAtomic } from './journal'
+import { setAside, writeAtomic } from './journal'
 import type { Message } from './session'
 import { openTaskStore, type Task } from './tasks'
 
@@ -67,19 +67,6 @@ function readTranscript(file: string): ReadOutcome {
   }
 }
 
-// Moves a bad file out of the way. A suffix is added when the name is taken, so earlier evidence is never overwritten.
-function quarantine(file: string): string | null {
-  const ts = new Date().toISOString().replace(/[:.]/g, '-')
-  let target = `${file}.corrupt-${ts}`
-  for (let n = 1; existsSync(target); n++) target = `${file}.corrupt-${ts}-${n}`
-  try {
-    renameSync(file, target)
-    return target
-  } catch {
-    return null
-  }
-}
-
 // Restores every task in the store with its transcript. A missing transcript gives an empty list.
 export function restoreSessions(appDataDir: string): RestoreResult {
   const tasks = openTaskStore(appDataDir).list()
@@ -91,7 +78,7 @@ export function restoreSessions(appDataDir: string): RestoreResult {
     if (outcome === 'missing') {
       sessions.push({ task, messages: [] })
     } else if (outcome === 'bad') {
-      const moved = quarantine(file)
+      const moved = setAside(file)
       if (moved !== null) quarantined.push(moved)
       sessions.push({ task, messages: [] })
     } else {

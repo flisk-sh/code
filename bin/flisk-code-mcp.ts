@@ -3,6 +3,7 @@
 // send it a message, read what happened, stop it. It cannot approve anything: approvals live on another server.
 // Start Flisk Code with --agent-api (Mac: defaults write sh.flisk.code agentApi -bool true), then add this
 // with: claude mcp add flisk-code -- bun /path/to/flisk-code/bin/flisk-code-mcp.ts
+import { runningApis, type ApiKey } from '../app/server/agent-api'
 import { shortTokens, totalOf } from '../app/server/task-usage'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -10,13 +11,22 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { readableTitle } from '../app/web/model.js'
 
-const FILE = process.env.FLISK_AGENT_API ?? join(homedir(), '.flisk-code', 'agent-api.json')
+const DATA = join(homedir(), '.flisk-code')
+const FILE = process.env.FLISK_AGENT_API ?? join(DATA, 'agent-api.json')
 type Args = Record<string, unknown>
 
+/** Of several running apps, the one whose project holds the folder this program was started in. Guessing would drive the wrong project. */
+export function pick(running: readonly ApiKey[], cwd: string): ApiKey | undefined {
+  if (running.length < 2) return running[0]
+  const here = running.filter((k) => k.project && (cwd === k.project || cwd.startsWith(`${k.project}/`))).sort((a, b) => a.project!.length - b.project!.length).at(-1)
+  if (here) return here
+  throw new Error(`Several Flisk Code windows are open (${running.map((k) => k.project).join(', ')}) and this program was started in ${cwd}, which is in none of them. Start it in the folder of the project to drive, or set FLISK_AGENT_API to that window's file in ${join(DATA, 'agent-api')}.`)
+}
+
 async function call(method: string, path: string, body?: unknown): Promise<any> {
-  let key: { url: string; token: string }
+  let key = process.env.FLISK_AGENT_API ? undefined : pick(runningApis(DATA), process.cwd())
   try {
-    key = JSON.parse(readFileSync(FILE, 'utf8'))
+    key ??= JSON.parse(readFileSync(FILE, 'utf8')) as ApiKey
   } catch {
     throw new Error(`no key at ${FILE}: start Flisk Code with --agent-api (Mac: defaults write sh.flisk.code agentApi -bool true, then relaunch)`)
   }

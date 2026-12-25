@@ -273,6 +273,15 @@ export function commandOutput(screen, command) {
   return out.join('\n').trim()
 }
 
+const HELD = { 'routines.json': 'your scheduled routines', 'usage.json': 'your token history', 'provider.json': 'your provider settings', 'babysit.json': 'the watched pull requests', 'drafts.json': 'your message drafts', threads: 'task', journal: 'undo step', factory: 'Factory run' }
+// The files that could not be read, in words: what each held, and the folder of the copies. Files of one folder are counted.
+export function setAsideNote(files) {
+  const by = Map.groupBy(files, (f) => (f.file.includes('/') ? f.file.split('/')[0] : f.file))
+  const held = [...by].map(([k, list]) => (list[0].file.includes('/') ? plural(list.length, HELD[k] ?? 'file') : HELD[k] ?? k))
+  const [first] = files
+  return `Flisk Code could not read ${held.join(', ').replace(/, ([^,]*)$/, ' and $1')}. Nothing was deleted: ${files.length > 1 ? 'copies are' : 'a copy is'} in ${first.copy.slice(0, -first.copy.split(first.file).at(-1).length - first.file.length)}, with .corrupt- in the name.`
+}
+
 // A long text with its start and its end, and a line that says how much is missing between them: the first error of a
 // build is at the top, its summary at the bottom.
 export function keepEnds(text, max) {

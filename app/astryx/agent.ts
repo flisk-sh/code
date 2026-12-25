@@ -99,6 +99,8 @@ function demoMarkdown(doc) {
   return out.join('\n\n')
 }
 
+const troubles = (b) => ({ setAside: b?.setAside ?? [], keyProblem: b?.keyProblem, unconfirmed: b?.unconfirmed })
+
 export function useAgent() {
   const [tasks, setTasks] = useState([])
   const [activeId, setActiveId] = useState(DEMO ? DEMO_ACTIVE_ID : null)
@@ -268,7 +270,7 @@ export function useAgent() {
       try {
         const r = await call(fetchImpl, '/api/status')
         if (r?.ok) {
-          setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
+          setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true, ...troubles(r.body) })
           const saved = startMode(r.body?.defaultMode, false).value
           const on = await autopilotState(fetchImpl).then((v) => v === 'on', () => false)
           setDefaultMode(saved)
@@ -301,7 +303,7 @@ export function useAgent() {
     if (DEMO) return
     try {
       const r = await call(fetchImpl, '/api/status')
-      if (r?.ok) setStatus((s) => ({ ...s, project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? '') }))
+      if (r?.ok) setStatus((s) => ({ ...s, project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), ...troubles(r.body) }))
     } catch {
       /* the label stays as it was */
     }

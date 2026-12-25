@@ -2,8 +2,9 @@
 // types them (ADR-153). It never reaches settings, keys, the terminal or Autopilot, and approvals live on another
 // server it has no key for, so every write and command of its tasks waits for the person's card.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeAtomic } from '../../packages/core/src/journal'
 
 const ROUTES: readonly [string, RegExp][] = [
   // Babysit (ADR-156): the key can read and propose watches; starting or removing one is the person's.
@@ -13,14 +14,35 @@ const ROUTES: readonly [string, RegExp][] = [
   ['GET', /^\/api\/tasks\/[\w-]{1,64}(\/messages)?$/],
   ['POST', /^\/api\/tasks\/[\w-]{1,64}\/(messages|stop)$/],
 ]
+export interface ApiKey { url: string; token: string; pid?: number; project?: string }
+/** The key files of the apps that run now, the one that started last at the end. A file a crash left is skipped. */
+export function runningApis(dataDir: string): ApiKey[] {
+  const folder = join(dataDir, 'agent-api')
+  const found: { key: ApiKey; at: number }[] = []
+  try {
+    for (const name of readdirSync(folder)) {
+      try {
+        const key = JSON.parse(readFileSync(join(folder, name), 'utf8')) as ApiKey
+        process.kill(key.pid!, 0)
+        found.push({ key, at: statSync(join(folder, name)).mtimeMs })
+      } catch { /* ended, or being written */ }
+    }
+  } catch { /* no app has started with --agent-api */ }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.key)
+}
+
 const deny = (why: string) => new Response(why, { status: 403, headers: { 'cache-control': 'no-store' } })
 
-export function agentApi(dataDir: string, port: number, opts: { token?: string } = {}) {
+export function agentApi(dataDir: string, port: number, opts: { token?: string; project?: string } = {}) {
   const token = opts.token ?? randomBytes(32).toString('hex')
+  // Every running app has a file of its own (ADR-172). The fixed name is for programs that know only that one: it holds
+  // the app that started last, and goes back to another one when that app closes.
   const file = join(dataDir, 'agent-api.json')
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-  writeFileSync(file, JSON.stringify({ url: `http://127.0.0.1:${port}`, token }), { mode: 0o600 })
-  chmodSync(file, 0o600)
+  const folder = join(dataDir, 'agent-api')
+  const own = join(folder, `${process.pid}-${port}.json`)
+  const mine = JSON.stringify({ url: `http://127.0.0.1:${port}`, token, pid: process.pid, project: opts.project })
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  for (const path of [own, file]) writeAtomic(path, mine, 0o600)
   const key = Buffer.from(`Bearer ${token}`)
   return {
     file,
@@ -39,6 +61,12 @@ export function agentApi(dataDir: string, port: number, opts: { token?: string }
       const { mode: _, ...body } = ((await req.clone().json().catch(() => ({}))) ?? {}) as Record<string, unknown>
       return new Request(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(new URL(req.url).pathname === '/api/tasks' ? { ...body, mode: 'ask' } : body) })
     },
-    close: () => rmSync(file, { force: true }),
+    close: () => {
+      rmSync(own, { force: true })
+      try { if (readFileSync(file, 'utf8') !== mine) return } catch { return }
+      const next = runningApis(dataDir).at(-1)
+      if (next) writeAtomic(file, JSON.stringify(next), 0o600)
+      else rmSync(file, { force: true })
+    },
   }
 }

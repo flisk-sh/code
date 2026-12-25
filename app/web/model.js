@@ -673,7 +673,7 @@ export function localLink(href, paths = []) {
   try { to = decodeURIComponent(to) } catch { /* a stray %: as it is written */ }
   if (to.startsWith('#')) return { id: to.slice(1) }
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(to)) return null
-  const name = to.replace(/[?#].*$/, '').replace(/(?::\d+)+$/, '').replace(/^(?:\.\/)+/, '')
+  const name = to.replace(/[?#].*$/, '').replace(/:\d{1,7}(?::\d{1,7})?$/, '').replace(/^(?:\.\/)+/, '')
   const [known] = paths.filter((p) => `/${name}`.endsWith(`/${p}`)).sort((a, b) => b.length - a.length)
   return name ? { path: known ?? name } : null
 }

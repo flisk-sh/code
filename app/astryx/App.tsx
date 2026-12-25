@@ -1834,7 +1834,7 @@ export function App() {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
         const held = await removeTasks(list.map((t) => t.id))
-        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); removeTasks(held.map((h) => h.id), true) } })
+        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
       },
     })
   }

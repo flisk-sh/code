@@ -2,6 +2,7 @@
 // no clock (now is a parameter). The server owns the schedule math; this only says what it is.
 
 export const MIN_REPEATS = 3
+const MAX_NAME_CHARS = 100 // the same limit as app/server/routines.ts
 const SIMILAR = 0.8
 // A prompt this short ("continue", "thanks") is a reply, not a job that could run on its own.
 const MIN_WORDS = 3
@@ -25,11 +26,12 @@ export const repeatTasks = (tasks) =>
     return !title.endsWith('(scheduled)') && !title.startsWith('[factory:')
   })
 
-// The prompt and name a converted task starts with: its first real user message, else the goal text.
+// The prompt and name a converted task starts with: its first real user message, else the goal text. The name is cut to
+// what the server takes: a task nobody named has its whole goal as its title.
 export function draftOf(task, messages = []) {
   const first = messages.find((m) => m?.role === 'user' && stripAttachments(m.content) !== '')
   const prompt = stripAttachments(first?.content) || stripAttachments(task?.goal?.text) || stripAttachments(task?.title)
-  return { name: stripAttachments(task?.title) || prompt.slice(0, 60), prompt }
+  return { name: stripAttachments(task?.title).slice(0, MAX_NAME_CHARS).trim() || prompt.slice(0, 60), prompt }
 }
 
 const words = (norm) => (norm === '' ? [] : norm.split(' '))

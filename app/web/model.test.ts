@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, undoQuestion, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -170,6 +170,31 @@ describe('changeSummaryCard and undoCard', () => {
       title: 'Undo refused',
       reason: 'b.ts changed',
     })
+  })
+
+  test('a refusal says each reason once and names every file once (#266)', () => {
+    const skipped = [{ path: 'a.ts', reason: 'it was changed after the agent wrote it' }, { path: 'b.ts', reason: 'the last write to it did not finish' }]
+    expect(undoCard({ status: 'refused', reason: skipped[0].reason, summary, skipped })?.text).toBe('Undo refused. Not undone: a.ts (it was changed after the agent wrote it), b.ts (the last write to it did not finish).')
+    expect(undoCard({ status: 'partial', summary, skipped: skipped.slice(1) })?.text).toBe('Undone, 1 file skipped. Put back: a.ts. Not undone: b.ts (the last write to it did not finish).')
+    expect(undoCard({ status: 'partial', summary, skipped: [{ path: 'a.ts', reason: 'cut', partly: true }] })?.text).toBe('Undone, but not all the way back. Put back: a.ts, b.ts. Partly undone: a.ts (cut).')
+    expect(undoCard({ status: 'refused', reason: 'Press Stop first.', summary })?.text).toBe('Undo refused: Press Stop first.')
+    expect(undoCard({ status: 'undone', summary, commands: ['gen.txt'] })?.text).toBe('Changes undone. Put back: a.ts, b.ts. This task also ran commands. What a command changed is not undone. Git still shows changes in: gen.txt.')
+  })
+
+  test('the question before Undo lists the files and what it covers (#406)', () => {
+    const files = [...Array.from({ length: 14 }, (_, i) => ({ path: `f${i}.ts`, will: 'restored' })), { path: 'new.ts', will: 'removed' }, { path: 'b.ts', will: 'kept', reason: 'it was changed after the agent wrote it' }]
+    const all = undoQuestion({ files, commands: [] }, 'Fix it')
+    expect(all.title).toBe('Undo all changes of "Fix it"?')
+    expect(all.lines).toEqual([
+      'This covers the whole task, not only its last reply.',
+      `Restored (14): ${files.slice(0, 12).map((f) => f.path).join(', ')} and 2 more.`,
+      'Removed, because the task created them (1): new.ts.',
+      'Left as they are (1): b.ts (it was changed after the agent wrote it).',
+      'This task also ran commands. What a command changed is not undone.',
+    ])
+    expect(undoQuestion({ files, turn: 5 }, 'Fix it').title).toBe('Undo the last turn of "Fix it"?')
+    expect(undoQuestion({ files: files.slice(0, 1), path: 'f0.ts' }, 'Fix it').title).toBe('Undo the changes to f0.ts?')
+    expect(undoQuestion({ files: files.slice(-1) }, 'Fix it')).toMatchObject({ nothing: true, title: 'Nothing can be undone' })
   })
 
   test('null input gives null', () => {

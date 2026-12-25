@@ -693,7 +693,10 @@ function Thread({ agent, onOpen, onPaste }) {
                       <div className="fl-turn" role="presentation" onKeyDown={escapeRow}>
                         <div className="fl-changes-head">
                           <b>{files.title}</b><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span>
-                          <Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} />
+                          <HStack gap={1} className="fl-undo">
+                            {files.turn && <Button label="Undo last turn" variant="ghost" size="sm" onClick={() => agent.onUndo({ turn: true })} />}
+                            <Button label={files.turn ? 'Undo all' : 'Undo'} variant="ghost" size="sm" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo({})} />
+                          </HStack>
                         </div>
                         {files.files.map((f) => (
                           <Collapsible key={f.path} className="fl-step" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
@@ -703,12 +706,13 @@ function Thread({ agent, onOpen, onPaste }) {
                               <span className="fl-time"><span className="fl-pos">+{f.added}</span> <span className="fl-neg">-{f.removed}</span></span>
                             </span>
                           }>
-                            {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /></div>}
+                            {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><HStack gap={1}><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /><Button label="Undo this file" variant="ghost" size="sm" onClick={() => agent.onUndo({ path: f.path })} /></HStack></div>}
                           </Collapsible>
                         ))}
                       </div>
                     </Card>
                   )}
+                  {isLast && agent.changes?.gone && <ChatSystemMessage>These changes can no longer be undone, because their history was removed after 14 days or to save space: {agent.changes.gone.slice(0, 12).join(', ')}{agent.changes.gone.length > 12 ? ` and ${agent.changes.gone.length - 12} more` : ''}.</ChatSystemMessage>}
                   {plan.length > 0 && (
                     <div className="fl-plan">
                       <div className="fl-plan-head"><b>Plan</b><span>{plan.filter((i) => i.done).length} of {plan.length}</span></div>
@@ -724,7 +728,7 @@ function Thread({ agent, onOpen, onPaste }) {
         )
       })}
       {/* Thread tail: the undo notice, then what waits for the person. */}
-      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
+      {agent.undo && <ChatSystemMessage>{agent.undo.text}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">
           <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(the “approvals:” line printed in your terminal).'}</span></span></span>
@@ -1937,16 +1941,19 @@ export function App() {
   }, [agent.status.terminal])
   const resize = useResizable({ defaultSize: Math.max(262, Math.min(380, Math.round(window.innerWidth * 0.3))), minSize: 240, maxSize: 760, autoSaveId: 'flisk-preview-8' })
   const confirm = useImperativeAlertDialog()
-  agent.onUndo = () =>
+  agent.onUndo = async (scope) => {
+    const ask = await agent.askUndo(scope, agent.active?.title || 'this task')
+    if (!ask) return
     confirm.show({
-      title: `Undo all recorded changes for "${agent.active?.title || 'this task'}"?`,
-      description: 'This restores the files the agent changed.',
-      actionLabel: 'Undo',
+      title: ask.title,
+      description: ask.lines.map((line, i) => <span key={i} className="fl-ask-line">{line}</span>),
+      actionLabel: ask.nothing ? 'OK' : 'Undo',
       onAction: () => {
         confirm.hide()
-        agent.undoAll()
+        if (!ask.nothing) void agent.undoNow(ask.id, ask.scope)
       },
     })
+  }
   // The thread shows why an action on a task failed. A page in its place (Usage, Scheduled) does not, so a toast says it.
   const sayFailed = (failed) => { if (failed && page) toast({ body: failed, type: 'error', uniqueID: 'task' }) }
   const updateTask = async (id, patch) => sayFailed(await agent.update(id, patch))

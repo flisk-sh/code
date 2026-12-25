@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { setAsideIn } from '../../packages/core/src/journal'
+import { journalBytes } from '../../packages/core/src/undo'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import { FLISK_TOKEN_BUDGET, tokenBudgetFor, type ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -382,6 +383,8 @@ export function start(port = 0, deps: Deps = {}) {
         return json({ ...usage.report('today'), canRefresh: claudeOn() && canRefresh })
       }
       const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [keyAccount(k, x.label).id] : [] } catch { return [] } }))
+      // The page also shows what the undo history takes on disk (ADR-178).
+      if (used?.ok && pathname === '/api/usage' && req.method === 'GET') return json({ ...((await used.json()) as object), undoBytes: journalBytes(dataDir) })
       if (used) return used
       try {
         if (pathname === '/api/skills' && req.method === 'GET') {

@@ -367,6 +367,38 @@ export function changeSummaryCard(summary) {
     stat: `+${added} -${removed}`,
     title: plural(files.length, 'file') + ' changed',
     empty: files.length === 0,
+    ...(summary.turn?.length ? { turn: summary.turn.map(String) } : {}),
+    ...(summary.gone?.length ? { gone: summary.gone.map(String) } : {}),
+  }
+}
+
+const NAMES_MAX = 12
+const names = (list) => (list.length > NAMES_MAX ? `${list.slice(0, NAMES_MAX).join(', ')} and ${list.length - NAMES_MAX} more` : list.join(', '))
+const withWhy = (f) => (f.reason ? `${f.path} (${f.reason})` : f.path)
+
+// Undo covers the edit tools only (ADR-178). `commands`: the other files Git shows as changed, when the task ran commands.
+function commandNote(commands) {
+  if (!commands) return null
+  return `This task also ran commands. What a command changed is not undone.${commands.length ? ` Git still shows changes in: ${names(commands.map(String))}.` : ''}`
+}
+
+/** The question before Undo: which files, and what happens to each. `plan` is GET /api/undo?preview=1. */
+export function undoQuestion(plan, name) {
+  const files = plan.files ?? []
+  const of = (will) => files.filter((f) => f.will === will)
+  const line = (title, list) => (list.length ? [`${title} (${list.length}): ${names(list.map(withWhy))}.`] : [])
+  const nothing = files.length === of('kept').length
+  const note = commandNote(plan.commands)
+  return {
+    nothing,
+    title: nothing ? 'Nothing can be undone' : plan.path !== undefined ? `Undo the changes to ${plan.path}?` : plan.turn !== undefined ? `Undo the last turn of "${name}"?` : `Undo all changes of "${name}"?`,
+    lines: [
+      plan.path !== undefined ? 'This covers every change this task made to this one file.' : plan.turn !== undefined ? 'This covers only what the last turn changed.' : 'This covers the whole task, not only its last reply.',
+      ...line('Restored', of('restored')),
+      ...line('Removed, because the task created them', of('removed')),
+      ...line('Left as they are', of('kept')),
+      ...(note ? [note] : []),
+    ],
   }
 }
 
@@ -374,10 +406,21 @@ export function changeSummaryCard(summary) {
 export function undoCard(result) {
   if (!result) return null
   const summary = changeSummaryCard(result.summary)
-  const skipped = (result.skipped ?? []).map((k) => ({ path: String(k.path), reason: String(k.reason) }))
-  if (result.status === 'undone') return { status: 'undone', title: 'Changes undone', reason: null, summary, skipped }
-  if (result.status === 'partial') return { status: 'partial', title: `Undone, ${plural(skipped.length, 'file')} skipped`, reason: null, summary, skipped }
-  return { status: 'refused', title: 'Undo refused', reason: String(result.reason ?? ''), summary, skipped }
+  const all = result.skipped ?? []
+  const skipped = all.map((k) => ({ path: String(k.path), reason: String(k.reason) }))
+  const left = all.filter((k) => !k.partly)
+  const back = result.status === 'refused' ? [] : (summary?.files ?? []).map((f) => f.path).filter((p) => !left.some((k) => k.path === p))
+  const title = result.status === 'undone' ? 'Changes undone' : result.status !== 'partial' ? 'Undo refused' : left.length ? `Undone, ${plural(left.length, 'file')} skipped` : 'Undone, but not all the way back'
+  // With a list of files the reason is already beside each of them, so it is not said twice.
+  const reason = result.status === 'refused' && !skipped.length ? String(result.reason ?? '') : null
+  const note = commandNote(result.commands)
+  const text = [
+    reason ? `${title}: ${reason}` : `${title}.`,
+    ...(back.length ? [`Put back: ${names(back)}.`] : []),
+    ...(skipped.length ? [`${left.length ? 'Not undone' : 'Partly undone'}: ${names(skipped.map(withWhy))}.`] : []),
+    ...(note ? [note] : []),
+  ].join(' ')
+  return { status: result.status, title, reason, summary, skipped, note, text }
 }
 
 // Git panel from git_read output: { branch, changes: [{ path, status }], commits: [{ hash, subject }] }.

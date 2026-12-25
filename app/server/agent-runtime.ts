@@ -11,7 +11,7 @@ import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type O
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync, statfsSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { DEFAULT_TOKEN_BUDGET, REPEAT_NOTE, runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -20,13 +20,15 @@ import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
-import { linkedRoots } from '../../packages/core/src/paths'
+import { isSecretPath, linkedRoots } from '../../packages/core/src/paths'
 import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
-import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
+import { gitRead } from '../../packages/core/src/git'
+import { parseStatus } from '../../packages/core/src/git-panel'
+import { forgetTask, listChanges, planUndo, taskDiff, tidyJournal, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
 import { missingParts, removeWorktree, restoreWorktree, trusted, view, type Kept, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
@@ -565,8 +567,15 @@ export class TaskAgent implements AgentSession {
   remove(): void {
     this.deleted = true
     deleteThread(this.o.dataDir, this.fileId)
-    // A second copy (another window) shares the id; the file that kept the id owns the pictures.
-    if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
+    // A second copy (another window) shares the id; the file that kept the id owns the pictures and the undo history.
+    if (this.fileId !== this.id) return
+    deleteImages(this.o.dataDir, this.id)
+    forgetTask(this.o.dataDir, this.id)
+  }
+
+  /** Nobody works in it now, so its undo history may go when space or time runs out (ADR-178). */
+  finished(): boolean {
+    return this.archived || this.deleted
   }
 
   meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: Tokens; turns: TurnUse[]; tokenWarning?: string; failure?: string; worktree?: ReturnType<typeof view> } {
@@ -1092,11 +1101,21 @@ export interface AgentRuntime {
   runTurn(taskId: string): Promise<boolean | void>
   /** The folder a task works in when it is not the project's: its worktree, even when that folder is gone. */
   rootOf(taskId: string): string | undefined
-  undo: { listChanges: typeof listChanges; undoTask: typeof undoTask; taskDiff: typeof taskDiff }
+  undo: { listChanges: typeof listChanges; planUndo: typeof planUndo; undoTask: typeof undoTask; taskDiff: typeof taskDiff; gitChanged(dir: string): Promise<string[]> }
 }
 
 export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
   const agents = new Map<string, TaskAgent>()
+  // Another project's task, or another window's, is known only by its file. One that cannot be read may still be open.
+  const finished = (taskId: string): boolean => {
+    const agent = agents.get(taskId)
+    if (agent) return agent.finished()
+    try {
+      return JSON.parse(readFileSync(join(o.dataDir, 'threads', `${taskId}.json`), 'utf8')).archived === true
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+  }
   return {
     openSession: (taskId, mode, goal, worktree, note) => {
       const agent = new TaskAgent(o, taskId, mode, goal)
@@ -1118,6 +1137,19 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
     },
     runTurn: async (taskId) => agents.get(taskId)?.run(),
     rootOf: (taskId) => agents.get(taskId)?.workRoot(),
-    undo: { listChanges, undoTask, taskDiff },
+    undo: {
+      listChanges: (dir, task, since) => {
+        tidyJournal(dir, finished)
+        return listChanges(dir, task, since)
+      },
+      planUndo,
+      undoTask,
+      taskDiff,
+      // What Git shows as changed in a folder, by name. Nothing when it is no repository or Git cannot say.
+      gitChanged: async (dir) => {
+        const r = await gitRead(dir, { sub: 'status', flags: ['-s', '--untracked-files=all'] }).catch(() => null)
+        return r?.ok ? parseStatus(r.stdout).entries.map((f) => f.path).filter((p) => !p.startsWith('../') && !isSecretPath(p)) : []
+      },
+    },
   }
 }

@@ -2,11 +2,13 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { line as mcpLine } from '../../bin/flisk-code-mcp.ts'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
-import { approvalPayload } from './agent-runtime'
+import { approvalPayload, createAgentRuntime } from './agent-runtime'
+import { allEntries, journaledWrite } from '../../packages/core/src/journal'
+import { execFileSync } from 'node:child_process'
 import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { toolLine } from '../../packages/core/src/claude-code'
 import { turnEnd } from './index'
@@ -395,6 +397,79 @@ describe('/api/undo', () => {
     const res = await call('/api/undo', 'POST', { task: 'task-1' })
     expect(res.status).toBe(409)
     expect(await res.json()).toMatchObject({ status: 'refused', reason: 'changed since write' })
+  })
+
+  // The real runtime, journal and Git on a temporary project, without a model.
+  async function real() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'undo-route-')))
+    const data = mkdtempSync(join(tmpdir(), 'undo-route-data-'))
+    execFileSync('git', ['init', '-q', root])
+    for (const f of ['a.txt', 'b.txt', 'gone.txt']) writeFileSync(join(root, f), 'one\n')
+    execFileSync('git', ['-C', root, 'add', '.'])
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'])
+    const runtime = createAgentRuntime({ chat: async () => ({ text: '', model: 't', toolCalls: [] }), root, dataDir: data, approvals: { open: () => 'a', status: () => 'pending' } })
+    let session!: ReturnType<typeof runtime.openSession>
+    const { call } = setup({ openSession: (id, mode, goal) => (session = runtime.openSession(id, mode, goal)), undo: runtime.undo, journalDir: data, projectRoot: root })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const get = async (q: string) => (await (await call(`/api/undo?task=task-1${q}`)).json()) as any
+    const read = (f: string) => readFileSync(join(root, f), 'utf8')
+    return { root, data, call, get, read, session, runtime, write: (n: number, f: string, text: string) => journaledWrite(data, `task-1:${n}`, join(root, f), text) }
+  }
+
+  test('the preview names each file and what happens to it, for the task, the last turn or one file (#364, #406)', async () => {
+    const t = await real()
+    t.session.append({ role: 'user', content: 'first' })
+    t.write(1, 'a.txt', 'two\n')
+    t.write(2, 'b.txt', 'two\n')
+    await Bun.sleep(3)
+    t.session.append({ role: 'user', content: 'second' })
+    t.write(3, 'a.txt', 'three\n')
+    t.write(4, 'new.txt', 'n\n')
+    expect((await t.get('')).turn.sort()).toEqual(['a.txt', 'new.txt'])
+    writeFileSync(join(t.root, 'b.txt'), 'mine\n')
+    const all = (await t.get('&preview=1')).files.sort((x: any, y: any) => x.path.localeCompare(y.path))
+    expect(all).toEqual([{ path: 'a.txt', will: 'restored' }, { path: 'b.txt', will: 'kept', reason: 'it was changed after the agent wrote it' }, { path: 'new.txt', will: 'removed' }])
+    expect(await t.get('&preview=1&path=a.txt')).toEqual({ files: [{ path: 'a.txt', will: 'restored' }], path: 'a.txt' })
+    expect((await t.call('/api/undo?task=task-1&preview=1&path=../a.txt')).status).toBe(404)
+    const last = await t.get('&preview=1&turn=1')
+    expect(last.files.length).toBe(2)
+    // A turn that is not the one the person was asked about is left alone.
+    expect((await t.call('/api/undo', 'POST', { task: 'task-1', turn: last.turn - 1 })).status).toBe(409)
+    expect(t.read('a.txt')).toBe('three\n')
+    expect(await (await t.call('/api/undo', 'POST', { task: 'task-1', turn: last.turn })).json()).toMatchObject({ status: 'undone' })
+    expect([t.read('a.txt'), existsSync(join(t.root, 'new.txt'))]).toEqual(['two\n', false])
+    expect((await t.call('/api/undo', 'POST', { task: 'task-1', path: 'c.txt' })).status).toBe(404)
+    expect((await t.call('/api/undo', 'POST', { task: 'task-1', path: 'a.txt' })).status).toBe(200)
+    expect([t.read('a.txt'), t.read('b.txt')]).toEqual(['one\n', 'mine\n'])
+  })
+
+  test('when the task ran commands, the preview and the result name what Git still shows as changed (#362)', async () => {
+    const t = await real()
+    t.session.append({ role: 'user', content: 'go' })
+    t.write(1, 'a.txt', 'two\n')
+    rmSync(join(t.root, 'gone.txt'))
+    writeFileSync(join(t.root, 'gen.txt'), 'made by a command')
+    writeFileSync(join(t.root, '.env'), 'X=1')
+    expect(await t.get('&preview=1')).not.toHaveProperty('commands')
+    t.session.append({ role: 'tool', content: 'Ran rm gone.txt' })
+    expect((await t.get('&preview=1')).commands.sort()).toEqual(['gen.txt', 'gone.txt'])
+    const done = (await (await t.call('/api/undo', 'POST', { task: 'task-1' })).json()) as any
+    expect([done.status, done.commands.sort()]).toEqual(['undone', ['gen.txt', 'gone.txt']])
+  })
+
+  test('the undo history of an open task is kept, of an archived one goes after 14 days, of a deleted one at once', async () => {
+    const age = (data: string) => { for (const s of allEntries(data)) utimesSync(s.file, new Date(0), new Date(0)) }
+    const open = await real()
+    open.write(1, 'a.txt', 'two\n')
+    age(open.data)
+    expect((await open.get('')).files.length).toBe(1)
+    const old = await real()
+    old.write(1, 'a.txt', 'two\n')
+    age(old.data)
+    old.session.setMeta({ archived: true })
+    expect(await old.get('')).toMatchObject({ files: [], gone: ['a.txt'] })
+    open.session.remove()
+    expect(allEntries(open.data)).toEqual([])
   })
 
   test('POST refuses unknown tasks and bad bodies without touching the journal', async () => {

@@ -572,6 +572,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-turn .fl-group > button[aria-expanded="true"] > .astryx-icon { transform:none !important; }
 .fl-changes-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:40px; padding:4px 12px; border-bottom:1px solid var(--color-border); background:var(--color-background-card); }
 .fl-changes-head .fl-undo { margin-inline-start:auto; }
+.fl-ask-line { display:block; overflow-wrap:anywhere; }
+.fl-ask-line + .fl-ask-line { margin-block-start:8px; }
 .fl-changes .fl-turn .fl-step > button { padding:8px 12px; border-radius:0; color:var(--color-text-primary); }
 .fl-changes .fl-turn .fl-step > button > :first-child { flex:1; }
 .fl-changes .fl-turn .fl-step > button > .astryx-icon { display:none; }

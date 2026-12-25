@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ApiError, GOAL_BUDGET, createTask, deleteTask, getBranchChanges, getBranchDiff, getChanges, getFileText, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, taskState, toApproval, toTask, undoTask, call } from './api.js'
+import { ApiError, GOAL_BUDGET, createTask, deleteTask, getBranchChanges, getBranchDiff, getChanges, getFileText, getUndoPlan, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, taskState, toApproval, toTask, undoTask, call } from './api.js'
 import { goalCard, sidebarTasks } from './model.js'
 import { EFFORTS, EFFORT_TOKENS, MAX_OUTPUT_TOKENS, effortToMaxTokens, isEffort } from './effort.js'
 
@@ -152,6 +152,15 @@ describe('requests', () => {
     const refused = { status: 'refused', reason: 'file changed since', summary: null }
     const { impl } = fakeFetch(() => ({ status: 409, body: refused }))
     expect(await undoTask(impl, 't')).toEqual(refused)
+  })
+
+  test('undo asks for a plan first, and sends one file or the last turn', async () => {
+    const { impl, seen } = fakeFetch(() => ({ body: { status: 'undone', files: [] } }))
+    await getUndoPlan(impl, 't', { path: 'a b.txt' })
+    await getUndoPlan(impl, 't', { turn: true })
+    await undoTask(impl, 't', { turn: 5 })
+    expect(seen.map((r) => r.url)).toEqual(['/api/undo?task=t&preview=1&path=a%20b.txt', '/api/undo?task=t&preview=1&turn=1', '/api/undo'])
+    expect(JSON.parse(String(seen[2].init?.body))).toEqual({ task: 't', turn: 5 })
   })
 
   test('throws on an undo request that returns no result body', async () => {

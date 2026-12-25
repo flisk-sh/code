@@ -702,6 +702,7 @@ export function renderUndoResult(result) {
             { class: card.status === 'refused' ? 'result refused' : 'result' },
             el('strong', {}, card.title),
             card.reason ? el('p', { class: 'small' }, truncate(card.reason, 300)) : null,
+            card.note ? el('p', { class: 'small' }, truncate(card.note, 600)) : null,
             ...card.skipped.slice(0, 20).map((k) => el('p', { class: 'small' }, truncate(`${k.path}: ${k.reason}`, 300))),
           ),
         ]

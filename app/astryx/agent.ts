@@ -2,8 +2,8 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, sidebarTight, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
+import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getUndoPlan, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, sidebarTight, transcriptRows, undoCard, undoQuestion, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -527,10 +527,23 @@ export function useAgent() {
     return () => window.removeEventListener('beforeunload', ask)
   }, [unsent])
 
-  const undoAll = useCallback(async () => {
-    if (!activeRef.current || DEMO) return
+  // The question names the files before anything is undone. It is about the task that was open when it was asked.
+  const askUndo = useCallback(async (scope, name) => {
+    const id = activeRef.current
+    if (!id || DEMO) return null
     try {
-      setUndo(undoCard(await undoTask(fetchImpl, activeRef.current)))
+      const plan = await getUndoPlan(fetchImpl, id, scope)
+      return { id, scope: { ...(plan.path === undefined ? {} : { path: plan.path }), ...(plan.turn === undefined ? {} : { turn: plan.turn }) }, ...undoQuestion(plan, name) }
+    } catch (err) {
+      setNotice(describeError(err))
+      return null
+    }
+  }, [])
+
+  const undoNow = useCallback(async (id, scope) => {
+    try {
+      const card = undoCard(await undoTask(fetchImpl, id, scope))
+      if (id === activeRef.current) setUndo(card)
       await refresh()
     } catch (err) {
       setNotice(describeError(err))
@@ -707,7 +720,8 @@ export function useAgent() {
       made,
       startTask,
       send,
-      undoAll,
+      askUndo,
+      undoNow,
       stop,
       stopThread,
       update,
@@ -718,6 +732,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, askUndo, undoNow, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

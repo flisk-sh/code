@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { startMode } from './default-mode'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, asksCard, cannotTake, canPause, cardFrom, cardOf, daysShown, dependentsOf, goalHint, heldNote, hideAsk, hideFactoryData, MAX_QUESTIONS, modeOf, onlySpaces, optionsOf, panelStartsOpen, parseAsk, pendingAll, pendingOf, placeholderFor, planningRow, questionsOf, queueRows, queuesGoal, restateStopped, routeOf, rovingNext, runOfTask, sendLabelFor, skillsClick, stepsOf, stoppedNote, stripFactoryData, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnAutopilot, waitsOnCard, waysToAnswer } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cannotTake, canPause, cardFrom, cardOf, daysShown, dependentsOf, goalHint, heldNote, hideAsk, hideFactoryData, MAX_QUESTIONS, modeOf, onlySpaces, optionsOf, panelStartsOpen, parseAsk, pendingAll, pendingOf, placeholderFor, planningRow, questionsOf, queueRows, queuesGoal, restateStopped, routeOf, rovingNext, runOfTask, sendLabelFor, skillKey, skillsClick, stepsOf, stoppedNote, stripFactoryData, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnAutopilot, waitsOnCard, waysToAnswer } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -459,6 +459,18 @@ describe('the ask card of a chat task', () => {
 })
 
 describe('the Skills row', () => {
+  test('Tab picks a skill only when a /word was typed; Enter picks after the button too', () => {
+    const lint = { name: 'Lint' }
+    expect(skillKey({ key: 'Tab' }, lint, null)).toBe('leave')
+    expect(skillKey({ key: 'Tab' }, lint, { query: 'li' })).toBe('choose')
+    expect(skillKey({ key: 'Enter' }, lint, null)).toBe('choose')
+    expect(skillKey({ key: 'Enter' }, lint, { query: 'li' })).toBe('choose')
+    expect(skillKey({ key: 'Enter' }, lint, { query: 'code' })).toBeNull()
+    expect(skillKey({ key: 'Enter', shiftKey: true }, lint, null)).toBeNull()
+  })
+  test('a skill that cannot be used is not picked, so Enter sends', () => {
+    for (const key of ['Tab', 'Enter']) expect(skillKey({ key }, { name: 'huge', unavailable: 'too large' }, { query: 'huge' })).toBeNull()
+  })
   test('Skills on a page leaves it and opens the menu', () => {
     for (const page of ['usage', 'scheduled', null]) expect(skillsClick(page)).toEqual({ page: null, skillsOpen: true })
   })

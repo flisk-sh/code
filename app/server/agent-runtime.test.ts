@@ -8,7 +8,7 @@ import { loadThreads } from './threads'
 // @ts-ignore plain JavaScript
 import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
-import { fillArguments, listSkills, loadSkills } from './skills'
+import { fillArguments, listSkills, loadSkills, wantsRemote } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -600,11 +600,11 @@ describe('loadSkills', () => {
   test('a skill that is named but cannot be used says why (issues 378, 380, 467)', () => {
     const own = folder({ huge: 'x'.repeat(100_001), 'release notes': 'n' })
     expect(load('/team:release now', own).why).toEqual([expect.stringMatching(/^team:release: .*plugin.*\.claude\/skills\/release /)])
-    expect(load('/release notes please', own).why).toEqual([expect.stringMatching(/^release notes: its folder name may hold only letters/)])
+    expect(load('/release notes please', own).why).toEqual([expect.stringMatching(/^release notes: its name may hold only letters/)])
     expect(load('/huge', own).why).toEqual(['huge: its SKILL.md is too large (101 KB, at most 100 KB)'])
     expect(listSkills(own)).toEqual([
       { name: 'huge', description: '', unavailable: expect.stringContaining('too large') },
-      { name: 'release notes', description: '', unavailable: expect.stringContaining('its folder name') },
+      { name: 'release notes', description: '', unavailable: expect.stringContaining('its name') },
     ])
     rmSync(own, { recursive: true, force: true })
   })
@@ -695,6 +695,36 @@ test('lists the skills with a one-line description', () => {
   mkdirSync(join(dir, 'empty'))
   expect(listSkills(dir)).toEqual([{ name: 'fast', description: '' }, { name: 'folded', description: 'Does a folded thing.' }])
   expect(listSkills(join(dir, 'nope'))).toEqual([])
+})
+
+test('command files are found like skills, and bring no folder with them (issue 377)', () => {
+  const claude = join(mkdtempSync(join(tmpdir(), 'skills-commands-')), '.claude')
+  const all = join(claude, 'skills')
+  const put = (path: string, text: string) => { mkdirSync(join(claude, path, '..'), { recursive: true }); writeFileSync(join(claude, path), text) }
+  put('skills/deploy/SKILL.md', 'The skill wins')
+  put('commands/deploy.md', 'not this one')
+  put('commands/ship.md', '---\ndescription: Ships it.\n---\nShip $1 now')
+  put('commands/team/release.md', 'Team release')
+  put('commands/two words.md', 'spaced')
+  put('commands/notes.txt', 'not a command')
+  symlinkSync(join(claude, 'commands', 'notes.txt'), join(claude, 'commands', 'linked.md'))
+  const why: string[] = []
+  const load = (message: string) => loadSkills(message, all, (n, w) => why.push(`${n}: ${w}`))
+  expect(load('/ship billing')).toMatchObject({ names: ['ship'], folders: [] })
+  expect(load('/ship billing')!.prompt).toContain('Ship billing now')
+  expect(load('/team:release now')!.prompt).toContain('Team release')
+  expect(load('/deploy')!.prompt).toContain('The skill wins')
+  expect(why).toEqual([])
+  expect(load('/team:gone')).toBeNull()
+  expect(why.pop()).toContain('there is no .claude/commands/team/gone.md')
+  expect(load('/linked')).toBeNull()
+  expect(why.pop()).toBe('linked: its linked.md is a link to another file')
+  expect(wantsRemote('/ship /team:gone', all)).toBe(false)
+  expect(listSkills(all)).toEqual([
+    { name: 'deploy', description: '' }, { name: 'ship', description: 'Ships it.' }, { name: 'team:release', description: '' },
+    { name: 'linked', description: '', unavailable: 'its linked.md is a link to another file' },
+    { name: 'two words', description: '', unavailable: expect.stringContaining('only letters') },
+  ])
 })
 
 test('the project\'s skills are searched before the person\'s own', () => {

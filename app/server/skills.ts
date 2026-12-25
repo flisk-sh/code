@@ -1,14 +1,14 @@
-// A skill the person names by typing /name (ADR-129): from the project's .claude/skills, then their own ~/.claude/skills,
+// A skill the person names by typing /name (ADR-129): from the project's .claude (skills, then commands), then their own ~/.claude,
 // else from flisk-sh/flisk-skills at one pinned commit. Only the SKILL.md text: its frontmatter (allowed tools, hooks) is
 // dropped. Built-in skills are not files on disk.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 // @ts-ignore plain JavaScript from the connectors repo
 import { readCappedText } from '../../packages/core/src/connectors/http.js'
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i
-const BAD_NAME = 'its folder name may hold only letters, digits, - and _ (at most 64)'
+const BAD_NAME = 'its name may hold only letters, digits, - and _ (at most 64)'
 // /name standing as its own word, also in quotes or parentheses, so a path such as /tmp/x is never one. A plugin's name
 // (/team:release) is matched whole, to say why it is not loaded.
 const NAMED = /(?<=^|[\s("'“‘[])\/([a-z0-9][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})*)(?=$|\s|[,.;:!?)\]"'”’]+(?:\s|$))/gi
@@ -117,7 +117,22 @@ const names = (dir: string): string[] => { try { return readdirSync(dir).filter(
 /** The folder of a skill in one place: the name as typed, else the same name in other capitals. */
 const folderOf = (dir: string, name: string): string | undefined =>
   existsSync(join(dir, name, 'SKILL.md')) ? name : names(dir).find((x) => x.toLowerCase() === name.toLowerCase())
-const isLocal = (dirs: SkillDirs, name: string) => dirList(dirs).some((dir) => folderOf(dir, name) !== undefined)
+/** The command files beside a skills folder, by the name that calls them: commands/ship.md is ship, commands/team/release.md is team:release. */
+function commands(dir: string): Map<string, string> {
+  const root = join(dir, '..', 'commands')
+  const inside = (folder: string) => { try { return readdirSync(folder).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) } catch { return [] } }
+  const files = inside(root).flatMap((entry) => (entry.endsWith('.md') ? [entry] : inside(join(root, entry)).filter((x) => x.endsWith('.md')).map((x) => `${entry}/${x}`)))
+  return new Map(files.map((file) => [file.slice(0, -3).replace('/', ':'), join(root, file)]))
+}
+const goodName = (name: string) => name.split(':').every((part) => NAME.test(part))
+/** The files a name can mean in one place: the skill, then the command of that name. */
+function filesOf(dir: string, name: string): string[] {
+  const folder = name.includes(':') ? undefined : folderOf(dir, name)
+  const all = commands(dir)
+  const command = all.get(name) ?? [...all].find(([x]) => x.toLowerCase() === name.toLowerCase())?.[1]
+  return [...(folder === undefined ? [] : [join(dir, folder, 'SKILL.md')]), ...(command === undefined ? [] : [command])]
+}
+const isLocal = (dirs: SkillDirs, name: string) => dirList(dirs).some((dir) => filesOf(dir, name).length > 0)
 /** True when the message names a skill that is not on disk here, so the remote ones are needed. */
 export const wantsRemote = (message: string, dirs: SkillDirs) => [...named(message).keys()].some((name) => !name.includes(':') && !isLocal(dirs, name))
 /** A transcript row saying a remote skill was loaded: that task holds outside content from then on. */
@@ -144,25 +159,27 @@ export async function loadRemote(send: typeof fetch = fetch): Promise<{ name: st
   return [...remote].map(([name, s]) => ({ name, description: s.description })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** The text of a skill's file. A repository can ship SKILL.md as a link to any file: only a link to another SKILL.md is followed. */
+/** The text of a skill or command file. A repository can ship one as a link to any file: only a link to a file of the same name is followed. */
 function readSkill(file: string): string {
-  if (basename(realpathSync(file)) !== 'SKILL.md') throw new Unusable('its SKILL.md is a link to another file')
+  const name = basename(file)
+  if (basename(realpathSync(file)) !== name) throw new Unusable(`its ${name} is a link to another file`)
   const { size } = statSync(file)
-  if (size > MAX_BYTES) throw new Unusable(`its SKILL.md is too large (${Math.ceil(size / 1000)} KB, at most ${MAX_BYTES / 1000} KB)`)
+  if (size > MAX_BYTES) throw new Unusable(`its ${name} is too large (${Math.ceil(size / 1000)} KB, at most ${MAX_BYTES / 1000} KB)`)
   return noBom(readFileSync(file, 'utf8'))
 }
 class Unusable extends Error {}
-const whyNot = (e: unknown) => (e instanceof Unusable ? e.message : 'its SKILL.md cannot be read')
+const whyNot = (e: unknown) => (e instanceof Unusable ? e.message : 'its file cannot be read')
 
-/** A local skill's text, or why it cannot be used. The next folder is tried when the first one's cannot. */
-function skillText(dirs: SkillDirs, name: string, typed: string): { text: string; folder: string } | { why: string } | null {
+/** A local skill's or command's text, or why it cannot be used. The next place is tried when the first one's cannot. */
+function skillText(dirs: SkillDirs, name: string, typed: string): { text: string; folder?: string } | { why: string } | null {
   let why: string | undefined
-  for (const dir of dirList(dirs)) {
-    const folder = folderOf(dir, name)
-    if (folder === undefined) continue
-    const base = join(dir, folder)
+  for (const file of dirList(dirs).flatMap((dir) => filesOf(dir, name))) {
     try {
-      return { text: `## Skill /${folder} (folder ${base})\n\n${fillArguments(strip(readSkill(join(base, 'SKILL.md'))), typed)}`, folder: base }
+      const text = fillArguments(strip(readSkill(file)), typed)
+      // A command is one file: the folder it is in holds other commands, so it is not made readable (ADR-140).
+      if (basename(file) !== 'SKILL.md') return { text: `## Command /${name} (file ${file})\n\n${text}` }
+      const base = dirname(file)
+      return { text: `## Skill /${basename(base)} (folder ${base})\n\n${text}`, folder: base }
     } catch (e) {
       why ??= whyNot(e)
     }
@@ -172,11 +189,11 @@ function skillText(dirs: SkillDirs, name: string, typed: string): { text: string
 
 /** Why a name that is no local or remote skill was not loaded. */
 function unknown(name: string): string {
-  if (name.includes(':')) return `a name with a colon is a Claude Code plugin's skill, and plugins are not read here; copy it to .claude/skills/${name.split(':').at(-1)} and type /${name.split(':').at(-1)}`
+  if (name.includes(':')) return `there is no .claude/commands/${name.replaceAll(':', '/')}.md, and the skills of Claude Code plugins are not read here; copy a plugin's skill to .claude/skills/${name.split(':').at(-1)} and type /${name.split(':').at(-1)}`
   const key = name.toLowerCase()
   if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; ${key === 'loop' ? 'say how often first, like /loop 30m <task>, or ' : ''}use Scheduled (Convert to Scheduled) to repeat a task`
   if (Object.hasOwn(APP_COMMANDS, key)) return `/${key} is not a skill; in Flisk Code ${APP_COMMANDS[key]}`
-  return 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here'
+  return 'it is not in the skills or commands of the project\'s .claude or of ~/.claude, and Claude Code built-in skills are not available here'
 }
 
 // The skills a message names, anywhere in it, or null: the message is then sent as typed.
@@ -188,8 +205,8 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
   let size = 0
   let typed = withoutCode(message)
   // A folder name that no /name can spell, such as one with a space, is still what the person means when it is typed out.
-  for (const name of new Set(dirList(dirs).flatMap(names))) {
-    if (NAME.test(name) || !typed.includes(`/${name}`)) continue
+  for (const name of new Set(dirList(dirs).flatMap((dir) => [...names(dir), ...commands(dir).keys()]))) {
+    if (goodName(name) || !typed.includes(`/${name}`)) continue
     skip(name, BAD_NAME)
     typed = typed.replaceAll(`/${name}`, blank(`/${name}`))
   }
@@ -205,7 +222,7 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
     if (!text || why) { skip(name, why); continue }
     size += text.length
     outside ||= Boolean(far)
-    if (local && 'folder' in local) folders.push(local.folder)
+    if (local && 'folder' in local && local.folder) folders.push(local.folder)
     // The name in the thread says where a remote one came from.
     found.push([far ? `${name} from ${REMOTE_SOURCE}` : name, text])
   }
@@ -227,18 +244,18 @@ function describe(text: string): string {
 
 export interface ListedSkill { name: string; description: string; /** Why it cannot be used. It is listed so that its author can see what is wrong. */ unavailable?: string }
 
-// What typing / offers: every folder in these folders with a SKILL.md, and its description. The project's skill wins over
-// the person's own when both have the same name. The ones that cannot be used come last.
+// What typing / offers: every skill and command in these folders, and its description. The project's wins over the
+// person's own when both have the same name, and a skill over a command. The ones that cannot be used come last.
 export function listSkills(dirs: SkillDirs): ListedSkill[] {
   const list = new Map<string, ListedSkill>()
   for (const dir of dirList(dirs)) {
-    for (const name of names(dir)) {
+    for (const [name, file] of [...names(dir).map((x) => [x, join(dir, x, 'SKILL.md')] as const), ...commands(dir)]) {
       const key = name.toLowerCase()
       const had = list.get(key)
       if (had && !had.unavailable) continue
       try {
-        if (!NAME.test(name)) throw new Unusable(BAD_NAME)
-        const description = describe(readSkill(join(dir, name, 'SKILL.md')))
+        if (!goodName(name)) throw new Unusable(BAD_NAME)
+        const description = describe(readSkill(file))
         list.delete(key)
         list.set(key, { name, description })
       } catch (e) {

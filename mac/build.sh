@@ -59,6 +59,8 @@ PLIST
 # signed, which macOS blocks after a browser download. Developer ID signing uses the hardened runtime and a timestamp.
 identity="${FLISK_CODE_SIGN_IDENTITY:--}"
 if [[ "$identity" = "-" ]]; then
+  # --deep does not reach a program in Resources, and Bun leaves an invalid signature on the Intel half of it.
+  [[ -f "$app/Contents/Resources/flisk-code" ]] && codesign --force -s - "$app/Contents/Resources/flisk-code"
   codesign --force --deep -s - "$app"
 else
   ents="$here/entitlements.plist"

@@ -658,6 +658,11 @@ describe('skills and commands are found, or refused aloud', () => {
   test('arguments repeated by a skill cannot grow it without end', () => {
     put('skills/many/SKILL.md', '$ARGUMENTS '.repeat(5000))
     expect(load(`/many ${'y'.repeat(50_000)}`).prompt.length).toBeLessThan(400_000)
+    // A long run of backslashes is read once, not once per backslash.
+    put('skills/slashes/SKILL.md', '\\'.repeat(99_000))
+    const start = performance.now()
+    load('/slashes x')
+    expect(performance.now() - start).toBeLessThan(1000)
   })
   test('command files load, also from a folder, and bring no folder with them (issues 377, 380)', () => {
     expect(load('/ship billing')).toMatchObject({ names: ['ship'], folders: [], why: [] })

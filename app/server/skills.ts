@@ -94,7 +94,7 @@ function named(message: string): Map<string, { args: string; quoted: boolean }> 
 function fill(body: string, args: string): string {
   const each = [...args.matchAll(/"([^"]*)"|'([^']*)'|\S+/g)].map((hit) => hit[1] ?? hit[2] ?? hit[0])
   let room = MAX_TOTAL
-  return body.replace(/(\\*)\$(?:ARGUMENTS(?:\[(\d+)\])?|(\d+))(?!\w)/g, (as, slashes: string, index?: string, short?: string) => {
+  return body.replace(/(?<!\\)(\\*)\$(?:ARGUMENTS(?:\[(\d+)\])?|(\d+))(?!\w)/g, (as, slashes: string, index?: string, short?: string) => {
     if (slashes.length === 1) return as.slice(1)
     const at = index ?? short
     const value = at === undefined ? args : each[Number(at)]

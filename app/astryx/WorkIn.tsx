@@ -8,6 +8,7 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { FolderIcon } from '@heroicons/react/24/outline'
 import { BranchGlyph } from './Actions'
+import { branchLabel, folderLabel } from './topbar'
 
 // Two branches sharing one trunk: a worktree, as opposed to the single branch of a plain checkout.
 export const WorktreeGlyph = (props) => (
@@ -39,15 +40,14 @@ export function FolderChip({ agent, project }) {
   const wt = agent.active?.worktree
   if (!wt) return project ? <Badge label={project} icon={<Icon icon={FolderIcon} size="sm" />} /> : null
   const title = wt.missing ? `${wt.path}\nThis folder is gone. The branch ${wt.branch} is still in the repository.` : `${wt.path}\nThe worktree of this task. Click to open the folder.`
-  return <span className={`wt-chip${wt.missing ? ' is-gone' : ''}`} title={title} {...(wt.missing ? {} : press(agent.openFolder))}><Badge label={wt.missing ? `${wt.name} (folder gone)` : wt.name} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
+  return <span className={`wt-chip${wt.missing ? ' is-gone' : ''}`} title={title} {...(wt.missing ? {} : press(agent.openFolder))}><Badge label={folderLabel(agent)} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
 }
 
 export function BranchChip({ agent }) {
   const wt = agent.active?.worktree
-  if (wt) return <span className={`s20-branch-chip wt-branch${wt.missing ? ' is-gone' : ''}`} title={wt.missing ? `${wt.path}\nThis folder is gone. The branch ${wt.branch} is still in the repository.` : `${wt.detached ? 'Detached HEAD at' : 'Branch'} ${wt.branch}, read from ${wt.path}. Cut from ${wt.base}.`}><Badge label={wt.missing ? `folder gone: ${wt.branch}` : wt.branch} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
-  if (agent.active?.madeBranch) return <span className="s20-branch-chip" title={`${agent.active.madeBranch}: the branch this task last created or pushed. The task has no worktree of its own.`}><Badge label={agent.active.madeBranch} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
+  if (wt) return <span className={`s20-branch-chip wt-branch${wt.missing ? ' is-gone' : ''}`} title={wt.missing ? `${wt.path}\nThis folder is gone. The branch ${wt.branch} is still in the repository.` : `${wt.detached ? 'Detached HEAD at' : 'Branch'} ${wt.branch}, read from ${wt.path}. Cut from ${wt.base}.`}><Badge label={branchLabel(agent)} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
+  if (agent.active?.madeBranch) return <span className="s20-branch-chip" title={`${agent.active.madeBranch}: the branch this task last created or pushed. The task has no worktree of its own.`}><Badge label={branchLabel(agent)} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
   if (!agent.branch) return null
-  // No task yet: say what the next one will get, not the checkout it will not touch.
-  if (agent.activeId == null && agent.status.gitRepo && agent.workIn !== 'folder') return <span className="s20-branch-chip" title={`A new task gets its own worktree and branch, cut from the default branch (origin's, else main or master), not from ${agent.branch}. Your checkout is not touched. Change it under Work in.`}><Badge label="new worktree" icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
-  return <span className="s20-branch-chip" title={`${agent.branch}: the branch currently checked out in this project's folder. This task has no worktree of its own, so it shares that checkout.`}><Badge label={`checkout: ${agent.branch}`} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
+  if (agent.activeId == null && agent.status.gitRepo && agent.workIn !== 'folder') return <span className="s20-branch-chip" title={`A new task gets its own worktree and branch, cut from the default branch (origin's, else main or master), not from ${agent.branch}. Your checkout is not touched. Change it under Work in.`}><Badge label={branchLabel(agent)} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
+  return <span className="s20-branch-chip" title={`${agent.branch}: the branch currently checked out in this project's folder. This task has no worktree of its own, so it shares that checkout.`}><Badge label={branchLabel(agent)} icon={<Icon icon={BranchGlyph} size="sm" />} /></span>
 }

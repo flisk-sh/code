@@ -217,7 +217,8 @@ export function QuestionCard({ factory, value, onType, onSent }) {
 export function FactoryProgress({ factory, busy }) {
   const { run, act } = factory
   const to = (what, extra) => () => act(run.id, what, extra)
-  const hits = run.ratchets.filter((x) => x.hits.length > 0)
+  // A run the person stopped takes no label any more: the server refuses it.
+  const hits = run.stopped ? [] : run.ratchets.filter((x) => x.hits.length > 0)
   return (
     <VStack gap={1} hAlign="stretch">
       <Text type="supporting" color="secondary">{run.mode === 'auto' ? 'Auto-Factory' : 'Co-Factory'} · {run.state} · {run.items.filter((i) => i.state === 'done').length} of {run.items.length} merged</Text>

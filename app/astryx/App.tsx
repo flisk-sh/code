@@ -1391,11 +1391,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
         const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
         const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
-        if (!r?.ok) { setMessage('That does not look like a valid key. Check for missing or extra characters.'); return }
+        if (!r?.ok) { setMessage(r?.status === 400 ? 'That does not look like a valid key. Check for missing or extra characters.' : 'Could not save the key. Try again.'); return }
         setKeyValue('')
+        // The key is in even when the settings below are refused.
+        setStatus((s) => ({ ...s, providers: s.providers.map((p) => (p.id === tab ? { ...p, hasKey: true } : p)) }))
       }
       const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
-      if (!r?.ok) { setMessage('Check the base URL: https, or http on localhost only.'); return }
+      if (!r?.ok) { setMessage(r?.status === 400 && !current?.agent ? 'Check the base URL: https, or http on localhost only.' : 'Could not save. Try again.'); return }
       setDrafts({})
       onSaved()
     } catch {

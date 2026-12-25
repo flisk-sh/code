@@ -130,7 +130,7 @@ export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: an
             </HStack>
             <Text type="supporting" color="secondary">{[w.why && w.why[0].toUpperCase() + w.why.slice(1), w.state === 'planned' && planText(w.plan, w.until)].filter(Boolean).join(' · ')}</Text>
           </VStack>
-          <HStack gap={2} vAlign="center">
+          <HStack gap={2} vAlign="center" style={{ marginLeft: 'auto' }}>
             {onOpen && titleOf && <Button label={titleOf(w.task)} size="sm" variant="ghost" onClick={() => onOpen(w.task)} />}
             <Text type="supporting"><a href={w.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open on GitHub</a></Text>
             {w.state === 'needs-you' && <Button label="Retry" size="sm" variant="secondary" onClick={() => babysit.retry(w)} />}

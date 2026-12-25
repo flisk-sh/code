@@ -898,6 +898,12 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
     setFiles(got.files, at)
     setRefused(got.refused)
   }
+  // Why a file was refused ("at most 4 images") is said until the attachments change, and only in its own task.
+  const detach = (gone) => {
+    setFiles((all) => all.filter((x) => !gone(x)))
+    setRefused([])
+  }
+  useEffect(() => setRefused([]), [agent.activeId])
   // The size gate (attach.ts): a paste, a drop or a key that would take the message past MESSAGE_LIMIT is refused with a
   // note, so the box never grows into a megabyte that every keystroke has to re-read.
   const sizeNow = useRef(() => 0)
@@ -950,9 +956,9 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
               <Button label="Continue" variant="secondary" size="sm" onClick={() => agent.send('Continue where you stopped.')} />
             </HStack>
           )}
-          <ComposerImages images={pictures} onRemove={(name) => setFiles((all) => all.filter((x) => x.name !== name))} />
+          <ComposerImages images={pictures} onRemove={(name) => detach((x) => x.name === name)} />
           <HStack gap={1} wrap="wrap">
-            {files.filter((f) => !f.image).map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
+            {files.filter((f) => !f.image).map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => detach((x) => x === f)} />)}
           </HStack>
           {filesNotice(files.length, lostImages) && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{filesNotice(files.length, lostImages)}</Text>}
           {notes.length > 0 && <Text type="supporting" color="secondary" className="fl-attach-note" role="status">{notes.join(' ')}</Text>}

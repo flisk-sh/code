@@ -521,6 +521,8 @@ export function useAgent() {
     setQueue(hold(queuesRef.current, id))
     try {
       await stopTask(fetchImpl, id)
+      // An undo refused with "Press Stop first" is out of date once it is stopped.
+      if (id === activeRef.current) setUndo(null)
       await refresh()
     } catch (err) {
       setNotice(describeError(err))

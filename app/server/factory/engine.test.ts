@@ -2447,3 +2447,17 @@ describe('a run is never stuck (ADR-177)', () => {
     expect(body).toContain('--label factory')
   })
 })
+
+test('a task is named by its title, and a command can be given a variable of its own', async () => {
+  const { exec: run, factoryTasks } = await import('./host')
+  const asked: [string, string, any][] = []
+  const tasks = factoryTasks(async (method, path, body) => {
+    asked.push([method, path, body])
+    return { ok: true, body: { id: 't1', worktree: { path: '/w', branch: 'b' } } }
+  }, (async () => ({})) as any)
+  expect(await tasks.create('FACTORY a long goal for the model', 'Fix the export button')).toEqual({ id: 't1', dir: '/w', branch: 'b' })
+  expect(asked.at(-1)).toEqual(['POST', '/api/tasks/t1', { title: 'Fix the export button' }])
+  await tasks.create('only a goal')
+  expect(asked.at(-1)![2]).toEqual({ title: 'only a goal' })
+  expect((await run(['sh', '-c', 'printf %s "$FACTORY_SAYS"'], { cwd: tmpdir(), env: { FACTORY_SAYS: 'here' } })).out).toBe('here')
+})

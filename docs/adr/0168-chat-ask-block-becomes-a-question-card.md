@@ -1,6 +1,6 @@
 # ADR-168: A chat task can ask with options: an `ask` block at the end of a message becomes a card
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-15
 **Amends:** ADR-158 (the question card, now also in chat tasks).
 

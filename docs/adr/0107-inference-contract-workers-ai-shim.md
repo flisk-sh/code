@@ -1,6 +1,6 @@
 # ADR-107: Inference contract: Workers AI shim, asks PR1-PR6, no prompt caching
 
-**Status:** Proposed
+**Status:** Accepted, with the deviations listed under Implementation
 **Date:** 2026-12-02
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-108: Connectors deferred to M5; no app-held connector tokens in MVP
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

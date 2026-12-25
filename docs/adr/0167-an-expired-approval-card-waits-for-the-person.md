@@ -1,6 +1,6 @@
 # ADR-167: A task whose approval card expired is "waiting for you", and the next message asks that step again
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-160 (a task's state after a turn), ADR-153 (the agent API).
 

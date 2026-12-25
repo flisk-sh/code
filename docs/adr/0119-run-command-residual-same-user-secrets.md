@@ -1,6 +1,6 @@
 # ADR-119: Approved run_command reaches same-user secrets and app data until an OS sandbox
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

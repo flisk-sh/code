@@ -1,6 +1,6 @@
 # ADR-166: Usage is kept per turn, a task is warned and then stopped at token ceilings, and a resumed Claude session is counted once
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-145 (how Claude's tokens are counted), ADR-160 (a new reason a task is stopped).
 

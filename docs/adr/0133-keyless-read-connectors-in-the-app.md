@@ -1,6 +1,6 @@
 # ADR-133: Keyless read connectors run in the app, behind approval cards
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 
 ## Context

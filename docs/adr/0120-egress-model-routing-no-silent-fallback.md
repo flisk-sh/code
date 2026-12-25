@@ -1,6 +1,6 @@
 # ADR-120: Egress and model routing: no silent fallback, first-run disclosure, backend header
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

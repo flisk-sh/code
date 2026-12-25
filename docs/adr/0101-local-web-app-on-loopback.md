@@ -1,6 +1,6 @@
 # ADR-101: Local web app and CLI on 127.0.0.1, no Electron or Tauri
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context
@@ -54,12 +54,9 @@ Checked 2026-12-02 by reading the tree (no git run).
 - Tests: `app/server/guard.test.ts`, `app/server/hostile.test.ts` (passes), `app/server/approval.test.ts`.
 
 **Partial**
-- No CLI entry point: there is no `bin/` folder, so `bin/flisk-code.ts` does not exist. Nothing starts the chat and approval servers together or opens the browser.
-- No React (Vite) UI in the tree.
-- Runtime is Bun, not Node LTS (see ADR-111).
+- Corrected 2026-12-25: `bin/flisk-code.ts` starts the chat and approval servers together and opens the browser, and the React UI is a pre-built bundle (ADR-123). The runtime is Bun (ADR-181).
 
 **Not yet implemented**
 - Node SEA packaging (M4, see ADR-110).
-- Hostile-origin suite (G2) is not fully green: `app/server/routes.test.ts` (3 tests) and `app/server/sentinel.test.ts` (1 test) fail because they send PUT/POST without an `Origin` header, which `guard.ts` rejects by design. The tests need updating; the guard was not changed.
 
-**Blocking item:** the CLI and UI (M0/M1) and the Node LTS runtime decision (ADR-111).
+**Blocking item:** none.

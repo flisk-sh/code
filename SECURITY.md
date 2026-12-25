@@ -8,8 +8,9 @@ Flisk Code is a local coding agent. It runs a web app on `127.0.0.1`, reads a us
 
 Report it through the private channel below:
 
-- Private channel: `[OWNER TO FILL IN: private reporting address or GitHub private vulnerability reporting link]`
-- Expected first response: `[OWNER TO FILL IN: target response time, for example 3 business days]`
+- Private channel: [Report a vulnerability](https://github.com/flisk-sh/code/security/advisories/new) on this repository's Security tab. Only you and the maintainers can read it.
+- If that page does not open for you, open an issue that says only that you have a security report, with no details, and a maintainer will give you a private place for it.
+- Expected first response: there is no fixed time yet. One maintainer reads the reports.
 
 When you report, include:
 

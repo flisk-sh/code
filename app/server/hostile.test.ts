@@ -79,7 +79,7 @@ test('10. cross-origin PUT /api/key is 403 and writes no key', async () => {
 test('11. SSE-like GET without token is 403', async () => {
   expect((await raw({ path: '/api/events', headers: { host: `127.0.0.1:${port}` } })).status).toBe(403)
 })
-test.todo('11b. SSE with a valid bearer token but no session cookie is 401 (ADR-121 D3): no cookie exchange or SSE route exists yet')
+test.todo('11b. SSE with a valid bearer token but no session cookie is 401 (ADR-121 D3): the cookie exchange exists (tested below), an SSE route does not')
 
 // Browser session (ADR-121 D3): the one-time launch token is exchanged at POST /session for an HttpOnly cookie.
 function rawFull(opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string }) {

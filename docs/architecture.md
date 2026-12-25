@@ -128,6 +128,6 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 
 [docs/adr/README.md](adr/README.md) lists every ADR with its status. A copy of that list used to be here and stopped at ADR-126.
 
-## 9. Open question
+## 9. Runtime
 
-- Runtime: ADR-111 records "Node LTS, Vitest, no Bun in the app", but this repo runs on Bun and tests with `bun test`. Which is current needs an owner decision.
+Bun runs the app and its tests (ADR-181, which replaces ADR-111). Node.js is needed only for `scripts/check-budget.mjs`.

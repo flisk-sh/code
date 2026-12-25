@@ -1,6 +1,6 @@
 # ADR-118: Decision log and journal: location, sole writer, contents
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

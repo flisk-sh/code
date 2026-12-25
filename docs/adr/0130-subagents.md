@@ -1,6 +1,6 @@
 # ADR-130: Claude may start subagents, and the thread shows them
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 **Amends:** ADR-125
 

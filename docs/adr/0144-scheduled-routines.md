@@ -1,6 +1,6 @@
 # ADR-144: Scheduled routines start a normal task on a timer
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 
 ## Context

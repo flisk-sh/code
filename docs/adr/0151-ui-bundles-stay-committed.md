@@ -1,6 +1,6 @@
 # ADR-151: The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-10
 
 ## Context

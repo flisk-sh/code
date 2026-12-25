@@ -66,8 +66,12 @@ export function pruneCss(css, used) {
       } else if (p.startsWith('@')) {
         out += text.slice(i, end)
       } else {
-        const classes = [...p.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1])
-        if (classes.length > 0 && !classes.some((c) => used.includes(c))) dropped.push(p)
+        // One selector of a list is enough: ":root, .x1kvdh9l" sets the tokens on :root even if nothing has that class.
+        const canMatch = (sel) => {
+          const classes = [...sel.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1])
+          return classes.length === 0 || classes.some((c) => used.includes(c))
+        }
+        if (!p.split(',').some(canMatch)) dropped.push(p)
         else {
           kept++
           out += text.slice(i, end)

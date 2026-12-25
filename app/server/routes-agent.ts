@@ -121,8 +121,8 @@ export interface AgentRouteDeps {
   pullRequests?: (taskId: string, messages: readonly Message[], dir?: string) => readonly PullRequest[]
   /** A skill or the model asked for something to repeat (a `Schedule: every 10 minutes: task` line in a reply). Returns a note to show, or nothing. */
   schedule?: (text: string) => string | void
-  /** A `/loop` message: makes its routine and says what to tell the model. `undo` takes the routine back when nothing was sent. */
-  loop?: (content: string) => { note: string; undo(): void } | null
+  /** A `/loop` message: makes its routine and says what to tell the model, or why it is refused. `undo` takes the routine back when nothing was sent. */
+  loop?: (content: string) => { note: string; undo(): void } | { refused: string } | null
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -413,6 +413,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     }
     if (effort) task.session.setEffort?.(effort)
     const looped = deps.loop?.(body.content)
+    if (looped && 'refused' in looped) return json({ error: looped.refused, code: 'loop-refused' }, 400)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content, ...(looped ? { model: looped.note } : {}), ...(images.length ? { images } : {}) })

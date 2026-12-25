@@ -3697,10 +3697,9 @@ body { background: var(--color-background-body); }
 .fl-topleft { flex-wrap: nowrap; min-width: 0; }
 .fl-topleft > * { flex: none; }
 .fl-topleft > .fl-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
-/* Both header rows share one geometry: 38px tall (37 + 1px divider), toolbar flush inside */
-.fl-main > div:first-child > div:first-child { box-sizing: border-box; height: 38px; min-height: 38px; flex: none; padding: 0; margin: 0; overflow: hidden; }
-.fl-main > div:first-child > div:first-child > * { padding-block: 0 !important; height: 38px; box-sizing: border-box; }
-.fl-main [role="toolbar"] { position: static; top: 0; margin: 0; height: 37px; }
+/* Both header rows are 52px, the height of the floating sidebar pill: its middle, the switch's and the titles' are on one line. */
+.fl-chat > div > div:has(> [role="toolbar"][aria-label="Task"]) { box-sizing: border-box; height: 52px; padding-block: 0; display: flex; align-items: center; }
+.fl-chat > div > div > [role="toolbar"][aria-label="Task"] { flex: 1; min-width: 0; }
 .fl-panelbar [role="tab"], .fl-panelbar nav a, .fl-panelbar nav button { font-size: 12px; }
 
 /* Splitter between chat and panel: a 1px line, accent on hover */
@@ -3712,7 +3711,7 @@ body { background: var(--color-background-body); }
 .fl-main .astryx-resize-handle:hover, .fl-main .astryx-resize-handle:active { background: var(--color-accent); }
 
 /* Sidebar */
-.fl-sidehead { position: fixed; top: 8px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
+.fl-sidehead { position: fixed; top: 4px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
 .fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
 button[aria-label="Collapse sidebar"] { display: none; }
 nav[aria-label="Side navigation"] *, .astryx-mobile-nav * { min-width: 0; }
@@ -3722,6 +3721,9 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-left: 17px; }
 .fl-task > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-task { user-select: none; }
+.fl-task-mark { display: inline-flex; color: var(--color-text-secondary); }
+.fl-task-mark.is-you { color: var(--color-text-warning); }
+.fl-task-mark svg { width: 14px; height: 14px; }
 .fl-task.is-picked { background: color-mix(in srgb, var(--color-text-secondary) 22%, transparent); }
 
 /* Thread */
@@ -3806,13 +3808,14 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 
 /* Spec item 2: the pill floats over the sidebar top; keep room under it */
 nav[aria-label="Side navigation"] { padding-top: 52px; }
-/* Collapsed sidebar: the pill stays put, so push the main header clear of it */
-body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }
+/* Collapsed sidebar: the pill stays put, so push the main header (not the thread under it) clear of it */
+body:has(button[aria-label="Expand sidebar"]) .fl-chat > div > div:has(> [role="toolbar"][aria-label="Task"]) { padding-left: 180px; }
 body:has(button[aria-label="Expand sidebar"]) :is(.fl-usage, .fl-scheduled) { padding-top: 60px !important; }
 /* The collapsed rail is 48px wide: what would be cut off there goes, and the settings gear stays in reach. */
 body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] :is(.astryx-field, .astryx-side-nav-section > div > .astryx-text, .astryx-item:has(.fl-gear) > span:not(:has(.fl-gear))) { display: none; }
-/* On a narrow window the rail is a drawer with its own close button on the left. */
-.astryx-mobile-nav .fl-sidehead { left: 32px; }
+/* On a narrow window the rail is a drawer. Its pill sits where the pill was (the Mac app's window buttons are there too) and
+   closes it, so the drawer's own close button, under those window buttons, goes. */
+.astryx-mobile-nav button[aria-label="Close navigation"] { display: none; }
 
 /* Spec item 7: effort picker */
 .fl-effort-menu { padding: 6px; }
@@ -3837,7 +3840,7 @@ body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] 
 .fl-plus-row { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .fl-plus-row:hover:not(:disabled), .fl-plus-row:focus-visible { background: var(--color-background-surface); outline: none; }
 .fl-plus-row:disabled { color: var(--color-text-disabled, var(--color-text-secondary)); opacity: 0.55; cursor: default; }
-.fl-plus-btn { width: 28px !important; height: 28px !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
+.fl-plus-btn { width: 28px !important; height: 28px !important; border-radius: 8px !important; }
 
 /* Spec item 8: mic button (disabled until voice input ships) */
 .fl-mic-wrap { display: inline-flex; }
@@ -4038,10 +4041,10 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 /* Panel tabs: icon and name, a close button on hover or focus, a pill on the one shown. The bar is as tall as the
    task header beside it. The name of the tab shown is cut down to 104px first; then the tabs take a second line, so
    none goes out of sight. */
-.fl-panelbar { box-sizing: border-box; display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 4px; min-height: 38px; padding: 0 8px; border-bottom: 1px solid var(--color-border); }
+.fl-panelbar { box-sizing: border-box; display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 4px; min-height: 52px; padding: 0 8px; border-bottom: 1px solid var(--color-border); }
 .fl-panelbar nav { flex: 1 1 0; min-width: 0; }
-.fl-panelbar .astryx-tab-strip { flex-wrap: wrap; align-content: center; row-gap: 2px; min-height: 37px; padding-block: 2px; box-sizing: border-box; }
-.fl-panelbuttons { flex: none; height: 37px; }
+.fl-panelbar .astryx-tab-strip { flex-wrap: wrap; align-content: center; row-gap: 2px; min-height: 51px; padding-block: 2px; box-sizing: border-box; }
+.fl-panelbuttons { flex: none; height: 51px; }
 .fl-panelbar .astryx-tab-indicator { display: none; }
 .fl-tabwrap { position: relative; display: inline-flex; flex: none; align-items: center; padding-right: 22px; border: 1px solid transparent; border-radius: 8px; }
 .fl-tabwrap.is-on { flex: 1 1 104px; min-width: 56px; max-width: max-content; border-color: var(--color-border-emphasized); background: var(--color-background-surface); }
@@ -4066,7 +4069,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
   .fl-panelbar .astryx-tab-strip { column-gap: 0; }
   .fl-tabwrap:not(.is-on) .astryx-tab { gap: 0; padding-inline: 3px; }
 }
-body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { padding-left: 170px; }
+body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { padding-left: 180px; }
 
 /* Diffs: runs of lines that keep the file's numbers, all in one gutter. */
 .fl-diff { margin: 4px 0 8px; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
@@ -4163,9 +4166,10 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .wt-chip { display: inline-flex; cursor: pointer; border-radius: 999px; }
 .wt-chip:focus-visible { outline: 2px solid var(--color-border-focus, currentColor); outline-offset: 1px; }
 .wt-chip.is-gone, .wt-branch.is-gone { cursor: default; opacity: 0.7; }
+.s20-branch-chip { display: inline-flex; }
 .wt-branch { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chips shrink (with an ellipsis, full text in the tooltip) before the branch is folded into the ... menu. */
-.fl-topleft > .wt-chip, .fl-topleft > .s20-branch-chip { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
+.fl-topleft > .wt-chip, .fl-topleft > .s20-branch-chip { flex: 0 1 auto; min-width: min-content; max-width: 200px; overflow: hidden; }
 .fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .s20-branch-chip .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The project's own name is short and says where you are: the long title gives way to it, not the other way round. */
 .fl-topleft > .astryx-badge { flex: none; max-width: 160px; }
@@ -4262,12 +4266,12 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-question { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.3)); border-radius: 12px; }
 /* A long answer option wraps instead of ending in an ellipsis: on a narrow window it is the whole answer. */
 .fl-question [role="group"] button, .fl-question [role="group"] button * { white-space: normal; text-overflow: clip; overflow: visible; height: auto; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
-/* fl-native: in the Mac app with the sidebar closed the native Code | Browser switch covers about x 164 to 247, so the header's own 170px padding for the closed sidebar becomes 190px (the strip's 55px, this, and the title's own gap put it near x 258) (it replaces it, not stacks) and the title starts after it. The sidebar-open rules stay as they are. */
-.fl-native.fl-native-closed body .fl-main > :first-child { padding-left: 190px; }
-/* fl-native: an open sidebar at its narrowest ends about 20px before the switcher does, so the title moves past it. */
-.fl-native.fl-native-tight body .fl-main .fl-topleft { padding-left: 24px; }
-/* fl-native: a narrow sidebar shows no search field cut off at its edge. */
-.fl-native nav[aria-label="Side navigation"] { container-type: inline-size; }
-@container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }
+/* fl-native: in the Mac app the native Code | Browser switch (x 134 to 216) sits over the open sidebar at any width, and with
+   the sidebar closed the header's 180px starts the title right after it. */
+/* A narrow window has its own bar for the pill and the switch, so the header keeps its padding; the pill's button opens the
+   drawer, so the second one goes. */
+[aria-label="Mobile navigation"] button[aria-label="Open navigation"] { display: none; }
+/* The settings list is as wide as its column, not a sidebar's 260px cut off at the column's edge. */
+nav[aria-label="Settings sections"] { width: 100% !important; padding-top: 0; }
 
 .fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }

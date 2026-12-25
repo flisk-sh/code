@@ -3,7 +3,7 @@
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getUndoPlan, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, sidebarTight, transcriptRows, undoCard, undoQuestion, wasInterrupted } from '../web/model.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, undoQuestion, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -29,7 +29,7 @@ const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 // The Mac app fits its Code | Browser switch before the sidebar's right edge, so it is told where that is (0: no sidebar).
 const nativeSidebar = (window as any).webkit?.messageHandlers?.sidebar
 if (nativeSidebar) {
-  // fl-native marks the Mac app; fl-native-closed adds the title's offset past the native switcher while the sidebar is closed.
+  // fl-native marks the Mac app.
   document.documentElement.classList.add('fl-native')
   let sent = -1
   let queued = false
@@ -40,8 +40,6 @@ if (nativeSidebar) {
     const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
-    document.documentElement.classList.toggle('fl-native-closed', sidebarClosed(right))
-    document.documentElement.classList.toggle('fl-native-tight', sidebarTight(right))
     if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
   }
   // WebKit runs no animation frame while the window is behind another one, so a timer reports there.

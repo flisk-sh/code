@@ -19,14 +19,14 @@ export function branchLabel(agent) {
   if (!agent.branch) return null
   // No task yet: say what the next one will get, not the checkout it will not touch.
   if (agent.activeId == null && agent.status.gitRepo && agent.workIn !== 'folder') return 'new worktree'
-  return `checkout: ${agent.branch}`
+  return agent.branch
 }
 
 // The menu entries for the controls that are folded away. A folder that can be opened still opens from here.
 export function topbarItems(hidden, { report, folder, openFolder, branch }) {
   const rows = [
     ['Report a bug', report], ['Open in Finder / Terminal', null],
-    folder && [`Folder: ${folder}`, openFolder], branch && [`Branch: ${branch.replace(/^checkout: /, '')}`, null],
+    folder && [`Folder: ${folder}`, openFolder], branch && [`Branch: ${branch}`, null],
   ].filter(Boolean).slice(0, hidden)
   return rows.map(([label, onClick]) => ({ label, onClick, isDisabled: !onClick }))
 }

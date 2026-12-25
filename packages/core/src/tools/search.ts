@@ -155,7 +155,7 @@ function gitFiles(dir: string): string[] | null {
   }
   const r = spawnSync(bin('git'), ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: dir, env: { ...childEnv(process.env), ...GUARD_ENV }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 10_000 })
   // Nothing listed: a folder that is itself ignored, which was named on purpose.
-  return r.status === 0 && r.stdout ? [...new Set(r.stdout.split('\0').filter(Boolean))].sort().map((p) => join(dir, p)) : null
+  return r.status === 0 && r.stdout ? [...new Set(r.stdout.split('\0').filter(Boolean))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((p) => join(dir, p)) : null
 }
 
 function scanListed(files: string[], ctx: Ctx): void {

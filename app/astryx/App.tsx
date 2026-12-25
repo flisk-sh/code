@@ -1374,7 +1374,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
   const [catalog, setCatalog] = useState(null)
-  const [loadingModels, setLoadingModels] = useState(false)
+  const [loadingModels, setLoadingModels] = useState('') // the provider whose list is on its way
+  const [listFailed, setListFailed] = useState({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const current = providers.find((p) => p.id === tab) ?? providers[0]
@@ -1384,23 +1385,19 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (tab === 'flisk' && !DEMO) {
-      if (catalog === null) {
-        setLoadingModels(true)
-        call(keyFetch, '/api/catalog')
-          .then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : []))
-          .catch(() => setCatalog([]))
-          .finally(() => setLoadingModels(false))
-      }
-      return
-    }
-    if (!(current?.hasKey || current?.agent) || current?.off || DEMO) return
-    if (models[tab]) return
-    setLoadingModels(true)
-    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
-      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
-      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
-      .finally(() => setLoadingModels(false))
+    const flisk = tab === 'flisk'
+    if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
+    setLoadingModels(tab)
+    // A list that did not load is not kept, so coming back to the provider asks again.
+    call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
+      .catch(() => null)
+      .then((r) => {
+        const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
+        setListFailed((f) => ({ ...f, [tab]: !list }))
+        if (list && flisk) setCatalog(list)
+        else if (list) setModels((m) => ({ ...m, [tab]: list }))
+        setLoadingModels((now) => (now === tab ? '' : now))
+      })
   }, [tab])
 
   const save = async () => {
@@ -1411,11 +1408,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
         const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
         const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
-        if (!r?.ok) { setMessage('That does not look like a valid key. Check for missing or extra characters.'); return }
+        if (!r?.ok) { setMessage(r?.status === 400 ? 'That does not look like a valid key. Check for missing or extra characters.' : 'Could not save the key. Try again.'); return }
         setKeyValue('')
+        // The key is in even when the settings below are refused.
+        setStatus((s) => ({ ...s, providers: s.providers.map((p) => (p.id === tab ? { ...p, hasKey: true } : p)) }))
       }
       const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
-      if (!r?.ok) { setMessage('Check the base URL: https, or http on localhost only.'); return }
+      if (!r?.ok) { setMessage(r?.status === 400 && !current?.agent ? 'Check the base URL: https, or http on localhost only.' : 'Could not save. Try again.'); return }
       setDrafts({})
       onSaved()
     } catch {
@@ -1451,7 +1450,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
               <Text type="label" weight="semibold">Use for chat</Text>
               <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
             </VStack>
-            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off} value={isActive} onChange={(on) => on && save()} />
+            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off || isActive} disabledMessage={isActive ? 'Chat runs on this provider. To change it, turn on another one.' : undefined} value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
           {current?.agent ? <Text color="secondary">{current.note} {current.off ? 'It is off. To turn it on, pick one of its models in the model picker under the message box. ' : ''}{current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
@@ -1471,10 +1470,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden isDisabled={!!current?.off} value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>
+      {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
         {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={removeKey} />}
@@ -1486,44 +1486,41 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 }
 
 function ProfilePanel({ status, setStatus }) {
-  const on = status?.attribution !== false
-  const change = async (value) => {
-    setStatus((s) => ({ ...s, attribution: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ attribution: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, attribution: !value }))
+  // Shown at once, and put back with a note when the server did not take it.
+  const [failed, setFailed] = useState('')
+  const change = async (key, value, before) => {
+    setFailed('')
+    setStatus((s) => ({ ...s, [key]: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: value }) }).catch(() => null)
+    if (r?.ok) return
+    setStatus((s) => ({ ...s, [key]: before }))
+    setFailed(key)
   }
+  const failNote = (key) => failed === key && <Text type="supporting" color="secondary">Not saved. Try again.</Text>
+  const on = status?.attribution !== false
   // The pre-prompt (ADR-152): null asks the server for its default again.
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
   // The token ceilings of a task (ADR-166), shown and typed in millions.
+  // Saved on Enter or on leaving the field, never while typing: the "1" of "100" would stop a running task.
   const [draft, setDraft] = useState({})
-  const saveCeiling = async (key, value) => {
-    setDraft((d) => ({ ...d, [key]: value }))
+  const [ceilingNote, setCeilingNote] = useState({})
+  const saveCeiling = async (key) => {
+    const value = draft[key]
+    if (value === undefined) return
+    const say = (note) => setCeilingNote((n) => ({ ...n, [key]: note }))
     const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
-    if (!Number.isSafeInteger(tokens) || tokens < 0) return
+    if (!Number.isSafeInteger(tokens) || tokens < 0) return say('Not saved. Type a number, like 25 or 0.5.')
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
-    if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
+    if (!r?.ok) return say('Not saved. Try again.')
+    setStatus((s) => ({ ...s, [key]: tokens }))
+    setDraft((d) => (d[key] === value ? { ...d, [key]: undefined } : d))
+    say('Saved')
   }
   const autoStart = status?.factoryAutoStart !== false
-  const changeAutoStart = async (value) => {
-    setStatus((s) => ({ ...s, factoryAutoStart: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
-  }
   const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
-  const changeFactoryMode = async (value) => {
-    const before = factoryMode
-    setStatus((s) => ({ ...s, factoryMode: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
-  }
   const autoUpdate = status?.autoUpdate !== false
-  const changeAutoUpdate = async (value) => {
-    setStatus((s) => ({ ...s, autoUpdate: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ autoUpdate: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, autoUpdate: !value }))
-  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1559,23 +1556,26 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Say Flisk Code made it</Text>
             <Text type="supporting" color="secondary">Adds a line with a link to Flisk Code to commit messages, pull requests and issues it writes.</Text>
+            {failNote('attribution')}
           </VStack>
-          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
+          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={(v) => change('attribution', v, on)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
-          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
+          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
               <Text type="supporting" color="secondary">When on, an Auto-Factory run goes to work as soon as its plan has no question. Co-Factory still shows the plan card.</Text>
+              {failNote('factoryAutoStart')}
             </VStack>
-            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
+            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={(v) => change('factoryAutoStart', v, autoStart)} />
           </HStack>
-          <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
+          <Selector label="Factory mode" value={factoryMode} isDisabled={!status} onChange={(v) => change('factoryMode', v, factoryMode)} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
           <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
+          {failNote('factoryMode')}
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>
@@ -1583,14 +1583,18 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
             <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+            {failNote('autoUpdate')}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={changeAutoUpdate} />
+          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
-            <TextInput key={key} label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => saveCeiling(key, v)} />
+            <VStack key={key} gap={1} onBlur={() => saveCeiling(key)}>
+              <TextInput label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => { setDraft((d) => ({ ...d, [key]: v })); setCeilingNote((n) => ({ ...n, [key]: '' })) }} onEnter={() => saveCeiling(key)} />
+              {ceilingNote[key] && <Text type="supporting" color="secondary">{ceilingNote[key]}</Text>}
+            </VStack>
           ))}
         </VStack>
       </Card>
@@ -1614,13 +1618,15 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   const [panel, setPanel] = useState('providers')
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
+  // The providers panel mounts once the status of this opening is here: it starts on the active provider and lists its models.
+  const [ready, setReady] = useState(DEMO)
   const load = () => {
     if (DEMO) return
     call(keyFetch, '/api/status')
-      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false) } else setLoadError(true) })
+      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false); setReady(true) } else setLoadError(true) })
       .catch(() => setLoadError(true))
   }
-  useEffect(() => { if (isOpen) load() }, [isOpen])
+  useEffect(() => { if (isOpen) { setReady(DEMO); load() } }, [isOpen])
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
@@ -1638,7 +1644,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
-          {panel === 'profile' ? <ProfilePanel status={status} setStatus={setStatus} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
+          {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
+          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
+          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
     </Dialog>

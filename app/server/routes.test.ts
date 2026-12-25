@@ -694,29 +694,69 @@ describe('the agent key (ADR-153)', () => {
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
     expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task', 'factory_propose', 'factory_status', 'babysit_add', 'babysit_list', 'babysit_status'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
-    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
+    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; 
     const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
     await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'x'.repeat(3000) })
-    let waited = ''
     const tool = async (id: number, name: string, args: object) => (await ask(id, 'tools/call', { name, arguments: { id: made.id, ...args } })).result.content[0].text as string
     expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false, dir: expect.any(String) })
     expect((await tool(5, 'read_task', {})).match(/x+/)![0]).toHaveLength(2000)
     expect((await tool(6, 'read_task', { full: true })).match(/x+/)![0]).toHaveLength(3000)
-    expect(await tool(7, 'wait_task', { timeoutSec: 0.2 })).toContain('timed out')
-    // A task that changes while wait_task waits (a new message, then working to idle) ends the wait before its timeout.
-    const t0 = Date.now()
-    ask(9, 'tools/call', { name: 'wait_task', arguments: { id: made.id, timeoutSec: 30 } }).then((r: any) => { waited = r.result.content[0].text })
-    await Bun.sleep(300)
-    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'again' })
-    for (let i = 0; i < 100 && !waited; i++) await Bun.sleep(100)
-    expect(waited).toContain('changed')
-    expect(Date.now() - t0).toBeLessThan(10_000)
+    // An idle task does not change by itself, so there is nothing to wait for (issue 369).
+    expect(await tool(7, 'wait_task', { timeoutSec: 30 })).toStartWith('not working: ')
     expect(await tool(10, 'task_status', { id: 'nope' })).toContain('no task nope')
     mcp.kill()
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)
   })
 })
+
+test('the MCP names a refused prompt, bounds read_task, and does not wait for a task that waits for the person (issues 365, 368, 369)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-mcp-'))
+  const long = Array.from({ length: 1500 }, (_, i) => ({ role: 'assistant', content: `${i} ${'x'.repeat(1900)}` }))
+  let task: Record<string, unknown> = { id: 't1', title: 'one', working: false, waiting: true, messages: 1 }
+  const fake = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => {
+    const url = new URL(req.url)
+    if (req.method === 'POST' && url.pathname === '/api/tasks') return Response.json({ id: 't1' })
+    if (req.method === 'POST') return Response.json({ error: 'Add a key first', code: 'no-key' }, { status: 409 })
+    if (!url.pathname.endsWith('/messages')) return Response.json(task)
+    const from = Number(url.searchParams.get('since'))
+    return Response.json({ from, total: long.length, messages: long.slice(from) })
+  } })
+  writeFileSync(join(dir, 'api.json'), JSON.stringify({ url: `http://127.0.0.1:${fake.port}`, token: 'x' }))
+  const mcp = Bun.spawn(['bun', join(import.meta.dir, '../../bin/flisk-code-mcp.ts')], { stdin: 'pipe', stdout: 'pipe', env: { ...process.env, FLISK_AGENT_API: join(dir, 'api.json') } })
+  const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
+  const tool = async (name: string, args: object) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { id: 't1', ...args } } })}\n`); const { result } = (await lines.next()).value; return { text: result.content[0].text as string, isError: !!result.isError } }
+  try {
+    const made = await tool('create_task', { prompt: 'go' })
+    expect(made.isError).toBe(true)
+    expect(made.text).toMatch(/^Created task t1, but it has not started\. Not sent: .*no-key/)
+
+    const newest = (await tool('read_task', {})).text
+    expect(newest.length).toBeLessThan(61_000)
+    expect(newest).toContain('[1499] assistant: 1499 ')
+    expect(newest).toMatch(/Earlier messages 0\.\.\d+ are not shown: read them with since: 0\.$/)
+    const page = (await tool('read_task', { since: 10, limit: 2 })).text
+    expect(page.match(/^\[\d+\]/gm)).toEqual(['[10]', '[11]'])
+    expect(page).toEndWith('1488 more messages: go on with since: 12.')
+    expect((await tool('read_task', { limit: 1 })).text.match(/^\[\d+\]/gm)).toEqual(['[1499]'])
+    expect((await tool('read_task', { limit: 0 })).isError).toBe(true)
+
+    const t0 = Date.now()
+    expect((await tool('wait_task', { timeoutSec: 20 })).text).toStartWith('the person is needed: t1  waiting for your approval')
+    expect(Date.now() - t0).toBeLessThan(5000)
+    // A task that works is waited for: to its timeout, or until it changes.
+    task = { ...task, waiting: false, working: true }
+    expect((await tool('wait_task', { timeoutSec: 0.2 })).text).toStartWith('timed out')
+    const waiting = tool('wait_task', { timeoutSec: 30 })
+    await Bun.sleep(300)
+    task = { ...task, working: false }
+    expect((await waiting).text).toStartWith('changed: ')
+  } finally {
+    mcp.kill()
+    fake.stop(true)
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 20_000)
 
 // bin/flisk-code-mcp.ts: what list_tasks and read_task say about a task.
 test('list_tasks and read_task show the pull requests Flisk Code linked to a task, with their state', () => {

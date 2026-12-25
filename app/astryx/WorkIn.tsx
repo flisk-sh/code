@@ -8,7 +8,7 @@ import { Icon } from '@astryxdesign/core/Icon'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { FolderIcon } from '@heroicons/react/24/outline'
 import { BranchGlyph } from './Actions'
-import { branchLabel, folderLabel } from './topbar'
+import { branchLabel, folderLabel, sameNames } from './topbar'
 
 // Two branches sharing one trunk: a worktree, as opposed to the single branch of a plain checkout.
 export const WorktreeGlyph = (props) => (
@@ -39,6 +39,7 @@ const press = (act) => ({ role: 'button', tabIndex: 0, onClick: act, onKeyDown: 
 export function FolderChip({ agent, project }) {
   const wt = agent.active?.worktree
   if (!wt) return project ? <Badge label={project} icon={<Icon icon={FolderIcon} size="sm" />} /> : null
+  if (sameNames(wt)) return null
   const title = wt.missing ? `${wt.path}\nThis folder is gone. The branch ${wt.branch} is still in the repository.` : `${wt.path}\nThe worktree of this task. Click to open the folder.`
   return <span className={`wt-chip${wt.missing ? ' is-gone' : ''}`} title={title} {...(wt.missing ? {} : press(agent.openFolder))}><Badge label={folderLabel(agent)} icon={<Icon icon={WorktreeGlyph} size="sm" />} /></span>
 }

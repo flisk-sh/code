@@ -93,14 +93,14 @@ function Account({ acct, limit, onRemoved }) {
             <Text type="supporting" color="secondary">{PROVIDERS[acct.provider] ?? acct.provider}</Text>
           </VStack>
           <HStack gap={2} vAlign="center">
-            <Text color="secondary">{none ? 'not reported' : acct.rows.length === 0 ? 'no tokens in this period' : `${fmtTokens(sum.input)} in / ${fmtTokens(sum.output)} out`}</Text>
+            <Text color="secondary">{none ? 'not reported' : acct.rows.length === 0 ? 'nothing used from Flisk Code in this period' : `${fmtTokens(sum.input)} in / ${fmtTokens(sum.output)} out`}</Text>
             {acct.id.startsWith('key-') && !DEMO && <Button label="Remove" variant="ghost" onClick={() => confirm.show({ title: `Remove ${acct.label} and its usage history?`, description: 'This cannot be undone.', actionLabel: 'Remove', onAction: remove })} />}
           </HStack>
         </HStack>
         {failed && <Banner status="error" title={failed} />}
         {confirm.element}
         {acct.rows.length > 0 && <table className="fl-usage-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Turns</th></tr></thead>
+          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Calls</th></tr></thead>
           <tbody>
             {acct.rows.map((r) => (
               <tr key={r.model}>

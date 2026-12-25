@@ -163,6 +163,8 @@ function toolItem(m, i) {
 
 // A task that could not get its own worktree edits the person's checkout: said in the thread, never inside a folded group.
 const NO_WORKTREE = /^WARNING, no worktree was made: /
+// Where a new task works. A thread saved before this line was marked as a notice holds it as a plain tool row.
+const WORKTREE_LINE = /^Worktree \S+: branch /
 
 export function transcriptRows(messages = []) {
   const rows = []
@@ -184,16 +186,17 @@ export function transcriptRows(messages = []) {
       else agent.steps.push(toolItem(m, i))
       return
     }
-    if (m.role === 'tool' && !m.notice && !NO_WORKTREE.test(text)) {
+    if (m.role === 'tool' && !m.notice && !NO_WORKTREE.test(text) && !WORKTREE_LINE.test(text)) {
       if (steps === null) {
         steps = { kind: 'steps', key: `steps-${i}`, items: [] }
         rows.push(steps)
       }
       steps.items.push(toolItem(m, i))
+      if (m.waited) steps.waited = (steps.waited ?? 0) + m.waited
       return
     }
     steps = null
-    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}), ...(m.waitUntil ? { waitUntil: m.waitUntil } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
+    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.waited ? { waited: m.waited } : {}), ...(m.pinned ? { pinned: true } : {}), ...(m.waitUntil ? { waitUntil: m.waitUntil } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
   })
   for (const r of rows) {
     if ((r.role === 'assistant' && SESSION_NOTICE.test(r.text)) || (r.kind === 'message' && r.role === 'tool')) r.role = 'notice'
@@ -202,7 +205,7 @@ export function transcriptRows(messages = []) {
   return rows
 }
 
-const LINE_VERB = /^(Not done|Worktree|Ran|Wrote|Updated|Explored|Edited|Read|Skill|Allowed)\b:?\s*/
+const LINE_VERB = /^(Not done|Worktree|Ran|Wrote|Updated|Explored|Listed|Git read|Edited|Read|Skill|Allowed)\b:?\s*/
 
 // One tool line, taken apart for the renderer. `failed` is true however the line is then drawn, and a call that
 // never ran ("Not done: ...") keeps those words instead of a file chip.
@@ -535,19 +538,20 @@ export const endedOf = (data) => {
 export function stepGroups(calls) {
   const out = []
   for (const c of calls) {
-    const verb = c.name === 'Read' ? 'Explored' : c.name
+    const verb = ['Read', 'Listed', 'Git read'].includes(c.name) ? 'Explored' : c.name
     // A running command keeps a row of its own, so a folded group never hides it.
     if (out.at(-1)?.verb !== verb || c.running || out.at(-1).calls[0].running) out.push({ key: c.key, verb, calls: [] })
     out.at(-1).calls.push(c)
   }
   for (const g of out) {
-    const reads = g.calls.filter((c) => c.name === 'Read').length
+    const count = (name) => g.calls.filter((c) => c.name === name).length
+    const [reads, lists, gits, finds] = ['Read', 'Listed', 'Git read', 'Explored'].map(count)
     const n = g.calls.length
     g.failed = g.calls.some((c) => c.status === 'error')
     g.summary =
       g.verb === 'Ran' ? plural(n, 'command')
       : g.verb === 'Wrote' || g.verb === 'Updated' ? plural(n, 'file')
-      : g.verb === 'Explored' ? [reads && plural(reads, 'file'), n - reads && `${n - reads} ${n - reads === 1 ? 'search' : 'searches'}`].filter(Boolean).join(', ')
+      : g.verb === 'Explored' ? [reads && plural(reads, 'file'), lists && plural(lists, 'folder'), gits && plural(gits, 'git read'), finds && `${finds} ${finds === 1 ? 'search' : 'searches'}`].filter(Boolean).join(', ')
       : plural(n, 'step')
   }
   return out
@@ -558,7 +562,7 @@ export function stepGroups(calls) {
 const TOOL_NAME = /^(?:[a-z][a-z0-9]*(?:_+[A-Za-z0-9-]+)+|TaskStop|Workflow)$/
 const notice = (c) => c.status === 'complete' && !c.running && (c.name === 'Allowed' || (c.name === 'Skill' && / not loaded: /.test(c.target)) || (c.name === 'Other' && !TOOL_NAME.test(c.target.split(' ')[0])))
 const base = (path) => path.split('/').pop() || path
-const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', explored: 'exploring', stopped: 'stopping', used: 'using' }
+const ING = { read: 'reading', wrote: 'editing', edited: 'editing', ran: 'running', loaded: 'loading', fetched: 'fetching', searched: 'searching', explored: 'exploring', listed: 'listing', stopped: 'stopping', used: 'using' }
 
 // One call, or one batch of subagents, in words: "edited a.js", and while it runs "editing a.js". Lower case.
 export function say(c, live = false) {
@@ -575,6 +579,8 @@ export function say(c, live = false) {
     : tool === 'Updated' || tool === 'Edited' ? file('edited')
     : tool === 'Ran' ? 'ran a command'
     : tool === 'Explored' ? (arg === '.' ? 'explored the project' : `searched for ${truncate(arg, 40)}`)
+    : tool === 'Listed' ? `listed ${['', '.', './'].includes(arg) ? 'the project folder' : truncate(arg, 40)}`
+    : tool === 'Git read' ? `read git ${truncate(arg, 40)}`.trimEnd()
     : tool === 'Skill' ? `loaded the ${arg.split(' ')[0]} skill`
     : tool === 'web_fetch' ? `fetched ${arg.replace(/^\w+:\/\//, '').split('/')[0] || 'a page'}`
     : tool === 'TaskStop' ? `stopped ${a}task`
@@ -716,10 +722,14 @@ export function turns(rows, live = true) {
     if (row.role === 'user' || out.length === 0) out.push({ key: row.key, ask: row.role === 'user' ? row : null, work: [], answer: [] })
     if (row.role !== 'user') out.at(-1).work.push(row)
   }
+  // What the app says before the first message, such as where the task works, goes under that message.
+  if (out.length > 1 && !out[0].ask && out[0].work.every((r) => r.role === 'notice')) out[1].work.unshift(...out.shift().work)
   for (const t of out) {
     while (t.work.length && t.work.at(-1).role === 'assistant') t.answer.unshift(t.work.pop())
     const end = t.answer.at(-1)?.at
-    if (t.ask?.at && end) t.ms = end - t.ask.at
+    // Time a card waited for the person is not work.
+    t.waited = [...t.work, ...t.answer].reduce((n, r) => n + (r.waited ?? 0), 0)
+    if (t.ask?.at && end) t.ms = Math.max(0, end - t.ask.at - t.waited)
     const i = t.answer.length || (live && t === out.at(-1)) ? -1 : t.work.findLastIndex((r) => r.role === 'assistant' && r.text?.trim() && !/^Interrupted: /.test(r.text))
     if (i >= 0) t.answer.push(...t.work.splice(i, 1))
   }

@@ -2448,7 +2448,10 @@ body { background: var(--color-background-body); }
 
 /* Sidebar */
 .fl-sidehead { position: fixed; top: 4px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
-.fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
+/* Room for the Mac's own window buttons. A browser has none, so there the space is not kept. */
+.fl-lights { display: none; }
+.native .fl-lights { display: block; width: 62px; margin: 0 8px 0 0; border-right: 1px solid var(--color-border); height: 20px; }
+.fl-whole { flex: none; }
 button[aria-label="Collapse sidebar"] { display: none; }
 nav[aria-label="Side navigation"] *, .astryx-mobile-nav * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
@@ -2483,10 +2486,6 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-details { font-size: 13px; }
 
 /* Pixel pass on the native components */
-.fl-lights .astryx-status-dot { width: 14px; height: 14px; }
-.fl-lights [aria-label="Close"] { background: #ff5f57; }
-.fl-lights [aria-label="Minimize"] { background: #febc2e; }
-.fl-lights [aria-label="Zoom"] { background: #28c840; }
 nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block: 5px; }
 nav[aria-label="Side navigation"] button[aria-label$="tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; width: 28px; height: 28px; }
 .fl-main [role="log"] .astryx-chat-message-bubble { padding-left: 0; padding-right: 0; }
@@ -2506,7 +2505,6 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 ::selection { background: color-mix(in srgb, var(--color-accent) 35%, transparent); }
 
 /* In the Mac app the window already has native traffic lights and a frame */
-.native .fl-lights > * { visibility: hidden; }
 .native .fl-window { inset: 0; border: 0; border-radius: 0; }
 
 /* Thread: ZCode look on Astryx ChatMessageBubble */
@@ -2729,6 +2727,9 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-line b { color: var(--color-text-primary); font-weight: 600; flex: none; }
 .fl-summary .fl-line-text { white-space: normal; overflow-wrap: anywhere; }
 .fl-line-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The name keeps its room; the folder after it is what gives way. */
+.fl-line-text.fl-base { flex: none; max-width: 70%; }
+.fl-line-text.fl-dir { color: var(--color-text-secondary); font-size: 12px; }
 .fl-nest { margin: 2px 0 6px 6px; padding-left: 14px; border-left: 1px solid var(--color-border); }
 .fl-agents-body { flex: 1; min-width: 0; }
 .fl-elapsed { flex: none; font-size: 12px; white-space: nowrap; }
@@ -2777,7 +2778,8 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
    none goes out of sight. */
 .fl-panelbar { box-sizing: border-box; display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 4px; min-height: 52px; padding: 0 8px; border-bottom: 1px solid var(--color-border); }
 .fl-panelbar nav { flex: 1 1 0; min-width: 0; }
-.fl-panelbar .astryx-tab-strip { flex-wrap: wrap; align-content: center; row-gap: 2px; min-height: 51px; padding-block: 2px; box-sizing: border-box; }
+/* One row at every width. The tab shown is scrolled into view, and the chevron menu lists them all. */
+.fl-panelbar .astryx-tab-strip { flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: none; min-height: 51px; padding-block: 2px; box-sizing: border-box; }
 .fl-panelbuttons { flex: none; height: 51px; }
 .fl-panelbar .astryx-tab-indicator { display: none; }
 .fl-tabwrap { position: relative; display: inline-flex; flex: none; align-items: center; padding-right: 22px; border: 1px solid transparent; border-radius: 8px; }
@@ -3025,7 +3027,6 @@ nav[aria-label="Settings sections"] { width: 100% !important; padding-top: 0; }
 
 .fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
 
-/* "Plan goal" is never cut to "Pla…": it keeps its width and the groups beside it give way. */
 /* While a card waits, the native card sits over the rows of the queue: only its heading (with the count) stays, the rows come back with the decision. */
 body:has(.s20-approval-room) .fl-queue [role="list"] { display: none; }
 /* Form dialogs: the title lines up with the fields below it (the header had its own 16px on top of the dialog's). */

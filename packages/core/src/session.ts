@@ -53,6 +53,8 @@ export interface Message {
   readonly batch?: string
   /** A line from Flisk Code itself, not a step the model took: a wait for the provider, history left out. */
   readonly notice?: true
+  /** How long approval cards waited for the person before this row (ms). */
+  readonly waited?: number
   /** When a wait for the provider ends. Gone once it answered. */
   readonly waitUntil?: number
   // The person pinned this message. It sits on the message, so it is saved, restored and forked with the thread.

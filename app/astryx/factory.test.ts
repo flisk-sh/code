@@ -315,6 +315,9 @@ describe('hiding the plan data in a Factory task', () => {
     const got = hideFactoryData(rows)
     expect(got.map((r: any) => r.text ?? r.kind)).toEqual([data, 'Plan.', 'tools', 'Plain.'])
     expect(got[3]).toBe(rows[4])
+    // Every task of a run ends its reply with a line for the app (issue 328). A person's words stay, and so does a line in the middle.
+    const goal = (role: string, text: string) => hideFactoryData([{ kind: 'message', role, text }])[0]?.text
+    expect([goal('assistant', 'Fixed.\nGOAL: done - it is verified'), goal('user', 'GOAL: done'), goal('assistant', 'GOAL: done\nand more')]).toEqual(['Fixed.', 'GOAL: done', 'GOAL: done\nand more'])
   })
 })
 

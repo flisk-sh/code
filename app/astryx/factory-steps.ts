@@ -242,12 +242,12 @@ const isFactoryData = (body) => {
   try { const v = JSON.parse(body); return v !== null && typeof v === 'object' && !Array.isArray(v) && 'key' in v } catch { return false }
 }
 
-/** The thread's rows without the plan data of a Factory task: an assistant message left empty is dropped.
- * `planning` is true in the run's own planning task, where the GOAL: line is protocol too. */
-export const hideFactoryData = (rows, planning = false) =>
+/** The thread's rows of any of a run's tasks (its plan, an item, a verifier) without what is meant for the app: the plan
+ * data and the GOAL: line a reply ends with. An assistant message left empty is dropped. */
+export const hideFactoryData = (rows) =>
   rows.flatMap((r) => {
     if (r.kind !== 'message' || r.role !== 'assistant' || typeof r.text !== 'string') return [r]
-    const text = stripFactoryData(r.text, { goalLine: planning })
+    const text = stripFactoryData(r.text, { goalLine: true })
     return text === r.text.trim() || text === r.text ? [r] : text ? [{ ...r, text }] : []
   })
 

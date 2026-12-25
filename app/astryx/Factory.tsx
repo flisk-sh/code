@@ -35,6 +35,8 @@ export function useFactory(taskId, select, defaultMode) {
   const [picks, setPicks] = useState({})
   const at = useRef(taskId)
   at.current = taskId
+  const liveRef = useRef(false)
+  liveRef.current = started !== null || runs.some((r) => !['done', 'stopped'].includes(r.state))
   const load = useCallback(async () => {
     if (DEMO) return
     // The list holds the latest ended runs; the open task's own run comes however old it is.
@@ -43,7 +45,9 @@ export function useFactory(taskId, select, defaultMode) {
   }, [])
   useEffect(() => {
     load()
-    const timer = setInterval(load, 5_000)
+    // Nothing runs: a look every half minute is enough. Nobody looks: none.
+    let n = 0
+    const timer = setInterval(() => { if (!document.hidden && (liveRef.current || ++n % 6 === 0)) load() }, 5_000)
     return () => clearInterval(timer)
   }, [load, taskId])
   const act = useCallback(async (id, what, extra) => {

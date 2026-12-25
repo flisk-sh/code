@@ -855,6 +855,13 @@ body:not(.demo) .sidebar {
   margin-top: 10px;
 }
 
+/* The row wraps here; a fixed height pushed Send out of the box, over the status line. */
+@media (max-width: 950px) {
+  .composer-row {
+    height: auto;
+  }
+}
+
 .composer-row .round-btn,
 .composer-row .send-btn {
   flex: none;

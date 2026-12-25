@@ -2800,6 +2800,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
   .fl-tabwrap:not(.is-on) { padding-right: 0; }
   .fl-tabwrap:not(.is-on) .astryx-tab { padding-inline: 6px; }
   .fl-tabwrap:not(.is-on) .fl-tablabel, .fl-tabwrap:not(.is-on) .fl-tabx { display: none; }
+  .fl-tabwrap:not(.is-on):is(:hover, :focus-within) .astryx-tab svg:first-of-type { opacity: 1; }
   .fl-panelbar { padding-inline: 4px; }
   .fl-panelbuttons { gap: 0; }
   .fl-panelbuttons button { width: 24px !important; min-width: 0 !important; }

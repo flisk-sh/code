@@ -31,7 +31,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = repository_dispatch ]; then
             echo mac=false >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|website/public/site/install\.sh|\.github/workflows/)'; then
+          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|package\.json|website/public/site/install\.sh|\.github/workflows/)'; then
             echo mac=true >> "$GITHUB_OUTPUT"
           else
             echo mac=false >> "$GITHUB_OUTPUT"
@@ -106,6 +106,27 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun test
+      # The zip a person publishes as a release (mac/README.md), made while package.json has a version without a release yet.
+      - id: release
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version"; then exit 0; fi
+          bash mac/build.sh --release
+          app="$PWD/mac/build/Flisk Code.app"
+          codesign --verify --deep --strict "$app"
+          lipo -info "$app/Contents/Resources/flisk-code"
+          [ "$("$app/Contents/Resources/flisk-code" version | head -1)" = "flisk-code $version" ]
+          # The window's first page comes out of the built program.
+          "$app/Contents/Resources/flisk-code" --no-open "$PWD" > "$RUNNER_TEMP/out.txt" 2>&1 & pid=$!
+          for _ in $(seq 1 30); do at=$(grep -oE '127\.0\.0\.1:[0-9]+' "$RUNNER_TEMP/out.txt" | head -1); [ -n "$at" ] && break; sleep 1; done
+          curl -fsS "$at/astryx.html" | grep -q astryx.js
+          kill "$pid"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - if: steps.release.outputs.version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Flisk-Code-macOS-${{ steps.release.outputs.version }}
+          path: mac/build/Flisk-Code-macOS.zip
   # code.flisk.si (website/) deploys itself after a merge to main, once lint and test are green on that commit, and only
   # when website/ changed. The same pattern as the other flisk-sh sites: the "production" environment holds
   # CLOUDFLARE_API_TOKEN, made and replaced by the rotator (flisk-sh/secrets, target code-site); CLOUDFLARE_ACCOUNT_ID is an

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start } from './index'
 import { startTerminal } from './terminal'
+import { argvLine as serverArgvLine } from '../../packages/core/src/command'
 import { argvLine, commandOutput, keepEnds, pasteable, shellLines } from '../web/model.js'
 import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
 
@@ -432,12 +433,12 @@ describe('terminal origin', () => {
     expect(keepEnds('short', 4000)).toBe('short')
   })
 
-  test('an argument list is shown as a shell reads it back (issue 431)', () => {
-    expect(argvLine(['sh', '-c', 'echo hi && rm -rf ./build'])).toBe("sh -c 'echo hi && rm -rf ./build'")
-    expect(argvLine(['git', 'commit', '-m', "it's", '', '--a=b'])).toBe("git commit -m 'it'\\''s' '' --a=b")
-    expect(argvLine(['A=b', 'x'])).toBe("'A=b' x")
+  test.each([['page', argvLine], ['server', serverArgvLine]])('an argument list is shown as a shell reads it back, in the %s (issue 431)', (_where, line) => {
+    expect(line(['sh', '-c', 'echo hi && rm -rf ./build'])).toBe("sh -c 'echo hi && rm -rf ./build'")
+    expect(line(['git', 'commit', '-m', "it's", '', '--a=b'])).toBe("git commit -m 'it'\\''s' '' --a=b")
+    expect(line(['A=b', 'x'])).toBe("'A=b' x")
     const odd = ['printf', '%s|', '$HOME', '`id`', '*', '~', 'a\\b', '"q"']
-    expect(Bun.spawnSync(['sh', '-c', argvLine(odd)]).stdout.toString()).toBe(`${odd.slice(2).join('|')}|`)
+    expect(Bun.spawnSync(['sh', '-c', line(odd)]).stdout.toString()).toBe(`${odd.slice(2).join('|')}|`)
   })
 
   test('the result keeps the output, not the command line or the prompt', () => {

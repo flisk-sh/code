@@ -281,7 +281,8 @@ export function keepEnds(text, max) {
   return `${text.slice(0, half)}\n[... ${(text.length - 2 * half).toLocaleString('en')} characters cut here ...]\n${text.slice(-half)}`
 }
 
-// An argument list as a shell reads it back: an item with a space or a shell character is quoted.
+// An argument list as a shell reads it back: an item with a space or a shell character is quoted. The server has the same
+// function in packages/core/src/command.ts: this file is a page asset in the packed app, so server code cannot import it.
 export const argvLine = (argv) => argv.map((a, i) => (/^[\w@%+:,./=-]+$/.test(a) && !(i === 0 && String(a).includes('=')) ? String(a) : `'${String(a).replaceAll("'", `'\\''`)}'`)).join(' ')
 
 // Shell code blocks of a reply that are a single line, so each can be offered to the terminal.

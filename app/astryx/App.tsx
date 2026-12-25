@@ -1290,7 +1290,7 @@ export function Details({ agent, factory, onOpen }) {
         {prs.map((pr) => (
           <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
-        {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
+        {open && <Text type="supporting" color="secondary">{git?.error ? 'Git could not list uncommitted files.' : loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
         {open && loose.map((r, i) => (
           <Fragment key={r.key}>

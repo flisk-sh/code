@@ -2779,6 +2779,10 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-panelbar .astryx-tab-indicator { display: none; }
 .fl-tabwrap { position: relative; display: inline-flex; flex: none; align-items: center; padding-right: 22px; border: 1px solid transparent; border-radius: 8px; }
 .fl-tabwrap.is-on { flex: 1 1 104px; min-width: 56px; max-width: max-content; border-color: var(--color-border-emphasized); background: var(--color-background-surface); }
+/* Only the shown tab keeps room for its close button; on the others it appears over the tab's end on hover, so the gaps stay even. */
+.fl-tabwrap:not(.is-on) { padding-right: 0; }
+.fl-tabwrap:not(.is-on) .astryx-tab { padding-inline: 8px; }
+.fl-tabwrap:not(.is-on) .fl-tabx button { background: var(--color-background-surface) !important; }
 .fl-tabwrap .astryx-tab { flex-shrink: 1; min-width: 0; padding-inline: 8px 2px; overflow: hidden; }
 .fl-tabwrap .astryx-tab > span:has(> .fl-tablabel) { flex-shrink: 1; min-width: 0; overflow: hidden; }
 .fl-tablabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

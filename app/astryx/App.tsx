@@ -1279,7 +1279,8 @@ function DocumentView({ doc }) {
           <IconButton label="Copy" variant="ghost" size="sm" icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
         </HStack>
       </HStack>
-      <Markdown>{doc.markdown}</Markdown>
+      {/* The header above already says the title, so the copy's own first heading is not drawn twice. */}
+      <Markdown>{doc.markdown.replace(/^# [^\n]*\n+/, '')}</Markdown>
     </Pane>
   )
 }

@@ -59,7 +59,7 @@ function FileDiff({ agent, path, generation }) {
     }
   }, [path, generation])
   if (!got) return <Spinner size="sm" label="Loading changes" />
-  return got.diff === undefined ? quiet(got.note || 'No text changes to show.') : <DiffView diff={got.diff} path={path} />
+  return got.diff === undefined ? quiet(got.note || 'No text changes to show.') : <VStack gap={1} hAlign="stretch">{got.note ? quiet(got.note) : null}<DiffView diff={got.diff} path={path} /></VStack>
 }
 
 function ChangedFile({ agent, file, isOpen, onOpenChange, generation }) {
@@ -69,8 +69,8 @@ function ChangedFile({ agent, file, isOpen, onOpenChange, generation }) {
   const cut = file.path.lastIndexOf('/') + 1
   return (
     <Collapsible className="fl-step" isOpen={isOpen} onOpenChange={onOpenChange} trigger={
-      <span className="fl-line" title={file.path}>
-        <b className="fl-name">{file.path.slice(cut)}</b>
+      <span className="fl-line" title={file.from ? `${file.from} → ${file.path}` : file.path}>
+        <b className="fl-name">{file.from ? `${file.from.slice(0, cut) === file.path.slice(0, cut) ? file.from.slice(cut) : file.from} → ` : ''}{file.path.slice(cut)}</b>
         <span className="fl-line-text">{file.path.slice(0, cut)}</span>
         <span className="fl-took">
           {file.status}
@@ -139,9 +139,10 @@ export function ChangesView({ agent, open, setOpen, filter, setFilter, asked, se
           {refresh}
         </HStack>
       </HStack>
+      {list.note ? quiet(list.note) : null}
       {asked && !holds(asked) && quiet(`${asked} is not in this list: it is the same as in ${list.base}, or has a name that is never shown.`)}
       {list.files.length === 0 ? (
-        <EmptyState isCompact icon={<Icon icon={CodeBracketSquareIcon} size="md" />} title={list.hidden ? 'No changes to show' : `No changes against ${list.base}`} />
+        <EmptyState isCompact icon={<Icon icon={CodeBracketSquareIcon} size="md" />} title={list.hidden ? 'No changes to show' : list.base === 'HEAD' ? 'Nothing uncommitted' : `No changes against ${list.base}`} />
       ) : (
         <>
           <TextInput label="Filter by file name" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter by file name" startIcon={MagnifyingGlassIcon} hasClear />

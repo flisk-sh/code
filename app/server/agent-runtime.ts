@@ -28,7 +28,7 @@ import { Session, type Message, type PendingApproval, type ToolCall as SessionCa
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
-import { removeWorktree, restoreWorktree, trusted, view, type Worktree } from './worktrees'
+import { missingParts, removeWorktree, restoreWorktree, trusted, view, type Kept, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
@@ -129,6 +129,8 @@ export interface RuntimeOpts {
   allowEnv?: () => readonly string[]
   /** Estimated tokens of history one request may carry, for a pinned provider and model (ADR-174). */
   tokenBudget?: (pin?: Pin) => number
+  /** The gh program. Defaults to `gh`. */
+  gh?: string
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
@@ -543,13 +545,13 @@ export class TaskAgent implements AgentSession {
   }
 
   // Takes this task's worktree away before the task is deleted. Null: nothing left, or the person agreed; else why not.
-  async release(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null> {
+  async release(force: boolean): Promise<Kept | { error: string } | null> {
     if (!this.wt) return null
     // Forks share the folder: only the last task that uses it takes it away.
     for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
     // Only an archived task gives up its folder (ADR-162). A folder that is already gone has nothing to keep.
     if (!this.archived && existsSync(this.wt.path)) return { error: 'Archive this task first. A task that is not archived keeps its worktree, so no work is lost.' }
-    return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
+    return removeWorktree(this.o.root, this.o.dataDir, this.wt, force, this.o.gh)
   }
 
   /** The bytes of a picture this task's messages hold, with its type. Null for anything else. */
@@ -594,10 +596,10 @@ export class TaskAgent implements AgentSession {
   }
 
   // A new task with this transcript up to `upTo`. The model gets what it gets after a restart (words and step lines),
-  // and Claude a session of its own. What came from outside the project came along, so those marks do too.
+  // and Claude a session of its own. The provider and model stay: another one would be sent the whole history. What came from outside the project came along, so those marks do too.
   forkInto(id: string, upTo: number, goal: Goal): TaskAgent {
     const messages = this.session.messages.slice(0, upTo + 1).map((m) => ({ ...m }))
-    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside, ...(this.wt ? { worktree: { ...this.wt, shared: true } } : {}) })
+    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside, pin: this.startedWith, ...(this.wt ? { worktree: { ...this.wt, shared: true } } : {}) })
     copy.taint = this.taint
     copyImages(this.o.dataDir, this.id, id, messages.flatMap((m) => m.pics ?? []))
     copy.keep()
@@ -700,7 +702,9 @@ export class TaskAgent implements AgentSession {
     const wt = this.wt
     if (!wt || this.lost || existsSync(wt.path)) return
     this.noRestore = (await restoreWorktree(this.o.root, wt)) ?? undefined
-    if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
+    if (this.noRestore) return
+    const missing = await missingParts(wt.path)
+    this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}${missing ? `\n${missing}` : ''}` })
   }
 
   // The message after an expired approval card asks that step again (ADR-167). A turn that throws keeps it for the retry.

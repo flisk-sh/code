@@ -11,7 +11,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, newTask as mcpNewTask, whereItWorks as mcpWhere, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -373,7 +373,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     expect((await a.open('empty.txt')).note).toBe('An empty file.')
     expect(await a.open('new.txt')).toEqual({ status: 200, path: 'new.txt', diff: '@@ -0,0 +1,2 @@\n+n1\n+n2\n\\ No newline at end of file' } as any)
     expect((await a.open('notes.txt')).diff).toBe('@@ -0,0 +1,1 @@\n+use [redacted] here')
-    const notes: Record<string, RegExp> = { 'run.sh': /file mode/, turned: /link/, link: /link/, swap: /folder/, 'big.js': /large/, 'long.js': /long/, 'blob.bin': /binary/, 'pem.txt': /private key/ }
+    const notes: Record<string, RegExp> = { 'run.sh': /file mode/, turned: /link/, link: /link/, swap: /folder/, 'big.js': /long/, 'long.js': /long/, 'blob.bin': /binary/, 'pem.txt': /private key/ }
     for (const [path, say] of Object.entries(notes)) {
       const got = await a.open(path)
       expect(got).toEqual({ status: 200, path, note: expect.stringMatching(say) } as any)
@@ -399,6 +399,44 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     const post = await fetch(`${a.p.url}/api/changes`, { method: 'POST', headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url }, body: '{}' })
     expect(post.status).toBe(405)
   }, 60_000) // every request runs git again, and a git start costs tens of milliseconds on macOS
+
+  test('new files are counted alike in Git and Changes, a rename is one row, and large files show a part (ADR-179)', async () => {
+    const repo = temp('git-large-')
+    const git = gitIn(repo)
+    git('init', '-q', '-b', 'main')
+    const row = (i: number) => `line ${i} of the lockfile\n`
+    put(repo, 'lock.txt', Array.from({ length: 20_000 }, (_, i) => row(i)).join(''))
+    put(repo, 'README.md', 'one\ntwo\nthree\nfour\nfive\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    git('checkout', '-qb', 'work')
+    git('mv', 'README.md', 'RENAMED.md')
+    put(repo, 'RENAMED.md', 'one\ntwo\nthree\nfour\nfive\nsix\n')
+    put(repo, 'lock.txt', Array.from({ length: 20_000 }, (_, i) => (i === 7 ? 'changed\n' : row(i))).join(''))
+    put(repo, 'big.txt', 'row\n'.repeat(300_000))
+    put(repo, 'big.bin', new Uint8Array(3_000_000))
+    const a = app(repo)
+    const body = await a.list()
+    expect(body.files.map((f: any) => [f.path, f.from, f.status, f.added, f.deleted])).toEqual([
+      ['RENAMED.md', 'README.md', 'renamed', 1, 0], ['lock.txt', undefined, 'modified', 1, 1], ['big.bin', undefined, 'untracked', null, null], ['big.txt', undefined, 'untracked', 300_000, 0],
+    ])
+    const panel = await (await fetch(`${a.p.url}/api/git`, { headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url } })).json() as any
+    expect(panel.totals).toEqual(body.totals)
+    expect(panel.commitDraft).toContain('- untracked big.txt (+300000 -0)')
+    expect(panel.commitDraft).toContain('- untracked big.bin\n')
+    expect(panel.files.find((f: any) => f.path === 'RENAMED.md')).toMatchObject({ from: 'README.md', status: 'renamed', added: 1, deleted: 0 })
+    expect((await a.open('RENAMED.md')).diff).toContain('rename from README.md')
+    const big = await a.open('big.txt')
+    expect(big.diff!.length).toBeLessThan(200_000)
+    expect(big.note).toBe('The first 100 KB of 1.2 MB. The other 1.1 MB are left out here: open the file in an editor to read them.')
+    expect((await a.open('big.bin')).note).toBe('A binary file of 3.0 MB.')
+    const text = async (path: string) => (await a.get(`?path=${path}&view=text`)).json() as Promise<any>
+    expect((await text('big.bin')).note).toBe('A binary file of 3.0 MB.')
+    expect(await text('lock.txt')).toMatchObject({ diff: expect.stringContaining('+changed'), note: expect.stringContaining('too large to show whole') })
+    // Without a base to compare with it says that committed work is missing (#398).
+    git('branch', '-m', 'main', 'default-x')
+    expect(await a.list()).toMatchObject({ base: 'HEAD', note: expect.stringContaining('already committed is not shown') })
+  }, 60_000)
 
   test('a conflicted file is listed once with its markers, and core.worktree is not followed', async () => {
     const repo = temp('git-conflict-')
@@ -431,7 +469,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
   test('only a repository root with a commit has changes, and the list is cut at 500', async () => {
     const repo = temp('git-changes-')
     const folder = app(repo)
-    expect(await folder.list()).toEqual({ ok: false, reason: expect.stringContaining('Open the repository root') })
+    expect(await folder.list()).toEqual({ ok: false, reason: 'not a git repository' })
     expect((await folder.open('a.txt')).status).toBe(404)
     gitIn(repo)('init', '-q', '-b', 'main')
     expect(await folder.list()).toEqual({ ok: false, reason: 'This repository has no commits yet.' })
@@ -440,6 +478,20 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     gitIn(repo)('add', '-A')
     gitIn(repo)('commit', '-qm', 'init')
     for (let i = 0; i < 501; i++) put(repo, `many/f${i}.txt`, 'x\n')
+    // A package of a monorepo as the project: its own files only, named from its folder (ADR-179, #400).
+    put(repo, 'sub/a.txt', 'a\nb\n')
+    put(repo, 'sub/new.txt', 'x\n')
+    put(repo, 'other/b.txt', 'x\n')
+    const sub = app(join(repo, 'sub'))
+    expect((await sub.list()).files).toEqual([expect.objectContaining({ path: 'a.txt', added: 1 }), expect.objectContaining({ path: 'new.txt', added: 1 })])
+    expect((await sub.open('a.txt')).diff).toContain('+b')
+    expect((await sub.open('new.txt')).diff).toContain('+x')
+    expect((await sub.open('../other/b.txt')).status).toBe(404)
+    const panel = await (await fetch(`${sub.p.url}/api/git`, { headers: { authorization: `Bearer ${sub.p.token}`, origin: sub.p.url } })).json() as any
+    expect(panel.files.map((f: any) => `${f.path} +${f.added} -${f.deleted}`)).toEqual(['a.txt +1 -0', 'new.txt +1 -0'])
+    rmSync(join(repo, 'other'), { recursive: true })
+    rmSync(join(repo, 'sub/new.txt'))
+    put(repo, 'sub/a.txt', 'a\n')
     // No origin: the local main is the base.
     const body = await folder.list()
     expect(body).toMatchObject({ ok: true, base: 'main', branch: 'main', truncated: true, totals: { files: 500, added: 500, deleted: 0 } })
@@ -662,6 +714,13 @@ test('a message or a mode change to a task of an ended Factory run is refused wi
   } finally { e.server.stop(true) }
 })
 
+test('a task made over MCP gets a worktree unless it asks for the folder, and the answer says where it works (ADR-179)', () => {
+  expect(mcpNewTask({ prompt: 'x' })).toMatchObject({ workIn: 'worktree', goal: { text: 'x' } })
+  expect(mcpNewTask({ prompt: 'x', workIn: 'folder' })).toMatchObject({ workIn: 'folder' })
+  expect(() => mcpNewTask({ prompt: 'x', workIn: 'cloud' })).toThrow('workIn must be')
+  expect(mcpWhere({ worktree: { path: '/w/x', branch: 'claude/x' } })).toBe('It works in /w/x on branch claude/x.')
+  expect(mcpWhere({ worktreeError: 'disk full' })).toContain('no worktree was made: disk full')
+})
 describe('the agent key (ADR-153)', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'fcr-api-'))
   const a = start(0, { keyPath, fetch: fakeFetch, dataDir, agentApi: true })

@@ -123,6 +123,10 @@ test('configRefusals flags execution keys and includes, and passes clean config'
   expect(configRefusals('[core]\n\tsshCommand = ssh -o x\n\thooksPath = /tmp\n')).toEqual(['core.sshcommand', 'core.hookspath'])
   expect(configRefusals('[diff "bin"]\n\ttextconv = strings\n\tcommand = x\n')).toEqual(['diff.bin.textconv', 'diff.bin.command'])
   expect(configRefusals('[filter "lfs"]\n\tclean = git-lfs clean\n')).toEqual(['filter.lfs'])
+  // What `git lfs install` writes is named apart; one changed value, one more key or a key on the header's line is not.
+  const lfs = '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n'
+  expect(configRefusals(`${lfs}[core]\n\tbare = false\n`)).toEqual(['filter.lfs (standard)'])
+  for (const odd of [lfs.replace('git-lfs filter-process', 'evil'), `${lfs}\tother = x\n`, lfs.replace('"lfs"]', '"lfs"] clean = evil'), lfs.replace('"lfs"', '"LFS"')]) expect(configRefusals(odd)[0]).toMatch(/^filter\.lfs$/i)
   expect(configRefusals('[include]\n\tpath = ../x\n')).toEqual(['[include]'])
   expect(configRefusals('[includeIf "gitdir:/x/"]\n\tpath = ../y\n')).toEqual(['[includeif]'])
   expect(configRefusals('[core]\n\tbare = false\n[user]\n\tname = t\n[diff]\n\texternal = ok\n')).toEqual([])
@@ -336,6 +340,33 @@ test('git reads a literal bracket path as that one file, not as a pattern', asyn
   const r = await gitRead(dir, { sub: 'diff', flags: ['--merge-base'], revs: ['HEAD'], paths: [':(literal)app/[id]/page.tsx'] })
   expect(r.ok && r.stdout).toContain('app/[id]/page.tsx')
   expect(r.ok && r.stdout).not.toContain('app/i/page.tsx')
+})
+
+test('the standard Git LFS setup can be read and its filter never runs; a folder inside a repository is checked like its root (ADR-179)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'git-lfs-'))
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null' } })
+  g('init', '-q', '-b', 'main')
+  mkdirSync(join(dir, 'apps/web'), { recursive: true })
+  writeFileSync(join(dir, '.gitattributes'), '*.bin filter=lfs\n')
+  writeFileSync(join(dir, 'a.bin'), 'pointer\n')
+  g('add', '.')
+  g('commit', '-qm', 'one')
+  const config = readFileSync(join(dir, '.git/config'), 'utf8')
+  // A git-lfs on the PATH that leaves a mark when it is started.
+  const bin = mkdtempSync(join(tmpdir(), 'git-lfs-bin-'))
+  writeFileSync(join(bin, 'git-lfs'), `#!/bin/sh\ntouch '${join(bin, 'ran')}'\ncat\n`, { mode: 0o755 })
+  writeFileSync(join(dir, '.git/config'), `${config}[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n`)
+  writeFileSync(join(dir, 'a.bin'), 'changed\n')
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  try {
+    expect(await gitRead(dir, { sub: 'status', flags: ['-s'] })).toMatchObject({ ok: true, stdout: ' M a.bin\n' })
+    expect(await gitRead(dir, { sub: 'diff', flags: ['--numstat'] })).toMatchObject({ ok: true })
+    expect(existsSync(join(bin, 'ran'))).toBe(false)
+  } finally { process.env.PATH = path }
+  // Any other filter is refused, from a folder below the root too.
+  writeFileSync(join(dir, '.git/config'), `${config}[filter "x"]\n\tclean = touch /tmp/PWNED\n`)
+  expect(await gitRead(join(dir, 'apps/web'), { sub: 'status' })).toMatchObject({ ok: false, reason: 'refused: repo config sets filter.x' })
 })
 
 test('scanRepo refuses a filter driver set in config.worktree when extensions.worktreeConfig is on (G2)', () => {

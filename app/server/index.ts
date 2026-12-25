@@ -192,6 +192,7 @@ export function start(port = 0, deps: Deps = {}) {
     moreKeyPaths: keyPaths.slice(1),
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
+    gh: deps.gh,
     dataDir,
     approvals: approval,
     skillsDir,

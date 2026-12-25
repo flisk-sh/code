@@ -3,7 +3,7 @@
 // repo-controlled execution, and a refusal when the repo's own config sets an execution key.
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { childEnv } from './env'
 import { isSecretName as isSecretPath, SECRET_DIRS, SECRET_FILES, SECRET_PAIRS } from './path-class'
 import { bin } from './bin'
@@ -20,7 +20,7 @@ const COMMON = ['--no-color', '--stat', '--numstat', '--name-only', '--name-stat
 const SUBS: Record<string, SubSpec> = {
   status: { flags: ['-s', '--short', '-b', '--branch', '--porcelain', '--no-color'], valued: ['--porcelain=', '--untracked-files=', '--ignore-submodules='], revs: false, paths: true },
   log: { flags: [...COMMON, '--oneline', '--graph', '--decorate', '--no-decorate', '--abbrev-commit'], valued: ['--max-count=', '--format=', '--pretty=', '--date='], revs: true, paths: true },
-  diff: { flags: [...COMMON, '--cached', '--staged', '--find-renames', '--merge-base'], valued: ['--unified=', '--abbrev=', '--find-renames='], revs: true, paths: true },
+  diff: { flags: [...COMMON, '--cached', '--staged', '--find-renames', '--merge-base', '-z'], valued: ['--unified=', '--abbrev=', '--find-renames='], revs: true, paths: true },
   show: { flags: [...COMMON, '--oneline', '--abbrev-commit'], valued: ['--format=', '--pretty=', '--unified=', '--abbrev=', '--date='], revs: true, paths: true },
   branch: { flags: ['--show-current', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--list', '--no-color'], valued: [], revs: false, paths: false },
   'rev-parse': { flags: ['--show-toplevel', '--abbrev-ref', '--is-inside-work-tree', '--show-prefix', '--verify', '--short', '--no-color'], valued: [], revs: true, paths: false },
@@ -114,20 +114,32 @@ export function buildArgv(call: ReadCall, secret = isSecretPath): { ok: true; ar
   return { ok: true, argv }
 }
 
+// What `git lfs install` writes, word for word. A section with anything else in it is refused like any other filter.
+const LFS: Record<string, string> = { clean: 'git-lfs clean -- %f', smudge: 'git-lfs smudge -- %f', process: 'git-lfs filter-process', required: 'true' }
+const LFS_STANDARD = 'filter.lfs (standard)'
+// With these the filter is off: reading status and changes never starts it (ADR-179).
+const LFS_OFF = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false']
+
 // Config keys that run code or load files. Returns what was found, empty when clean (G2).
 export function configRefusals(text: string): string[] {
   const out: string[] = []
   let sec = ''
   let sub: string | null = null
+  let lfs = -1 // where the standard Git LFS section now being read stands in `out`
   for (const raw of text.split('\n')) {
     const line = raw.trim()
+    if (lfs >= 0 && line && !/^[[#;]/.test(line)) {
+      const [, key, val] = /^(\w+)\s*=\s*(.*)$/.exec(line) ?? []
+      if (!key || LFS[key.toLowerCase()] !== val) { out[lfs] = 'filter.lfs'; lfs = -1 }
+    }
     const head = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/.exec(line)
     if (head) {
       const [name, ...rest] = head[1].toLowerCase().split('.')
       sec = name
       sub = head[2] ?? (rest.length ? rest.join('.') : null)
       if (sec === 'include' || sec === 'includeif') out.push(`[${sec}]`)
-      if (sec === 'filter') out.push(`filter.${sub ?? ''}`)
+      lfs = line === '[filter "lfs"]' ? out.length : -1
+      if (sec === 'filter') out.push(lfs >= 0 ? LFS_STANDARD : `filter.${sub ?? ''}`)
       continue
     }
     const kv = /^([A-Za-z][\w-]*)\s*(=|$)/.exec(line)
@@ -172,11 +184,21 @@ function worktreeConfigFiles(gitDir: string): string[] {
   return files
 }
 
+/** The folder that holds the repository `dir` is in, itself included, or null. Found without running git. */
+export function repoRoot(dir: string): string | null {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    if (existsSync(join(at, '.git'))) return at
+    if (dirname(at) === at) return null
+  }
+}
+
 // Reads the repo config (refusals) and lists execution-sensitive paths for a card (G2, section 10).
-export function scanRepo(repo: string): Scan {
+export function scanRepo(dir: string): Scan {
   const refuse: string[] = []
   const sensitive: string[] = []
-  if (!existsSync(join(repo, '.git'))) return { refuse, sensitive }
+  // git started in a folder of a repository reads that repository's config, so that is the one to check.
+  const repo = repoRoot(dir)
+  if (repo === null) return { refuse, sensitive }
   const gitDir = commonGitDir(repo)
   if (gitDir === null) return { refuse: ['unresolvable .git pointer'], sensitive }
   const cfg = join(gitDir, 'config')
@@ -220,16 +242,19 @@ export function runGit(cwd: string, argv: string[], timeoutMs: number, env: Reco
   })
 }
 
-// core.hooksPath alone is not a refusal for these calls: GUARD forces it to /dev/null, so no repo hook can run.
+// core.hooksPath alone is not a refusal for these calls: GUARD forces it to /dev/null, so no repo hook can run. Nor is
+// the standard Git LFS filter, which `off` keeps from running.
 function refusals(scan: Scan): string[] {
-  return scan.refuse.filter((r) => r !== 'core.hookspath')
+  return scan.refuse.filter((r) => r !== 'core.hookspath' && r !== LFS_STANDARD)
 }
+const off = (scan: Scan) => (scan.refuse.includes(LFS_STANDARD) ? LFS_OFF : [])
 
 // The name of every tracked file that differs from where the branch left `base`, unlisted ones too, so the page can
 // say how many it left out. Names only, never text, and not reachable from git_read. Null when it cannot be told.
 export async function changedNames(repo: string, base: string): Promise<string[] | null> {
-  if (refusals(scanRepo(repo)).length || !REV.test(base) || base.startsWith('-')) return null
-  const argv = [...GUARD, 'diff', '--no-ext-diff', '--no-textconv', '--merge-base', '--no-renames', '--name-only', '-z', '--end-of-options', base, '--']
+  const scan = scanRepo(repo)
+  if (refusals(scan).length || !REV.test(base) || base.startsWith('-')) return null
+  const argv = [...GUARD, ...off(scan), 'diff', '--no-ext-diff', '--no-textconv', '--merge-base', '--no-renames', '--name-only', '-z', '--end-of-options', base, '--']
   const r = await runGit(repo, argv, 10_000)
   return r.ok ? r.stdout.split('\0').filter(Boolean) : null
 }
@@ -241,6 +266,6 @@ export async function gitRead(repo: string, call: ReadCall, timeoutMs = 10_000):
   if (refused.length) return { ok: false, reason: `refused: repo config sets ${refused.join(', ')}`, sensitive: scan.sensitive }
   const built = buildArgv(call)
   if (!built.ok) return { ok: false, reason: built.reason, sensitive: scan.sensitive }
-  const r = await runGit(repo, built.argv, timeoutMs)
+  const r = await runGit(repo, [...off(scan), ...built.argv], timeoutMs)
   return r.ok ? { ok: true, stdout: r.stdout, sensitive: scan.sensitive } : { ok: false, reason: r.reason, sensitive: scan.sensitive }
 }

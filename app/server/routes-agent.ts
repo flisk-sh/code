@@ -17,7 +17,7 @@ import type { Message, PendingApproval } from '../../packages/core/src/session'
 import { explainInference, type ImagePart } from '../../packages/core/src/provider'
 import { payloadHash } from './approval'
 import type { PullRequest } from './pull-requests'
-import type { Worktree } from './worktrees'
+import type { Kept, Worktree } from './worktrees'
 
 // Same as stripAttachments in app/web/routines.js. Not imported from there: web-files.ts embeds that file as an
 // asset, and `bun build --compile` cannot bundle one file both as code and as a file, so the release build fails.
@@ -74,7 +74,7 @@ export interface AgentSession {
   /** Why the task cannot run in its folder (a lost or gone worktree), or absent. */
   worktreeError?(): string | undefined
   /** Removes that worktree. Null: done or nothing to do. `dirty`: uncommitted files, kept unless forced. */
-  release?(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null>
+  release?(force: boolean): Promise<Kept | { error: string } | null>
 }
 
 export interface GoalOps {
@@ -335,7 +335,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (task.turns > 0 || task.session.busy?.()) return json({ error: 'This task is still working. Press Stop first.', code: 'busy' }, 409)
     // Its worktree goes with it. A folder with uncommitted work stays until the person says to remove it anyway.
     const kept = await task.session.release?.(force)
-    if (kept && 'dirty' in kept) return json({ error: `Its worktree has ${kept.dirty} uncommitted or ignored file${kept.dirty === 1 ? '' : 's'}${kept.ignored ? ` (ignored, not rebuildable: ${kept.ignored.join(', ')})` : ''}. Deleting the task removes them from disk; the branch stays.`, code: 'worktree-dirty', dirty: kept.dirty }, 409)
+    if (kept && 'dirty' in kept) {
+      const files = kept.dirty ? `Its worktree has ${kept.dirty} uncommitted or ignored file${kept.dirty === 1 ? '' : 's'}${kept.ignored ? ` (ignored, not rebuildable: ${kept.ignored.join(', ')})` : ''}. Deleting the task removes them from disk; the branch stays.` : ''
+      const commits = kept.unpushed ? `Its branch ${kept.branch} has ${kept.unpushed} commit${kept.unpushed === 1 ? '' : 's'} that ${kept.unpushed === 1 ? 'is' : 'are'} only on this computer. Deleting the task deletes the folder and keeps the branch, with ${kept.unpushed === 1 ? 'that commit' : 'those commits'}, in the repository.` : ''
+      return json({ error: [files, commits].filter(Boolean).join(' '), code: 'worktree-dirty', dirty: kept.dirty, ...(kept.unpushed ? { unpushed: kept.unpushed } : {}) }, 409)
+    }
     if (kept) return json({ error: kept.error, code: 'worktree-kept' }, 409)
     task.session.remove?.()
     tasks.delete(task.id)

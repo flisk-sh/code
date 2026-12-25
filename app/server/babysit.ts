@@ -84,8 +84,9 @@ reviewThreads(first:50){pageInfo{hasNextPage} nodes{isResolved isOutdated commen
 
 /** The pull request from one `gh api graphql` call, or null when gh failed or the answer is not what was asked. */
 export async function ghView(url: string, gh = 'gh', cwd = process.cwd()): Promise<BabysitPr | null> {
-  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url)
-  const out = m && (await run(gh, ['api', 'graphql', '-f', `query=${QUERY}`, '-f', `o=${m[1]}`, '-f', `n=${m[2]}`, '-F', `p=${m[3]}`], cwd))
+  // Only a pull request of the task gets here, so its host is one that createPullRequests accepted.
+  const m = /^https:\/\/[\w.-]+\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url)
+  const out = m && (await run(gh, ['api', 'graphql', ...(url.startsWith('https://github.com/') ? [] : ['--hostname', new URL(url).host]), '-f', `query=${QUERY}`, '-f', `o=${m[1]}`, '-f', `n=${m[2]}`, '-F', `p=${m[3]}`], cwd))
   try {
     return parseView(JSON.parse(out || 'null'))
   } catch {

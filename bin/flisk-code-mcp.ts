@@ -106,11 +106,18 @@ export const watchDetail = (w: any) => `${watchLine(w)}\nplanned ${(Array.isArra
 
 export const runLines = (r: any) => [`${r.id}  ${r.mode}  ${r.state}  ${r.goal}${r.why ? `  — ${r.why}` : ''}`, ...(r.predicates ?? []).map((p: any) => `  done when (${r.results?.[p.id] ?? 'not checked'}): ${p.argv.join(' ')}`), ...(r.items ?? []).map((i: any) => `  ${i.state}  ${i.title}${i.url ? `  ${i.url}` : ''}`)].join('\n')
 
+/** The body of POST /api/tasks from the tool's arguments. As in the page, a task gets a worktree of its own by default (ADR-179). */
+export function newTask(a: Args): Record<string, unknown> {
+  if (a.workIn !== undefined && a.workIn !== 'worktree' && a.workIn !== 'folder') throw new Error('workIn must be worktree or folder')
+  return { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } }, workIn: a.workIn ?? 'worktree' }
+}
+export const whereItWorks = (t: any) => (t.worktree ? `It works in ${t.worktree.path} on branch ${t.worktree.branch}.` : `It works in the person's own project folder${t.dir ? ` ${t.dir}` : ''}${t.worktreeError ? `, because no worktree was made: ${t.worktreeError}` : ''}.`)
+
 const TOOLS = [
-  { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. Returns the task id at once; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }, run: async (a: Args) => {
-    const t = await call('POST', '/api/tasks', { goal: { text: need(a, 'prompt'), budget: { unit: 'steps', ceiling: 20 } } })
+  { name: 'create_task', description: 'Create a task in Flisk Code and send it the prompt. It runs in Co-pilot: every change waits for the person to approve it there. It works in a git worktree and branch of its own unless workIn is "folder", which is the person\'s own checkout. Returns the task id and the folder; use read_task to follow it.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, workIn: { type: 'string', enum: ['worktree', 'folder'] } }, required: ['prompt'] }, run: async (a: Args) => {
+    const t = await call('POST', '/api/tasks', newTask(a))
     send(t.id, need(a, 'prompt'))
-    return `Created task ${t.id} and sent the prompt. Follow it with read_task.`
+    return `Created task ${t.id} and sent the prompt. ${whereItWorks(t)} Follow it with read_task.`
   } },
   { name: 'send_message', description: 'Send a follow-up message to a Flisk Code task, as the person would type it.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'] }, run: (a: Args) => sendMessage(need(a, 'id'), need(a, 'text')) },
   { name: 'read_task', description: 'Read a Flisk Code task: its state and its messages from index `since` on (default 0). Each message is cut to 2000 characters; full: true shows them whole, with their whole printed output.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, since: { type: 'number' }, full: { type: 'boolean' } }, required: ['id'] }, run: async (a: Args) => {

@@ -1454,6 +1454,20 @@ describe('an expired approval card on the built-in loop (ADR-167)', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('closing while a card is open: the thread names the step that was not run (issue 453)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
+    const s = open(dataDir, async (approve) => { await approve() }, 'pending').openSession('exp4', 'ask', goal())
+    s.append({ role: 'user', content: 'push it' })
+    void s.run().catch(() => {})
+    await Bun.sleep(50)
+    // The process dies here: what is on disk is all the next start has.
+    const back = open(dataDir, async () => {}).restore()[0].session
+    expect(back.messages.at(-1).content).toBe('Interrupted: Flisk Code was closed. This was waiting for your OK and was not run: Bash: git push. Send a message to continue.')
+    s.stop()
+    await Bun.sleep(300)
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
   test('a card expired by Stop is not one the task waits on', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-expired-'))
     const s = open(dataDir, async (approve, stop) => {

@@ -158,6 +158,9 @@ function toolItem(m, i) {
   }
 }
 
+// A task that could not get its own worktree edits the person's checkout: said in the thread, never inside a folded group.
+const NO_WORKTREE = /^WARNING, no worktree was made: /
+
 export function transcriptRows(messages = []) {
   const rows = []
   let steps = null
@@ -178,7 +181,7 @@ export function transcriptRows(messages = []) {
       else agent.steps.push(toolItem(m, i))
       return
     }
-    if (m.role === 'tool') {
+    if (m.role === 'tool' && !NO_WORKTREE.test(text)) {
       if (steps === null) {
         steps = { kind: 'steps', key: `steps-${i}`, items: [] }
         rows.push(steps)
@@ -190,7 +193,7 @@ export function transcriptRows(messages = []) {
     rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
   })
   for (const r of rows) {
-    if (r.role === 'assistant' && SESSION_NOTICE.test(r.text)) r.role = 'notice'
+    if ((r.role === 'assistant' && SESSION_NOTICE.test(r.text)) || (r.role === 'tool' && NO_WORKTREE.test(r.text))) r.role = 'notice'
     if (r.kind === 'steps') r.label = plural(r.items.length, 'step')
   }
   return rows
@@ -270,6 +273,17 @@ export function commandOutput(screen, command) {
   return out.join('\n').trim()
 }
 
+// A long text with its start and its end, and a line that says how much is missing between them: the first error of a
+// build is at the top, its summary at the bottom.
+export function keepEnds(text, max) {
+  if (text.length <= max) return text
+  const half = Math.floor(max / 2)
+  return `${text.slice(0, half)}\n[... ${(text.length - 2 * half).toLocaleString('en')} characters cut here ...]\n${text.slice(-half)}`
+}
+
+// An argument list as a shell reads it back: an item with a space or a shell character is quoted.
+export const argvLine = (argv) => argv.map((a, i) => (/^[\w@%+:,./=-]+$/.test(a) && !(i === 0 && String(a).includes('=')) ? String(a) : `'${String(a).replaceAll("'", `'\\''`)}'`)).join(' ')
+
 // Shell code blocks of a reply that are a single line, so each can be offered to the terminal.
 export function shellLines(markdown = '') {
   return [...String(markdown).matchAll(/^[ \t]*```(?:sh|bash|zsh|shell)[ \t]*\n([\s\S]*?)\n[ \t]*```/gm)].map((m) => m[1].trim()).filter(pasteable)
@@ -293,7 +307,7 @@ export function argsSummary(args = {}) {
   if (typeof a.path === 'string') return a.path
   if (typeof a.url === 'string') return a.url
   if (typeof a.command === 'string') return a.command
-  if (Array.isArray(a.argv)) return a.argv.map(String).join(' ')
+  if (Array.isArray(a.argv)) return argvLine(a.argv)
   let json
   try {
     json = JSON.stringify(a)

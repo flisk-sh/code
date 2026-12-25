@@ -354,12 +354,22 @@ export function useAgent() {
       setFlying([...flights.current])
     }
     flight(true)
+    const sentAt = Date.now()
     try {
       await sendMessage(fetchImpl, id, content, effort, images)
     } catch (err) {
       // A browser gives up on a request that stays quiet for minutes while a long run goes on. If the server says
       // the task is still working, the message was delivered: do not offer to send it again.
-      if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) return
+      if (err?.name !== 'ApiError') {
+        const list = await listTasks(fetchImpl).catch(() => null)
+        if (list?.some((t) => t.id === id && t.canStop)) return
+        // Nothing answers any more. A message the thread already shows was delivered; about any other, nobody knows.
+        if (!list && heldRef.current.id === id && heldRef.current.messages.some((m) => m.role === 'user' && m.at >= sentAt && m.content === content)) {
+          setQueue(hold(queuesRef.current, id))
+          return
+        }
+        if (!list) err.unknown = true
+      }
       // Anything but "busy" is a turn that did not end well: what is queued behind it waits for the person.
       if (err?.code !== 'busy') setQueue(hold(queuesRef.current, id))
       throw err
@@ -403,7 +413,7 @@ export function useAgent() {
         // postToTask tracks that itself.
         onRunning: () => {},
         onDone: refresh,
-        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: { content: text, images } })),
+        onFailed: (text, id, err) => setRetry((r) => ({ ...r, [String(id)]: { content: text, images, unknown: err?.unknown } })),
       })
       })()
     },
@@ -436,7 +446,7 @@ export function useAgent() {
         // the queue, or this task's composer, even if the person has moved to another task meanwhile.
         if (err?.status !== 502) {
           if (queued) setQueue(putBack(queuesRef.current, id, item, true))
-          else setRetry((r) => ({ ...r, [id]: item }))
+          else setRetry((r) => ({ ...r, [id]: { ...item, unknown: err?.unknown } }))
         }
         return false
       }
@@ -627,7 +637,8 @@ export function useAgent() {
     () => (lost ? [] : tasks.filter((t) => t.working && String(t.id) !== activeId).map((t) => ({ id: String(t.id), title: t.title || 'Untitled task', canStop: t.canStop === true, waiting: t.waiting === true }))),
     [tasks, activeId, lost],
   )
-  const approvals = useMemo(() => approvalCards(here ? pending : NONE, Date.now()), [here, pending, clock])
+  // With the server gone, nobody can answer a request any more.
+  const approvals = useMemo(() => approvalCards(here && !lost ? pending : NONE, Date.now()), [here, lost, pending, clock])
   const changesCard = useMemo(() => changeSummaryCard(here ? changes : null), [here, changes])
   const goal = useMemo(() => {
     // The goal's own token count is never set; the task's reported usage is the real number (ADR-145).

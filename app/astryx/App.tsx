@@ -114,7 +114,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, putFile, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -774,34 +774,39 @@ const focusBox = () => requestAnimationFrame(() => {
     sel?.addRange(r)
   } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
 })
-function usePrettify({ value, setValue, disabled }) {
-  const latest = useRef(value)
-  latest.current = value
-  const improved = useRef('')
-  const [status, setStatus] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [canUndo, setCanUndo] = useState(false)
-  const pretty = useRef(null)
-  if (!pretty.current) {
-    pretty.current = createPrettify({
+// Every draft (`at`) has its own rewrite, undo and status line, so a switch of task in between touches no other draft.
+function usePrettify({ at, textOf, setValue, disabled }) {
+  const [, draw] = useState(0)
+  const now = useRef({})
+  now.current = { at, textOf }
+  const slots = useRef({})
+  const slotOf = (key) => (slots.current[key] ??= (() => {
+    const s = { status: '', busy: false, canUndo: false, improved: '' }
+    const set = (patch) => { Object.assign(s, patch); draw((n) => n + 1) }
+    const focus = () => { if (now.current.at === key) focusBox() }
+    s.pretty = createPrettify({
       box: {
-        get value() { return latest.current },
-        set value(v) { improved.current = v; latest.current = v; setValue(v) },
-        focus: focusBox,
+        get value() { return now.current.textOf(key) },
+        set value(v) { s.improved = v; setValue(v, key) },
+        focus,
       },
       enhance: (text) => enhancePrompt(keyFetch, text),
-      onStatus: (msg) => setStatus(msg),
-      onBusy: (on) => { setBusy(on); if (!on) focusBox() },
-      onUndoChange: setCanUndo,
+      onStatus: (status) => set({ status }),
+      onBusy: (busy) => { set({ busy }); if (!busy) focus() },
+      onUndoChange: (canUndo) => set({ canUndo }),
     })
-  }
-  const run = () => { if (!disabled) pretty.current.run().then(() => focusBox()) }
-  const undo = () => pretty.current.undo()
-  const forget = () => pretty.current.forget()
-  // Any other text in the box (typed, or another task's draft) ends the undo, which would overwrite it.
-  useEffect(() => { if (canUndo && value !== improved.current) forget() }, [value, canUndo])
+    return s
+  })())
+  const slot = slotOf(at)
+  const { status, busy, canUndo } = slot
+  const value = textOf(at)
+  const run = () => { if (!disabled) void slot.pretty.run() }
+  const undo = () => slot.pretty.undo()
+  const forget = () => slot.pretty.forget()
+  // Any other text in the box ends the undo, which would overwrite it.
+  useEffect(() => { if (canUndo && value !== slot.improved) forget() }, [value, canUndo, at])
   const keys = useRef({ run, undo })
-  keys.current = { run, undo }
+  keys.current = { run, undo, undoes: canUndo && value === slot.improved }
   useEffect(() => {
     const onKey = (e) => {
       const el = document.querySelector(COMPOSER_BOX)
@@ -810,7 +815,7 @@ function usePrettify({ value, setValue, disabled }) {
       if (e.ctrlKey && !e.metaKey && !e.altKey && k === 'p') {
         e.preventDefault()
         keys.current.run()
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && k === 'z' && pretty.current.canUndo() && latest.current === improved.current) {
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && k === 'z' && keys.current.undoes) {
         e.preventDefault()
         keys.current.undo()
       }
@@ -821,7 +826,7 @@ function usePrettify({ value, setValue, disabled }) {
   return { status, busy, canUndo, run, undo, forget }
 }
 
-function Composer({ agent, babysit, factory, value, setValue, files, setFiles, lostImages, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
+function Composer({ agent, babysit, factory, value, textOf, setValue, files, setFiles, lostImages, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
@@ -844,8 +849,11 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
     else if (act === 'clear') { setValue(''); setFilled(null) }
     else { setValue(e.key); setFilled(null) }
   }
-  const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
-  const [refused, setRefused] = useState([])
+  const prettify = usePrettify({ at: draftKey(agent.activeId), textOf, setValue, disabled: agent.demo || agent.lost })
+  // Why files were refused, and the draft it is about: another task does not show it.
+  const [refusal, setRefusal] = useState({ at: '', why: [] })
+  const refused = refusal.at === draftKey(agent.activeId) ? refusal.why : []
+  const setRefused = (why, at = draftKey(agent.activeId)) => setRefusal({ at, why })
   const [openModel, setOpenModel] = useState(0)
   const toggleSkills = useRef(null)
   const picker = useRef(null)
@@ -897,15 +905,15 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   const attach = async (picked) => {
     const at = draftKey(agent.activeId)
     const got = await addFiles(files, picked)
-    setFiles(got.files, at)
-    setRefused(got.refused)
+    // Added to what is attached by now: another paste may have ended first.
+    setFiles((all) => got.files.filter((f) => !files.includes(f)).reduce(putFile, all), at)
+    setRefused(got.refused, at)
   }
   // Why a file was refused ("at most 4 images") is said until the attachments change, and only in its own task.
   const detach = (gone) => {
     setFiles((all) => all.filter((x) => !gone(x)))
     setRefused([])
   }
-  useEffect(() => setRefused([]), [agent.activeId])
   // The size gate (attach.ts): a paste, a drop or a key that would take the message past MESSAGE_LIMIT is refused with a
   // note, so the box never grows into a megabyte that every keystroke has to re-read.
   const sizeNow = useRef(() => 0)
@@ -941,7 +949,8 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
     if (lost === undefined) return
     const back = takeBack(lost.content, lost.images)
     setValue((v) => mergeDraft(v, back.text))
-    if (back.files.length) setFiles((all) => [...all.filter((f) => !back.files.some((b) => b.name === f.name)), ...back.files])
+    if (back.files.length) setFiles((all) => back.files.reduce(putFile, all))
+    if (lost.unknown) toast({ body: 'Flisk Code stopped answering, so it is not known whether this message arrived. Look in the thread before you send it again.', type: 'error', uniqueID: 'unknown' })
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (
@@ -1859,24 +1868,39 @@ export function App() {
   useOfferParallel(agent, panel.add)
   // The shell lives in its own origin's frame (ADR-127). It stays mounted across tabs once opened, so it keeps running.
   const shell = useRef(null)
-  const pending = useRef('')
+  const pending = useRef(null)
+  // The folder this task works in: a line typed for it must not run in another checkout.
+  const folder = agent.active?.dir
   const [shellUsed, setShellUsed] = useState(false)
   useEffect(() => { if (view === 'terminal') setShellUsed(true) }, [view])
-  const post = (text) => shell.current?.contentWindow?.postMessage({ type: 'terminal-paste', text }, agent.status.terminal)
+  const post = (message) => shell.current?.contentWindow?.postMessage(message, agent.status.terminal)
+  // `from` comes back with the result, so the result goes to the draft of the task that pasted the command.
   const paste = (text) => {
-    if (shell.current?.dataset.ready) post(text)
-    else pending.current = text
+    if (agent.active?.worktree?.missing) return toast({ body: "Not pasted: this task's worktree folder is gone, so the command would run in another checkout.", type: 'error', uniqueID: 'terminal' })
+    const message = { type: 'terminal-paste', text, folder, from: draftAt }
+    if (shell.current?.dataset.ready) post(message)
+    else pending.current = message
     openPanel('terminal')
   }
+  const tellFolder = useRef(null)
+  tellFolder.current = () => { if (shell.current?.dataset.ready) post({ type: 'terminal-folder', folder }) }
+  useEffect(() => tellFolder.current(), [folder])
+  const taskThere = useRef(null)
+  taskThere.current = (at) => at === draftKey(null) || agent.rawTasks.some((t) => draftKey(t.id) === at)
   useEffect(() => {
     const onReady = (e) => {
       if (e.origin !== agent.status.terminal || e.source !== shell.current?.contentWindow) return
       // A finished command comes back as a draft. Nothing reaches the model until the person sends it.
-      if (e.data?.type === 'terminal-result') return setValue((v) => mergeDraft(v, `I ran \`${String(e.data.command)}\` in the terminal. Output:\n\n\`\`\`\n${String(e.data.output) || '(no output)'}\n\`\`\``))
+      if (e.data?.type === 'terminal-result') {
+        const at = String(e.data.from)
+        if (!taskThere.current(at)) return toast({ body: 'The task that pasted this command is gone, so its output was not kept.', uniqueID: 'terminal' })
+        return setValue((v) => mergeDraft(v, `I ran \`${String(e.data.command)}\` in the terminal. Output:\n\n\`\`\`\n${String(e.data.output) || '(no output)'}\n\`\`\``), at)
+      }
       if (e.data?.type !== 'terminal-ready') return
       shell.current.dataset.ready = '1'
       if (pending.current) post(pending.current)
-      pending.current = ''
+      else tellFolder.current()
+      pending.current = null
     }
     window.addEventListener('message', onReady)
     return () => window.removeEventListener('message', onReady)
@@ -1983,8 +2007,10 @@ export function App() {
 
   return (
     <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} />}>
-      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
-      <HStack onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
+      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : null}
+      {/* Behind a page the thread stays mounted once the shell was opened: its frame leaving the page would end the shell. */}
+      {(!page || shellUsed) && (
+      <HStack key="main" onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%', ...(page ? { display: 'none' } : {}) }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Announcer agent={agent} />
         <Toolbar
@@ -2023,7 +2049,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

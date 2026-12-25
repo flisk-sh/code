@@ -131,6 +131,7 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
   font-size: 13px;
   line-height: 1.5;
 }
+.fl-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fl-assistant-text {
   padding: 0 !important;
   background: transparent !important;

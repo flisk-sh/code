@@ -4,6 +4,7 @@
 import { Meter, type Ceilings, type TurnUse } from './task-usage'
 import type { Tokens } from './usage'
 import { commandLine } from '../../packages/core/src/task-git'
+import { argvLine } from '../web/model.js'
 import { fromRemote, loadSkills } from './skills'
 import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
 import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type Outcome } from './threads'
@@ -54,7 +55,7 @@ const same = (a: Turn | undefined, b: Turn): boolean => a?.role === 'user' && JS
 
 function targetOf(args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>
-  return commandLine(String(Array.isArray(a.argv) ? a.argv.join(' ') : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))))
+  return commandLine(String(Array.isArray(a.argv) ? argvLine(a.argv) : (a.argv ?? a.path ?? a.pattern ?? a.url ?? a.q ?? a.near ?? a.name ?? a.from ?? (Array.isArray(a.args) ? a.args.join(' ') : (a.args ?? '')))))
 }
 
 // The transcript says what each call did, in the same words for every model. The model history keeps the raw result.
@@ -232,6 +233,8 @@ export class TaskAgent implements AgentSession {
   private readonly undonePaths = new Set<string>()
   /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
   private unasked?: string
+  /** Steps whose approval card is open now, saved so that a restart can name them. */
+  private asking: string[] = []
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
@@ -378,7 +381,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, ...(this.failure ? { failure: this.failure } : {}), outside: this.outside, mode: this.session.mode === 'autopilot' ? 'autopilot' : 'ask', ...this.meter.saved(), ...(this.outcome ? { outcome: { ...this.outcome, note: clean(this.outcome.note) } } : {}), ...(this.unasked ? { unasked: this.unasked } : {}), ...(this.asking.length ? { asking: this.asking } : {}), ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -1002,6 +1005,8 @@ export class TaskAgent implements AgentSession {
     const drop = () => this.o.approvals.cancel?.(approvalId)
     gone?.addEventListener('abort', drop, { once: true })
     if (gone?.aborted) drop()
+    this.asking.push(step)
+    this.keep()
     try {
       for (;;) {
         const st = this.o.approvals.status(approvalId)
@@ -1024,6 +1029,8 @@ export class TaskAgent implements AgentSession {
     } finally {
       gone?.removeEventListener('abort', drop)
       this.cards.delete(approvalId)
+      this.asking.splice(this.asking.indexOf(step), 1)
+      this.keep()
     }
   }
 }

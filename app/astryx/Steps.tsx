@@ -12,7 +12,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { Timer } from '@astryxdesign/core/Timer'
 import { useClipboard } from '@astryxdesign/core/hooks'
-import { CheckIcon, ChevronRightIcon, ClipboardDocumentIcon, CommandLineIcon, MinusIcon, XMarkIcon } from '@heroicons/react/24/outline'
+import { CheckIcon, ChevronRightIcon, ClipboardDocumentIcon, ClockIcon, CommandLineIcon, MinusIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { agentState, attention, duration, endedOf, commandFailure, groupLine, marks, waitingLine, pasteable, planNow, plural, stepGroups, toolCalls } from '../web/model.js'
 
 const SHORT = 8
@@ -31,7 +31,7 @@ const Line = ({ verb, text, call }) => (
 
 // One look for the state of a subagent or command, here and in the Background tasks panel.
 export const DOT = { running: 'accent', done: 'success', failed: 'error', 'no-result': 'neutral' }
-const MARKS = { done: [CheckIcon, 'success', 'Done'], failed: [XMarkIcon, 'error', 'Failed'], 'no-result': [MinusIcon, 'secondary', 'No result'], 'timed-out': [MinusIcon, 'warning', 'Timed out'], interrupted: [MinusIcon, 'warning', 'Interrupted'] }
+const MARKS = { waiting: [ClockIcon, 'secondary', 'Waiting for approval'], done: [CheckIcon, 'success', 'Done'], failed: [XMarkIcon, 'error', 'Failed'], 'no-result': [MinusIcon, 'secondary', 'No result'], 'timed-out': [MinusIcon, 'warning', 'Timed out'], interrupted: [MinusIcon, 'warning', 'Interrupted'] }
 // Every state icon sits in one 16px slot, centred, so the spinner (drawn smaller) lines up with the tick and the circle.
 export function Mark({ state }) {
   if (state === 'running') return <span className="fl-slot"><Spinner size="sm" label="Running" isLabelHidden /></span>
@@ -216,7 +216,7 @@ export function Steps({ parts, busy, alive, stepOf, plan, ask, card = null, run,
   return (
     <Collapsible className="fl-step fl-group" defaultIsOpen={false} trigger={
       <span className="fl-line">
-        {running && <Mark state="running" />}
+        {ask && card ? <Mark state="waiting" /> : running && <Mark state="running" />}
         <span className="fl-label">{ask && card ? waitingLine(card) : groupLine(flat, 2, running)}</span>
         <Marks list={marks(attention(flat, { ask, alive }))} />
       </span>

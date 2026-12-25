@@ -34,6 +34,7 @@ export function toTask(summary) {
     // A failed turn is stopped whatever the goal says: a failed first turn puts the goal back to idle (ADR-160).
     state: summary?.working === false && summary.failure ? 'stopped' : summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
     ...(typeof summary?.failure === 'string' && summary.failure ? { failure: summary.failure } : {}),
+    ...(typeof summary?.dir === 'string' ? { dir: summary.dir } : {}),
     ...(typeof summary?.asked === 'string' && summary.asked ? { asked: summary.asked } : {}),
     ...(['done', 'not done', 'needs owner'].includes(summary?.outcome?.state) && typeof summary.outcome.note === 'string' ? { outcome: summary.outcome } : {}),
     ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
@@ -223,10 +224,11 @@ export function lostServer(err) {
 }
 
 // A launch link opened in a tab that is already open only changes the fragment, which does not reload the page:
-// take the new key and reload, so a banner and failing requests from the old one do not stay.
+// take the new key and reload, so a banner and failing requests from the old one do not stay. Any other fragment is a
+// place on the page ("Skip to content"), and a reload there would lose what the person typed.
 export function reloadOnLaunchLink(win, exchange) {
   win.addEventListener('hashchange', async () => {
-    if (win.location.hash.length <= 1) return
+    if (!/^#[0-9a-f]{32,}$/i.test(win.location.hash)) return
     await exchange()
     win.location.reload()
   })

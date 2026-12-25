@@ -206,7 +206,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef }) {
   // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
   const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
@@ -243,7 +243,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     const pin = !on.every((t) => t.pinned)
     const change = async (patch) => {
       setPicked([])
-      for (const t of on) await agent.update(t.id, patch)
+      for (const t of on) await onUpdate(t.id, patch)
     }
     return [
       ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }, { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => onConvert(task) }]),
@@ -1326,12 +1326,12 @@ export function Details({ agent, factory, onOpen }) {
 // The longest name the server takes (MAX_TITLE_CHARS in routes-agent.ts).
 const TITLE_LIMIT = 200
 
-function RenameDialog({ agent, task, onClose }) {
+function RenameDialog({ onUpdate, task, onClose }) {
   const [text, setText] = useState('')
   useEffect(() => setText(task?.title ?? ''), [task?.id])
   const save = () => {
     if (text.trim() === '') return
-    agent.update(task.id, { title: text.trim() })
+    onUpdate(task.id, { title: text.trim() })
     onClose()
   }
   return (
@@ -1772,6 +1772,14 @@ export function App() {
         agent.undoAll()
       },
     })
+  // The thread shows why an action on a task failed. A page in its place (Usage, Scheduled) does not, so a toast says it.
+  const sayFailed = (failed) => { if (failed && page) toast({ body: failed, type: 'error', uniqueID: 'task' }) }
+  const updateTask = async (id, patch) => sayFailed(await agent.update(id, patch))
+  const removeTasks = async (ids, force) => {
+    const { held, failed } = await agent.remove(ids, force)
+    sayFailed(failed)
+    return held
+  }
   const deleteTasks = (list) =>
     confirm.show({
       title: list.length > 1 ? `Delete ${list.length} tasks?` : `Delete "${list[0].title}"?`,
@@ -1780,8 +1788,8 @@ export function App() {
       onAction: async () => {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
-        const held = await agent.remove(list.map((t) => t.id))
-        if (held?.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); agent.remove(held.map((h) => h.id), true) } })
+        const held = await removeTasks(list.map((t) => t.id))
+        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); removeTasks(held.map((h) => h.id), true) } })
       },
     })
   const deleteRoutine = (r) =>
@@ -1839,7 +1847,7 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
@@ -1921,7 +1929,7 @@ export function App() {
           return failed
         }}
       />
-      <RenameDialog agent={agent} task={renaming} onClose={() => setRenaming(null)} />
+      <RenameDialog onUpdate={updateTask} task={renaming} onClose={() => setRenaming(null)} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
   )

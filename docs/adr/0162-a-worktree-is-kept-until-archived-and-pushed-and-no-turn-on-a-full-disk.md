@@ -1,6 +1,6 @@
 # ADR-162: A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-146 (lifecycle), ADR-160 (stopped reasons).
 

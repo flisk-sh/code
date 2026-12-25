@@ -1,6 +1,6 @@
 # ADR-105: Approval UI on a second loopback origin with its own secret
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

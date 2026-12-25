@@ -1,6 +1,6 @@
 # ADR-160: A turn that failed for the machine is "stopped", not "idle", and a gone worktree folder comes back
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-146 (a folder that is gone), ADR-135 (reopening the session after an allowed folder).
 

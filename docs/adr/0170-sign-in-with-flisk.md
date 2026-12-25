@@ -1,6 +1,6 @@
 # ADR-170: "Sign in with Flisk" gets the key
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-25
 **Extends:** ADR-106 (paste-key in a 0600 file), ADR-109 (login model)
 

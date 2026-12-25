@@ -487,7 +487,13 @@ export const readsTitle = (check: string): boolean => /\btitle\b|semantic[-_ ]?(
 
 /** Factory's text put under the headings of the repository's template. The summary goes under the first heading that fits; a heading Factory has nothing for says so. */
 export function fillTemplate(template: string, body: string, checks: string): string {
-  const text = template.replace(/<!--[\s\S]*?-->/g, '').trim()
+  // Until none is left: taking one comment out can join the halves of another. One never closed hides the rest, as on GitHub.
+  let text = template
+  for (let before = ''; before !== text;) {
+    before = text
+    text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  }
+  text = text.trim()
   const parts = text.split(/^(?=#{1,4} )/m).filter((p) => p.trim())
   const heads = parts.filter((p) => /^#{1,4} /.test(p))
   if (!heads.length) return `${body}${text ? `\n\n${text}` : ''}`

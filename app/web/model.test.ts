@@ -71,7 +71,24 @@ describe('transcriptRows', () => {
   test('a task without its own worktree says so outside the folded steps (issue 402)', () => {
     const rows = transcriptRows([{ role: 'tool', content: 'WARNING, no worktree was made: disk full. This task works in the SHARED project folder.' }, { role: 'user', content: 'go' }, { role: 'tool', content: 'Read a.ts' }])
     expect(rows.map((r) => [r.kind, r.role])).toEqual([['message', 'notice'], ['message', 'user'], ['steps', undefined]])
-    expect(turns(rows)[0].work).toHaveLength(1)
+    // The person's message comes first, and what the app says about the folder goes under it.
+    expect(turns(rows)).toMatchObject([{ ask: { text: 'go' }, work: [{ role: 'notice' }, { kind: 'steps' }] }])
+  })
+  test('where a new task works is a notice under the first message, also in a thread saved before it was marked (issue 434)', () => {
+    const line = 'Worktree fix-ab12cd: branch claude/fix-ab12cd, cut from main. Folder: /x'
+    for (const mark of [{}, { notice: true }]) {
+      const [first, ...rest] = turns(transcriptRows([{ role: 'tool', content: line, ...mark }, { role: 'user', content: 'go' }, { role: 'assistant', content: 'ok' }]))
+      expect(rest).toEqual([])
+      expect(first).toMatchObject({ ask: { text: 'go' }, work: [{ role: 'notice', text: line }], answer: [{ text: 'ok' }] })
+    }
+  })
+  test('time a card waited for the person is not time worked (issue 441)', () => {
+    const [turn] = turns(transcriptRows([{ role: 'user', content: 'go', at: 1000 }, { role: 'tool', content: 'Ran ls', at: 500_000, waited: 480_000 }, { role: 'assistant', content: 'ok', at: 507_000, waited: 1000 }]))
+    expect(turn).toMatchObject({ ms: 25_000, waited: 481_000 })
+  })
+  test('a folder listing and a git read are not called searches (issue 437)', () => {
+    expect(['Listed .', 'Listed src', 'Explored TODO', 'Git read log'].map((text) => say(toolCalls([{ key: 'k', text }])[0]))).toEqual(['listed the project folder', 'listed src', 'searched for TODO', 'read git log'])
+    expect(stepGroups(toolCalls(['Read a.ts', 'Listed .', 'Explored x', 'Git read log'].map((text, i) => ({ key: String(i), text }))))[0].summary).toBe('1 file, 1 folder, 1 git read, 1 search')
   })
   test('groups consecutive tool messages into one steps row', () => {
     const rows = transcriptRows([

@@ -635,8 +635,6 @@ nav[aria-label="Settings sections"] { width: 100% !important; padding-top: 0; }
 
 .fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
 
-/* "Plan goal" is never cut to "Pla…": it keeps its width and the groups beside it give way. */
-.fl-plan-goal { flex: none !important; }
 /* While a card waits, the native card sits over the rows of the queue: only its heading (with the count) stays, the rows come back with the decision. */
 body:has(.s20-approval-room) .fl-queue [role="list"] { display: none; }
 /* Form dialogs: the title lines up with the fields below it (the header had its own 16px on top of the dialog's). */

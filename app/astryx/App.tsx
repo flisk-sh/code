@@ -1857,7 +1857,7 @@ export function App() {
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), branch: branchLabel(agent) }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
           endContent={

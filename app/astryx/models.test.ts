@@ -313,6 +313,10 @@ test('task header folds Report a bug, Open in, folder, branch away in that order
   expect([680, 650, 600, 560, 520, 400].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
   const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
   expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
+  // Folded away, the folder of a task still opens; a project folder has nothing to open.
+  const openFolder = () => {}
+  expect(topbarItems(4, { folder: 'wt', openFolder, branch: 'main' })[2]).toEqual({ label: 'Folder: wt', onClick: openFolder, isDisabled: false })
+  expect(topbarItems(4, { folder: 'proj', openFolder: null, branch: 'main' })[2]?.isDisabled).toBe(true)
 })
 
 test('the branch and folder names are the same on the chip, in the ... menu and under Environment', async () => {

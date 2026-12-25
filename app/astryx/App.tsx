@@ -1357,7 +1357,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
   const [catalog, setCatalog] = useState(null)
-  const [loadingModels, setLoadingModels] = useState(false)
+  const [loadingModels, setLoadingModels] = useState('') // the provider whose list is on its way
+  const [listFailed, setListFailed] = useState({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const current = providers.find((p) => p.id === tab) ?? providers[0]
@@ -1367,23 +1368,19 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (tab === 'flisk' && !DEMO) {
-      if (catalog === null) {
-        setLoadingModels(true)
-        call(keyFetch, '/api/catalog')
-          .then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : []))
-          .catch(() => setCatalog([]))
-          .finally(() => setLoadingModels(false))
-      }
-      return
-    }
-    if (!(current?.hasKey || current?.agent) || current?.off || DEMO) return
-    if (models[tab]) return
-    setLoadingModels(true)
-    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
-      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
-      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
-      .finally(() => setLoadingModels(false))
+    const flisk = tab === 'flisk'
+    if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
+    setLoadingModels(tab)
+    // A list that did not load is not kept, so coming back to the provider asks again.
+    call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
+      .catch(() => null)
+      .then((r) => {
+        const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
+        setListFailed((f) => ({ ...f, [tab]: !list }))
+        if (list && flisk) setCatalog(list)
+        else if (list) setModels((m) => ({ ...m, [tab]: list }))
+        setLoadingModels((now) => (now === tab ? '' : now))
+      })
   }, [tab])
 
   const save = async () => {
@@ -1454,10 +1451,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>
+      {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
         {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={removeKey} />}

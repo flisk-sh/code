@@ -51,6 +51,12 @@ export function overLimit(size: number, replaced: number, added: number): string
   return `That would make the message ${next.toLocaleString('en')} characters. One message holds ${MESSAGE_LIMIT.toLocaleString('en')}: paste a shorter part, or send it in pieces.`
 }
 
+/** A message that did not get through, back as a draft: its images attached again, not only named in the text. */
+export function takeBack(content: string, images: readonly PastedImage[] = []): Draft {
+  const text = images.reduce((t, i) => t.replace(`\n\nAttached image: ${i.name}`, ''), content)
+  return { text, files: images.map((image) => ({ name: image.name, image })) }
+}
+
 /** The images among the attachments, in the shape the message route takes. */
 export const imagesOf = (files: readonly Attached[]): PastedImage[] => files.filter(isImage).map((f) => f.image)
 

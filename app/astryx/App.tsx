@@ -114,7 +114,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -930,7 +930,9 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   useEffect(() => {
     const lost = agent.activeId == null ? undefined : agent.retry[agent.activeId]
     if (lost === undefined) return
-    setValue((v) => mergeDraft(v, lost))
+    const back = takeBack(lost.content, lost.images)
+    setValue((v) => mergeDraft(v, back.text))
+    if (back.files.length) setFiles((all) => [...all.filter((f) => !back.files.some((b) => b.name === f.name)), ...back.files])
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (

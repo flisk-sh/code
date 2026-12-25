@@ -383,7 +383,7 @@ export function useAgent() {
         // postToTask tracks that itself.
         onRunning: () => {},
         onDone: refresh,
-        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
+        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: { content: text, images } })),
       })
       })()
     },
@@ -416,7 +416,7 @@ export function useAgent() {
         // the queue, or this task's composer, even if the person has moved to another task meanwhile.
         if (err?.status !== 502) {
           if (queued) setQueue(putBack(queuesRef.current, id, item, true))
-          else setRetry((r) => ({ ...r, [id]: item.content }))
+          else setRetry((r) => ({ ...r, [id]: item }))
         }
         return false
       }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
 import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
-import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -577,4 +577,13 @@ test('a landing card keeps the words already typed, and another card only swaps 
   expect(withSuggestion('', prompts[0]!, prompts)).toBe('Fix the bug in: ')
   expect(withSuggestion('the login page', prompts[0]!, prompts)).toBe('Fix the bug in: the login page')
   expect(withSuggestion('Fix the bug in: the login page', prompts[1]!, prompts)).toBe('Write tests for: the login page')
+})
+
+test('a message that did not get through comes back with its images attached, not only named', () => {
+  const image = { name: 'a.png', mediaType: 'image/png', base64: 'AA==' }
+  const sent = withFiles('look at this', [{ name: 'n.txt', text: 'hi' }, { name: 'a.png', image }])
+  const back = takeBack(sent, [image])
+  expect(back.files).toEqual([{ name: 'a.png', image }])
+  expect(back.text).toBe('look at this\n\nAttached file: n.txt\n```\nhi\n```')
+  expect(takeBack('plain')).toEqual({ text: 'plain', files: [] })
 })

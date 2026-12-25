@@ -88,6 +88,8 @@ jobs:
     if: needs.lint.outputs.mac == 'true'
     # Intel: GitHub twice had no free Apple-chip Mac for this job. The release has both chips in it either way (mac/build.sh).
     runs-on: macos-15-intel
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Ratchet: the native shell must still compile.
@@ -131,6 +133,24 @@ jobs:
         with:
           name: Flisk-Code-macOS-${{ steps.release.outputs.version }}
           path: mac/build/Flisk-Code-macOS.zip
+  # Main's zip goes into a draft release, which only people who can write here see. A person checks and publishes it (mac/README.md).
+  draft-release:
+    needs: [mac, test]
+    if: github.ref == 'refs/heads/main' && needs.mac.outputs.version
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.mac.outputs.version }}
+    steps:
+      - run: |
+          case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" in
+            false) exit 0 ;; # published while this ran
+            true) gh release delete "v$VERSION" --yes ;; # an older commit's draft
+          esac
+          gh run download "$GITHUB_RUN_ID" --name "Flisk-Code-macOS-$VERSION"
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Flisk Code $VERSION" --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" Flisk-Code-macOS.zip
   # code.flisk.si (website/) deploys itself after a merge to main, once lint and test are green on that commit, and only
   # when website/ changed. The same pattern as the other flisk-sh sites: the "production" environment holds
   # CLOUDFLARE_API_TOKEN, made and replaced by the rotator (flisk-sh/secrets, target code-site); CLOUDFLARE_ACCOUNT_ID is an

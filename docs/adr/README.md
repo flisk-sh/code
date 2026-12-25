@@ -1,6 +1,6 @@
-# ADR index: ADR-0101 to ADR-0169
+# ADR index: ADR-0101 to ADR-0181
 
-Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-12. The ADR files themselves are not edited by this index.
+Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-25. The ADR files themselves are not edited by this index.
 
 | ADR | Title | Status | File |
 |---|---|---|---|
@@ -74,3 +74,14 @@ Index of the Flisk Code decision records. Status is derived from each ADR file. 
 | 0168 | A chat task can ask with options: an `ask` block at the end of a message becomes a card | Proposed | [0168-chat-ask-block-becomes-a-question-card.md](0168-chat-ask-block-becomes-a-question-card.md) |
 | 0169 | The production line cap goes from 19500 to 21000 | Accepted by the owner | [0169-prod-loc-cap-21000.md](0169-prod-loc-cap-21000.md) |
 | 0170 | "Sign in with Flisk" gets the key, so nobody has to paste one | Proposed | [0170-sign-in-with-flisk.md](0170-sign-in-with-flisk.md) |
+| 0171 | The production line cap goes from 21000 to 24000 | Proposed | [0171-prod-loc-cap-24000.md](0171-prod-loc-cap-24000.md) |
+| 0172 | A damaged state file is set aside, never overwritten, and a lock names its owner | Proposed | [0172-damaged-and-shared-state-files.md](0172-damaged-and-shared-state-files.md) |
+| 0173 | One list says which paths are secret, and which run code or guard access | Proposed | [0173-one-list-of-sensitive-paths.md](0173-one-list-of-sensitive-paths.md) |
+| 0174 | The model gets the history its context allows, and a turn never ends without saying why | Proposed | [0174-a-model-turn-says-what-happened.md](0174-a-model-turn-says-what-happened.md) |
+| 0175 | Commands get a time limit you can see, more of the environment, and file tools that handle large and Windows files | Proposed | [0175-commands-and-file-tools-for-real-projects.md](0175-commands-and-file-tools-for-real-projects.md) |
+| 0176 | Babysit and Factory respect reviews, and a stranger's comment is data | Proposed | [0176-reviews-and-strangers-comments.md](0176-reviews-and-strangers-comments.md) |
+| 0177 | A Factory run always has a next step that a person can choose | Proposed | [0177-factory-never-gets-stuck.md](0177-factory-never-gets-stuck.md) |
+| 0178 | Undo works per turn and per file, has a size limit, and says what it could not bring back | Proposed | [0178-undo-says-what-it-did.md](0178-undo-says-what-it-did.md) |
+| 0179 | A task's worktree starts from a fresh default branch and says what it cannot hold | Proposed | [0179-worktrees-follow-the-real-repository.md](0179-worktrees-follow-the-real-repository.md) |
+| 0180 | The installed Mac app offers an update and installs it after a click | Proposed | [0180-the-mac-app-updates-itself.md](0180-the-mac-app-updates-itself.md) |
+| 0181 | An ADR status says whether the decision is in force, and one rule governs budgets | Proposed | [0181-what-an-adr-status-means.md](0181-what-an-adr-status-means.md) |

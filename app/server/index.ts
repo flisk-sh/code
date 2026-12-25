@@ -18,7 +18,7 @@ import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
 import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
-import { createRoutines, parseLoop } from './routines'
+import { createRoutines, everyText, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
 import { createFactory } from './factory/engine'
 import { exec, factoryTasks, notify } from './factory/host'
@@ -41,6 +41,7 @@ export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string
   const asked = body.asked ? { asked: body.asked } : {}
   if (body.ended !== 'halted') return asked
   if (body.cancelled) return { error: 'You stopped the turn.' }
+  if (body.lastStop === 'max_steps') return { ...asked, error: 'The turn paused at its step limit before it was done. Open the task and send "continue" to go on.' }
   return { ...asked, error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
 }
 
@@ -235,13 +236,13 @@ export function start(port = 0, deps: Deps = {}) {
     },
   })
   const agent = createAgentRoutes({
-    schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l) routines.ensure(l.prompt, l.schedule) },
+    schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l && !('refused' in l)) routines.ensure(l.prompt, l.schedule) },
     // /loop <interval> <task> makes a routine on the Scheduled page; the model is told, and does the task once.
     loop: (content) => {
       const looped = parseLoop(content, Date.now())
-      if (!looped) return null
+      if (!looped || 'refused' in looped) return looped
       const made = routines.ensure(looped.prompt, looped.schedule, true)
-      const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
+      const every = everyText(looped.schedule)
       const about = !made ? 'but Flisk Code could not make the routine (the Scheduled page is full or cannot be saved). Say so in one line, then do the task once.'
         : `${made.created ? `Flisk Code made a routine "${made.name}" that starts a new task ${every}, while the app is open.` : `the routine "${made.name}" for it already exists, so no second one was made; it now runs ${every}.`} It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
       return { note: `The person typed "${content.trim()}", ${about}\n\nTask: ${looped.prompt}`, undo: () => made?.undo?.() }
@@ -323,8 +324,9 @@ export function start(port = 0, deps: Deps = {}) {
     timer: deps.keepThreads === true,
     onTick: () => { void babysit.tick(); void factory.tick(); if (deps.keepThreads && updateTicks++ % 10 === 0) void selfUpdate.tick().catch(() => {}) },
     projectRoot: deps.projectRoot ?? process.cwd(),
+    waiting: async () => new Set((((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { id: string; waiting?: boolean }[] }).tasks ?? []).filter((t) => t.waiting).map((t) => t.id)),
     fire: async (r) => {
-      const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
+      const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 50 } }, mode: 'ask' })
       if (!made.ok || !made.body.id) return { error: made.body.error ?? 'The task could not be created.' }
       const id = made.body.id
       await ask('POST', `/api/tasks/${id}`, { title: `${r.name} (scheduled)`.slice(0, 200) })

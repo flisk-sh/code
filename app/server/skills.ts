@@ -174,7 +174,7 @@ function skillText(dirs: SkillDirs, name: string, typed: string): { text: string
 function unknown(name: string): string {
   if (name.includes(':')) return `a name with a colon is a Claude Code plugin's skill, and plugins are not read here; copy it to .claude/skills/${name.split(':').at(-1)} and type /${name.split(':').at(-1)}`
   const key = name.toLowerCase()
-  if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task`
+  if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; ${key === 'loop' ? 'say how often first, like /loop 30m <task>, or ' : ''}use Scheduled (Convert to Scheduled) to repeat a task`
   if (Object.hasOwn(APP_COMMANDS, key)) return `/${key} is not a skill; in Flisk Code ${APP_COMMANDS[key]}`
   return 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here'
 }

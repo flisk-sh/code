@@ -13,7 +13,7 @@ import { turnEnd } from './index'
 import { taskGit } from '../../packages/core/src/task-git'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine } from './routines'
+import { createRoutines, nextRun, parseLoop, parseSchedule, type Routine, type Schedule } from './routines'
 import { assess, createBabysit, parseView, type BabysitDeps, type BabysitPr } from './babysit'
 import { readPages } from './pull-request-read'
 import { agentApi, runningApis } from './agent-api'
@@ -532,7 +532,8 @@ describe('routine schedules', () => {
   const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime()
   test('hourly, daily and weekly slots come after the given time, never at it', () => {
     expect(parseSchedule({ every: 'minutes', interval: 4 })).toBeNull()
-    expect(parseSchedule({ every: 'minutes', interval: 60 })).toBeNull()
+    expect(parseSchedule({ every: 'minutes', interval: 721 })).toBeNull()
+    expect(parseSchedule({ every: 'minutes', interval: 120 })).toEqual({ every: 'minutes', interval: 120 })
     expect(parseSchedule({ every: 'minutes', interval: 5 })).toEqual({ every: 'minutes', interval: 5 })
     expect(nextRun({ every: 'minutes', interval: 5 }, at(2026, 12, 9, 10, 10))).toBe(at(2026, 12, 9, 10, 15))
     expect(nextRun({ every: 'hour', minute: 30 }, at(2026, 12, 9, 10, 10))).toBe(at(2026, 12, 9, 10, 30))
@@ -543,6 +544,28 @@ describe('routine schedules', () => {
     expect(nextRun({ every: 'week', weekday: 1, hour: 9, minute: 0 }, at(2026, 12, 9, 12))).toBe(at(2026, 12, 14, 9))
     expect(nextRun({ every: 'week', weekday: 3, hour: 9, minute: 0 }, at(2026, 12, 9, 12))).toBe(at(2026, 12, 16, 9))
     expect(nextRun({ every: 'week', weekday: 3, hour: 9, minute: 0 }, at(2026, 12, 9, 8))).toBe(at(2026, 12, 9, 9))
+  })
+  test.each(['America/New_York', 'Europe/Kyiv'])('a clock change in %s moves no later slot and leaves out no hour', (zone) => {
+    const before = process.env.TZ
+    process.env.TZ = zone
+    try {
+      const ny = zone === 'America/New_York'
+      const slots = (s: Schedule, from: number, n: number) => { const out: string[] = []; for (let t = from; out.length < n;) { t = nextRun(s, t); const d = new Date(t); out.push(`${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`) } return out }
+      // New York skips 02:00 on 2026-03-08, Kyiv skips 03:00 on 2026-03-29.
+      const [month, day, hour] = ny ? [2, 8, 2] : [2, 29, 3]
+      const gap = { hour, minute: 30 }
+      expect(slots({ every: 'day', ...gap }, new Date(2026, month, day - 1, 12).getTime(), 3)).toEqual([`${day} 0${hour + 1}:30`, `${day + 1} 0${hour}:30`, `${day + 2} 0${hour}:30`])
+      const weekly = nextRun({ every: 'week', weekday: 0, ...gap }, new Date(2026, month, day - 1, 12).getTime())
+      expect(new Date(nextRun({ every: 'week', weekday: 0, ...gap }, weekly)).getHours()).toBe(hour)
+      // Hourly slots stay one real hour apart over both changes.
+      for (const start of [new Date(2026, month, day, 0, 45), ny ? new Date(2026, 10, 1, 0, 45) : new Date(2026, 9, 25, 1, 45)]) {
+        let t = nextRun({ every: 'hour', minute: 30 }, start.getTime())
+        for (let i = 0; i < 5; i++) { const next = nextRun({ every: 'hour', minute: 30 }, t); expect(next - t).toBe(3_600_000); t = next }
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
   })
   test('only a valid schedule is accepted, and only its own fields are kept', () => {
     expect(parseSchedule({ every: 'day', hour: 9, minute: 5, extra: 1 })).toEqual({ every: 'day', hour: 9, minute: 5 })
@@ -722,6 +745,34 @@ describe('routine routes and timer', () => {
     const broken = createRoutines({ dataDir: join(dir, 'blocker', 'sub'), fire: async () => ({}) })
     const res = await broken.handle(new Request('http://127.0.0.1:7777/api/routines', { method: 'POST', body: JSON.stringify({ prompt: 'x', schedule: daily }) }))
     expect(res?.status).toBe(500)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('while its last task waits for the person, each missed run is counted, and the list says it waits', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    const clock = { t: new Date(2026, 11, 9, 8, 0).getTime() }
+    let end!: (v: { error?: string }) => void
+    const waits = new Set(['t'])
+    const make = () => createRoutines({ dataDir: dir, now: () => clock.t, waiting: async () => waits, fire: async () => ({ task: 't', done: new Promise((res) => { end = res }) }) })
+    const r = make()
+    const one = async (from = r) => ((await (await from.handle(new Request('http://127.0.0.1:7777/api/routines')))!.json()) as { routines: any[] }).routines[0]
+    r.ensure('p', { every: 'minutes', interval: 5 })
+    clock.t += 5 * 60_000
+    r.tick()
+    await Bun.sleep(0)
+    expect(await one()).toMatchObject({ active: true, waiting: true })
+    expect((await one()).skipped).toBeUndefined()
+    for (let i = 0; i < 2; i++) { clock.t += 5 * 60_000; r.tick(); r.tick() }
+    expect(await one()).toMatchObject({ skipped: 2, lastSkipped: clock.t, nextRun: clock.t + 5 * 60_000 })
+    expect(await one(make())).toMatchObject({ skipped: 2 })
+    waits.clear()
+    expect((await one()).waiting).toBeUndefined()
+    end({})
+    await Bun.sleep(0)
+    clock.t += 5 * 60_000
+    r.tick()
+    await Bun.sleep(0)
+    expect((await one()).skipped).toBeUndefined()
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -1602,7 +1653,30 @@ describe('/loop and the suggested session title', () => {
     expect(parseLoop('/loop 2MIN , SAY HELLO', at)).toEqual({ schedule: { every: 'minutes', interval: 5 }, prompt: 'SAY HELLO', raised: true })
     expect(parseLoop('/loop every 10 minutes check CI', at)).toEqual({ schedule: { every: 'minutes', interval: 10 }, prompt: 'check CI', raised: false })
     expect(parseLoop('/loop 1h look at PRs', at)).toEqual({ schedule: { every: 'hour', minute: 31 }, prompt: 'look at PRs', raised: false })
-    for (const no of ['/loop', '/loop 5m', '/loop check CI', '/loop 3h x', '/loop 90m x', 'say /loop 5m x']) expect(parseLoop(no, at)).toBeNull()
+    for (const no of ['/loop', '/loop 5m', '/loop check CI', '/loop day planning', '/loop write a daily report', 'say /loop 5m x']) expect(parseLoop(no, at)).toBeNull()
+  })
+
+  test('parseLoop takes the common ways to say an interval, and says why it refuses the rest', () => {
+    const at = new Date(2026, 11, 12, 22, 31).getTime()
+    const day = { every: 'day', hour: 22, minute: 31 }
+    const table: [string, unknown][] = [
+      ['60m x', { every: 'hour', minute: 31 }], ['1h x', { every: 'hour', minute: 31 }], ['hourly x', { every: 'hour', minute: 31 }], ['every hour x', { every: 'hour', minute: 31 }],
+      ['90m x', { every: 'minutes', interval: 90 }], ['100m x', { every: 'minutes', interval: 100 }], ['2h x', { every: 'minutes', interval: 120 }], ['6h x', { every: 'minutes', interval: 360 }],
+      ['24h x', day], ['1d x', day], ['every day x', day], ['daily x', day], ['daily at 9:05 x', { every: 'day', hour: 9, minute: 5 }],
+      ['weekly x', { every: 'week', weekday: 6, hour: 22, minute: 31 }], ['every monday at 08:00, x', { every: 'week', weekday: 1, hour: 8, minute: 0 }],
+      ['x every 5m', { every: 'minutes', interval: 5 }], ['x every day at 7:00.', { every: 'day', hour: 7, minute: 0 }],
+    ]
+    for (const [text, schedule] of table) expect([text, parseLoop(`/loop ${text}`, at)]).toEqual([text, { schedule, prompt: 'x', raised: false }] as never)
+    for (const no of ['0m x', '13h x', '2d x', 'every weekday x', '2h at 9:00 x']) expect(parseLoop(`/loop ${no}`, at)).toEqual({ refused: expect.stringContaining('every 5 minutes to 12 hours') })
+  })
+
+  test('a refused /loop is answered with the reason and leaves nothing in the thread', async () => {
+    const { call, sessions } = setup({ loop: (text) => parseLoop(text, 0) as { refused: string } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = (await call('/api/tasks/task-1/messages', 'POST', { content: '/loop 2d check the deploy' }))!
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toContain('/loop daily')
+    expect(sessions.get('task-1')!.messages).toHaveLength(0)
   })
 
   test('a reply that suggests a title names an unnamed task once, and never over a name the person set', async () => {
@@ -1757,6 +1831,7 @@ describe('how a turn the server started really ended', () => {
     expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'limit' } }).retry).toBe(true)
     expect(turnEnd({ ok: true, body: { ended: 'ok', asked: 'Bash: git push' } })).toEqual({ asked: 'Bash: git push' })
     expect(turnEnd({ ok: true, body: { ended: 'halted', cancelled: true } })).toEqual({ error: 'You stopped the turn.' })
+    expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'max_steps' } })).toEqual({ error: 'The turn paused at its step limit before it was done. Open the task and send "continue" to go on.' })
     expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'timeout-idle' } }).error).toContain('timeout-idle')
   })
 })

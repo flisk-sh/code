@@ -4,7 +4,7 @@ import { isoOrEmpty, renderTasks } from './panels.js'
 import { ageLabel, buildTaskList, keepsWorktree, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
-import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, repeatTasks, scheduleFields, similar, typedText } from './routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nameProblem, nextRunLabel, normalizePrompt, repeatTasks, scheduleFields, similar, skippedLabel, typedText } from './routines.js'
 import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
@@ -317,6 +317,15 @@ describe('routine labels and form', () => {
     expect(lastRunLabel(NOW - 3 * 3_600_000, NOW)).toBe('Ran 3h ago')
     expect(nextRunLabel({ enabled: false, nextRun: null }, NOW)).toBe('Paused')
     expect(nextRunLabel({ enabled: true, nextRun: NOW - 1 }, NOW)).toBe('Due now')
+    expect(nextRunLabel({ enabled: true, nextRun: NOW - 1, active: true }, NOW)).toBe('Next run waits for this task to end')
+    expect(nextRunLabel({ enabled: true, nextRun: NOW - 1, active: true, waiting: true }, NOW)).toBe('Next run waits for your answer')
+    expect(skippedLabel({}, NOW)).toBe('')
+    expect(skippedLabel({ skipped: 1, lastSkipped: NOW }, NOW)).toBe('1 run skipped, the last just now, because its task had not ended.')
+    expect(skippedLabel({ skipped: 3, lastSkipped: NOW - 3 * 3_600_000 }, NOW)).toBe('3 runs skipped, the last 3h ago, because its task had not ended.')
+    expect(nameProblem('n'.repeat(100))).toBe('')
+    expect(nameProblem('n'.repeat(101))).toBe('At most 100 characters. This is 101.')
+    expect(describeSchedule({ every: 'minutes', interval: 90 })).toBe('Every 90 minutes')
+    expect(describeSchedule({ every: 'minutes', interval: 120 })).toBe('Every 2 hours')
     expect(nextRunLabel({ enabled: true, nextRun: NOW + 26 * 3_600_000 }, NOW)).toBe('Next run in 1d')
   })
   test('builds a schedule from the form fields and refuses a bad time', () => {

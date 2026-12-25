@@ -37,7 +37,7 @@ const FACTORY: readonly [RegExp, string][] = [
   [/(?:^|\/)(?:package\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|\.yarnrc(?:\.yml)?|\.nvmrc|\.node-version|\.tool-versions|\.python-version|\.ruby-version|rust-toolchain(?:\.toml)?|cargo\.(?:lock|toml)|package\.(?:resolved|swift)|go\.(?:mod|sum|work(?:\.sum)?)|requirements[^/]*\.(?:txt|in)|pyproject\.toml|setup\.(?:py|cfg)|poetry\.lock|pipfile(?:\.lock)?|uv\.lock|gemfile(?:\.lock)?|[^/]+\.gemspec|pom\.xml|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|composer\.(?:json|lock)|packages\.lock\.json|directory\.packages\.props|[^/]+\.(?:cs|fs|vb)proj)$/, 'a dependency or toolchain file'],
   [/\.(?:tf|tfvars)$|(?:^|\/)(?:dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml|procfile|app\.ya?ml|(?:docker-)?compose[^/]*\.ya?ml|nginx\.conf|vercel\.json|netlify\.toml|fly\.toml|serverless\.ya?ml|(?:values|chart)[^/]*\.ya?ml)$|(?:^|\/)(?:helm|charts?|k8s|kubernetes)\/|(?:^|\/)config\/(?:production|prod|staging)[^/]*$/, 'build or deploy configuration'],
   [/(?:\.(?:sql|prisma)|(?:^|\/)schema\.[^/]+)$/, 'a database schema'],
-  [/(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$/, 'test fixtures or snapshots'],
+  [/(?:(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/)|(?:\.snap$)/, 'test fixtures or snapshots'],
 ]
 const ACCESS = new Set(['auth', 'authn', 'authz', 'authentication', 'authorization', 'login', 'oauth', 'oauth2', 'oidc', 'saml', 'sso', 'security', 'crypto', 'rbac', 'acl', 'iam', 'permission', 'permissions', 'session', 'sessions', 'password', 'passwords', 'secret', 'secrets', 'billing', 'payment', 'payments', 'migration', 'migrations', 'migrate', 'deploy', 'deployment'])
 

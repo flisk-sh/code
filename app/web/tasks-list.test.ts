@@ -294,6 +294,9 @@ describe('converting a task prefills the dialog', () => {
     // The title of an unnamed task is its goal text, so an attachment marker must not leak into the name.
     expect(draftOf({ title: 'Fix the login bugAttached image: shot.png', goal: { text: 'Fix the login bug\n\nAttached image: shot.png' } }, []).name).toBe('Fix the login bug')
     expect(draftOf({ title: 'Attached image: Screenshot 1.png', goal: { text: 'Attached image: Screenshot 1.png' } }, [])).toEqual({ name: '', prompt: '' })
+    // The server takes a name of at most 100 characters.
+    const goal = 'word '.repeat(60).trim()
+    expect(draftOf({ title: goal, goal: { text: goal } }, [])).toEqual({ name: goal.slice(0, 99), prompt: goal })
   })
 })
 

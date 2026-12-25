@@ -12,7 +12,7 @@
 # not next to the download, so a swapped download is refused.
 # Source: https://github.com/flisk-sh/code (website/public/site/install.sh). A new release changes these two lines:
 version=0.4.0
-sha256=aaa0a8895896f11e4c637487d82c0c2aaf74a7dbb928c58b64895c691023859c
+sha256=cf403f08b21b11f84dffad411e7987a06d3748dcfaf8797d5ac3b661498d966e
 
 set -eu
 

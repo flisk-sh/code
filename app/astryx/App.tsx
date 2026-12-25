@@ -2097,7 +2097,7 @@ export function App() {
                 items={[
                   { label: 'Rename', isDisabled: agent.demo, onClick: () => setRenaming(agent.active) },
                   { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => convert(agent.active) },
-                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: agent.demo, onClick: () => { if (agent.active.archived) setShowCurrent((n) => n + 1); updateTask(agent.activeId, { archived: !agent.active.archived }) } },
+                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: agent.demo, onClick: () => { if (agent.active.archived) setShowCurrent((n) => n + 1); void updateTask(agent.activeId, { archived: !agent.active.archived }) } },
                   { label: agent.active?.pinned ? 'Unpin' : 'Pin', isDisabled: agent.demo, onClick: () => updateTask(agent.activeId, { pinned: !agent.active.pinned }) },
                   { label: 'Delete', isDisabled: agent.demo, onClick: () => deleteTasks([{ ...agent.active, id: agent.activeId }]) },
                 ]}

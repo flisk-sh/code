@@ -32,15 +32,16 @@ import { createSelfUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
 import { AGENT_NOTE, CLAUDE_MODELS, contextOf, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
-type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; cancelled?: boolean; lastStop?: string }
+type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; /** The step whose approval card expired unanswered. */ asked?: string; cancelled?: boolean; lastStop?: string }
 
 /** How a turn that Babysit or a routine started really ended. `retry`: nothing was wrong with the work, so ask again later. */
-export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean } {
+export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean; asked?: string } {
   const { body } = sent
   if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.kind === 'not-started' }
-  if (body.ended !== 'halted') return {}
+  const asked = body.asked ? { asked: body.asked } : {}
+  if (body.ended !== 'halted') return asked
   if (body.cancelled) return { error: 'You stopped the turn.' }
-  return { error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
+  return { ...asked, error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
 }
 
 export interface Deps {
@@ -284,6 +285,7 @@ export function start(port = 0, deps: Deps = {}) {
       return t ? t.pullRequests ?? [] : null
     },
     view: (url) => ghView(url, deps.gh, deps.projectRoot ?? process.cwd()),
+    asked: async (task) => ((await ask('GET', `/api/tasks/${task}`, undefined)).body as SentTurn).asked,
     fix: async (w, message) => {
       if ((await taskOf(w.task))?.canStop) return { retry: true }
       // The task's own mode decides: Autopilot if the owner chose it in this launch, else every change waits for a card.

@@ -120,7 +120,7 @@ import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
 import { liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
-import { composerKey, followUps } from './followup'
+import { composerKey, followUps, withSuggestion } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
@@ -310,7 +310,7 @@ function Landing({ onPick }) {
       </VStack>
       <HStack gap={3} wrap="wrap" hAlign="center">
         {SUGGESTIONS.map((s) => (
-          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(`${s.prompt}: `)}>
+          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(s.prompt)}>
             <Text type="label" weight="semibold">{s.heading}</Text>
           </ClickableCard>
         ))}
@@ -755,6 +755,20 @@ function Queue({ agent }) {
 // `status` is shown under the composer and read out (role=status). Ctrl+P runs it from the box; Cmd/Ctrl+Z restores
 // the original while the box still holds the rewrite.
 const COMPOSER_BOX = '.fl-chat [contenteditable="true"], .fl-chat textarea'
+// Puts the caret at the end of the message box, once the text just set is drawn.
+const focusBox = () => requestAnimationFrame(() => {
+  const el = document.querySelector(COMPOSER_BOX)
+  if (!el) return
+  el.focus()
+  if (el.isContentEditable) {
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(r)
+  } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
+})
 function usePrettify({ value, setValue, disabled }) {
   const latest = useRef(value)
   latest.current = value
@@ -762,19 +776,6 @@ function usePrettify({ value, setValue, disabled }) {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
-  const focusBox = () => requestAnimationFrame(() => {
-    const el = document.querySelector(COMPOSER_BOX)
-    if (!el) return
-    el.focus()
-    if (el.isContentEditable) {
-      const r = document.createRange()
-      r.selectNodeContents(el)
-      r.collapse(false)
-      const sel = window.getSelection()
-      sel?.removeAllRanges()
-      sel?.addRange(r)
-    } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
-  })
   const pretty = useRef(null)
   if (!pretty.current) {
     pretty.current = createPrettify({
@@ -1875,7 +1876,7 @@ export function App() {
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(v) => setValue(v)} />}
+            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>

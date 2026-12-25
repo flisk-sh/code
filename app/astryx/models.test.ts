@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { composerKey, followUps } from './followup'
+import { composerKey, followUps, withSuggestion } from './followup'
 import { sidebarClosed } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
@@ -570,4 +570,11 @@ test('a one-task override of a Babysit default does not lose the default for the
 test('a failed confirmation request does not let the task be made in Autopilot', () => {
   const agent = readFileSync(new URL('./agent.ts', import.meta.url), 'utf8')
   expect(agent).toContain("(await autopilotState(fetchImpl).catch(() => 'off')) !== 'on') return false")
+})
+
+test('a landing card keeps the words already typed, and another card only swaps the prompt', () => {
+  const prompts = ['Fix the bug in', 'Write tests for']
+  expect(withSuggestion('', prompts[0]!, prompts)).toBe('Fix the bug in: ')
+  expect(withSuggestion('the login page', prompts[0]!, prompts)).toBe('Fix the bug in: the login page')
+  expect(withSuggestion('Fix the bug in: the login page', prompts[1]!, prompts)).toBe('Write tests for: the login page')
 })

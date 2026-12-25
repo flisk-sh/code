@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { htmlText } from '../html-text'
 import { MAX_REDIRECTS, type Resolver } from '../net'
 import { type FetchRequest, type FetchResponse, pinnedFetch, webFetchTool } from './web-fetch'
 
@@ -178,4 +179,23 @@ test('the app transport connects to the pinned IP and keeps the URL host name', 
   for await (const c of r.body!) body += Buffer.from(c).toString()
   server.stop(true)
   expect([r.status, body]).toEqual([200, `${url.host} ?x=1`])
+})
+
+test('an HTML page comes back as its text, in parts, and raw returns the source', async () => {
+  const page = `<!doctype html><html><head><title>Prices</title><style>${'.a{color:red}'.repeat(20_000)}</style><script>if (a < b) "</p>"</script></head><body><!-- <p>no</p> --><h1>Plans &amp; prices</h1><ul><li>Free</li><li><a href="/pro" class="x">Pro</a> 3 &lt; 5 &#8364;</li></ul><pre>a\n  b</pre><p>${'word '.repeat(15_000)}</p>END</body></html>`
+  const get = (more = {}) => webFetchTool('https://example.com/', { fetch: transport({ status: 200, contentType: 'text/html; charset=utf-8', body: chunks(page) }).fetch, resolve: scripted([PUBLIC]), ...more })
+  const first = await get()
+  if (!first.ok) throw new Error(first.reason)
+  expect(first.body).toStartWith('Prices\n\n# Plans & prices\n\n- Free\n- Pro (/pro) 3 < 5 €\n\na\n  b\n')
+  expect(first).toMatchObject({ truncated: true, next_start: 60_000 })
+  const rest = await get({ start: first.next_start })
+  expect(rest.ok && rest.body.endsWith('END')).toBe(true)
+  expect(rest).toMatchObject({ truncated: false })
+  expect(await get({ raw: true })).toMatchObject({ body: expect.stringContaining('<style>') })
+})
+
+test('a hostile page is read in linear time', async () => {
+  const at = Date.now()
+  for (const bit of ['<script', '<!--', '<a href="', '<', '&#x', '<script>x']) htmlText(bit.repeat(200_000))
+  expect(Date.now() - at).toBeLessThan(3000)
 })

@@ -78,7 +78,7 @@ function resultRow(call: WireCall['function'], answer: string): Message {
 // Null for every other tool, so web_fetch can never be allowed this way (ADR-132).
 function exactKey(call: ProviderCall, root: string): string | null {
   const a = (call.args ?? {}) as Record<string, unknown>
-  if (call.name === 'run_command' && a.argv !== undefined) return JSON.stringify([call.name, a.argv, root])
+  if (call.name === 'run_command' && a.argv !== undefined) return JSON.stringify([call.name, a.argv, root, ...(a.timeout_seconds === undefined ? [] : [a.timeout_seconds])])
   if (call.name === 'Bash' && typeof a.command === 'string') return JSON.stringify([call.name, a.command, a.cwd ?? root])
   return null
 }
@@ -125,6 +125,8 @@ export interface RuntimeOpts {
   pinNow?: () => Pin
   /** The chat function for a pinned provider and model. Without it `chat` is used. */
   chatFor?: (pin: Pin) => ChatFn
+  /** Variable names from Settings that commands may see (ADR-175). */
+  allowEnv?: () => readonly string[]
   /** Estimated tokens of history one request may carry, for a pinned provider and model (ADR-174). */
   tokenBudget?: (pin?: Pin) => number
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
@@ -330,6 +332,7 @@ export class TaskAgent implements AgentSession {
         dataDir: o.dataDir,
         webFetch: { fetch: pinnedFetch },
         get signal() { return stopSignal() },
+        get allowEnv() { return o.allowEnv?.() },
         // Read on every call: a skill loaded by the latest message is readable at once.
         get readRoots() { return skillRoots() },
       },

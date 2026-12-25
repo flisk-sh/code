@@ -4,8 +4,11 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { PathError, redact, resolveInRoots } from '../paths'
+import { MARKER } from '../redact'
 
 export const DEFAULT_MAX_BYTES = 256 * 1024
+// A part of a file is cut out of the whole one, so that a private key is masked wherever the part starts.
+const MAX_PART_FILE_BYTES = 32 * 1024 * 1024
 
 export type ToolFailureCode = 'escape' | 'app-data' | 'secret' | 'not-found' | 'not-file' | 'not-dir' | 'invalid' | 'io'
 
@@ -27,6 +30,9 @@ export class ToolError extends Error {
 
 export interface ReadFileOptions {
   maxBytes?: number
+  /** The first line to return, from 1, and how many. */
+  startLine?: number
+  lines?: number
   appDataDir?: string
   /** Folders a local skill the person loaded brought with it (ADR-140). Reads only; every rule still applies. */
   extraRoots?: readonly string[]
@@ -38,6 +44,10 @@ export interface ReadFileOk {
   text: string
   bytes: number
   truncated: boolean
+  /** Set when only a part was returned: the lines in `text`, and where to go on when there is more. */
+  start_line?: number
+  end_line?: number
+  next_line?: number
   binary?: true // set when the bytes contain NUL: text is withheld instead of decoded garbage
 }
 
@@ -86,20 +96,55 @@ export function readCapped(real: string, maxBytes: number): { text: string; byte
   }
 }
 
+// Masked text that keeps its line numbers: a key block over several lines leaves as many line ends behind.
+const redactLines = (text: string): string =>
+  redact(text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, (m) => MARKER + '\n'.repeat(m.split('\n').length - 1)))
+
+// Whole lines from `start` that fit in `cap` bytes. One line longer than the cap is cut, so there is always progress.
+function partOf(text: string, start: number, count: number, cap: number, more: boolean) {
+  const all = text.split('\n')
+  if (all.at(-1) === '') all.pop()
+  if (start > Math.max(1, all.length)) throw new ToolError('invalid', `the file has ${all.length} lines`)
+  const out: string[] = []
+  let size = 0
+  let cut = false
+  for (let i = start - 1; i < all.length && out.length < count; i++) {
+    const line = i < all.length - 1 || text.endsWith('\n') ? `${all[i]}\n` : all[i]!
+    const bytes = Buffer.byteLength(line)
+    if (size + bytes > cap) {
+      cut = out.length === 0
+      if (cut) out.push(`${Buffer.from(line).subarray(0, cap).toString('utf8').replace(/\uFFFD$/, '')}\n[this line is ${bytes} bytes long; the rest of it was left out]\n`)
+      break
+    }
+    out.push(line)
+    size += bytes
+  }
+  const end = start - 1 + out.length
+  return { text: out.join(''), start_line: start, end_line: end, next_line: end < all.length || more ? end + 1 : undefined, cut }
+}
+
 export function readFileTool(root: string, target: string, opts: ReadFileOptions = {}): ReadFileResult {
   try {
     if (typeof target !== 'string' || target === '') throw new ToolError('invalid', 'path is required')
     const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES
     if (!Number.isFinite(maxBytes) || maxBytes < 0) throw new ToolError('invalid', 'maxBytes must be a non-negative number')
     const found = resolveInRoots(root, target, opts.extraRoots, opts.appDataDir)
-    const r = readCapped(found.real, Math.floor(maxBytes))
+    const cap = Math.floor(maxBytes)
+    const { startLine, lines } = opts
+    for (const [name, v] of [['start_line', startLine], ['lines', lines]] as const) {
+      if (v !== undefined && (!Number.isSafeInteger(v) || v < 1)) throw new ToolError('invalid', `${name} must be a whole number of at least 1`)
+    }
+    const whole = readCapped(found.real, Math.max(cap, MAX_PART_FILE_BYTES))
+    const part = !whole.binary && (startLine !== undefined || lines !== undefined || whole.bytes > cap) ? partOf(redactLines(whole.text), startLine ?? 1, lines ?? Infinity, cap, whole.truncated) : undefined
+    const r = { ...whole, text: part ? part.text : redact(whole.text), truncated: part ? part.cut || part.next_line !== undefined : whole.bytes > cap }
     return {
       ok: true,
       // A file in an opened folder is named by its own path: the project-relative one would point outside it.
       path: found.root === root ? relPath(root, found.real) : found.real,
-      text: redact(r.text),
+      text: r.text,
       bytes: r.bytes,
       truncated: r.truncated,
+      ...(part ? { start_line: part.start_line, end_line: part.end_line, ...(part.next_line ? { next_line: part.next_line } : {}) } : {}),
       ...(r.binary ? { binary: true as const } : {}),
     }
   } catch (e) {

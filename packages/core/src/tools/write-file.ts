@@ -1,7 +1,7 @@
 // write_file adapter: creates or overwrites a whole file inside the project root.
 // Targets resolve through paths.ts (containment, secret deny, app-data refusal). Every mutation goes
 // through journal.ts journaledWrite, so undo restores the prior bytes (ADR-118).
-import { realpathSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { relative } from 'node:path'
 import { isProtectedPath, PROTECTED_NOTE } from '../path-class'
 import { journaledWrite } from '../journal'
@@ -30,19 +30,32 @@ export function protectedRefusal(root: string, real: string): ToolResult | null 
 export function writeFile(ctx: ToolCtx, input: WriteInput): ToolResult {
   if (typeof input.path !== 'string' || input.path.length === 0) return { ok: false, error: 'path must be a non-empty string' }
   if (typeof input.content !== 'string') return { ok: false, error: 'content must be a string' }
-  const bytes = Buffer.byteLength(input.content, 'utf8')
-  if (bytes > MAX_CONTENT_BYTES) {
-    return { ok: false, error: `content is ${bytes} bytes; the cap is ${MAX_CONTENT_BYTES}` }
+  const given = Buffer.byteLength(input.content, 'utf8')
+  if (given > MAX_CONTENT_BYTES) {
+    return { ok: false, error: `content is ${given} bytes; the cap is ${MAX_CONTENT_BYTES}` }
   }
   try {
     const real = resolveInProject(ctx.root, input.path, ctx.dataDir)
     const refused = protectedRefusal(ctx.root, real)
     if (refused) return refused
     if (isDirectory(real)) return { ok: false, error: `path is a directory: ${input.path}` }
-    journaledWrite(ctx.dataDir, input.key, real, input.content)
-    return { ok: true, path: relPath(ctx.root, real), bytes }
+    const content = wasCrlf(real) ? toCrlf(input.content) : input.content
+    journaledWrite(ctx.dataDir, input.key, real, content)
+    return { ok: true, path: relPath(ctx.root, real), bytes: Buffer.byteLength(content, 'utf8') }
   } catch (e) {
     return fail(e)
+  }
+}
+
+/** Every line of the text ends the Windows way. */
+export const isCrlf = (text: string): boolean => text.includes('\r\n') && !/(?:^|[^\r])\n/.test(text)
+export const toCrlf = (text: string): string => text.replace(/\r?\n/g, '\r\n')
+
+function wasCrlf(real: string): boolean {
+  try {
+    return statSync(real).size <= 4 * MAX_CONTENT_BYTES && isCrlf(readFileSync(real, 'utf8'))
+  } catch {
+    return false
   }
 }
 

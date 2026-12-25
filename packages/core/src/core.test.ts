@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { gate, gateCall, type Decision, type ToolClass } from './gate'
-import { childEnv } from './env'
+import { childEnv, envNameRefusal } from './env'
 
 test('reads are auto; writes and shell reach the approval step, even when tainted', () => {
   expect(gate('read')).toBe('auto')
@@ -10,6 +10,13 @@ test('reads are auto; writes and shell reach the approval step, even when tainte
 test('child env keeps HOME and the user, and drops secrets', () => {
   const e = childEnv({ PATH: '/bin', HOME: '/h', USER: 'me', SSH_AUTH_SOCK: '/tmp/s', FLISK_KEY: 'x', GH_TOKEN: 't' })
   expect(e).toEqual({ PATH: '/bin', HOME: '/h', USER: 'me', SSH_AUTH_SOCK: '/tmp/s' })
+})
+test('child env carries proxy and build variables without a login, and no name that holds a secret (ADR-175)', () => {
+  const src = { HTTPS_PROXY: 'http://me:p@ss@proxy.corp:8080', https_proxy: 'me:pw@proxy:1', NO_PROXY: '.corp', JAVA_HOME: '/java', CI: '1', NODE_ENV: 'test', NPM_TOKEN: 't', LD_PRELOAD: '/x' }
+  expect(childEnv(src)).toEqual({ HTTPS_PROXY: 'http://proxy.corp:8080', https_proxy: 'proxy:1', NO_PROXY: '.corp', JAVA_HOME: '/java', CI: '1' })
+  expect(childEnv(src, ['NODE_ENV', 'NPM_TOKEN', 'LD_PRELOAD'])).toMatchObject({ NODE_ENV: 'test' })
+  for (const n of ['NPM_TOKEN', 'AWS_SECRET_X', 'LD_PRELOAD', 'NODE_OPTIONS', 'GIT_DIR', 'A B', '']) expect(envNameRefusal(n)).not.toBeNull()
+  expect(Object.keys(childEnv(src, ['NPM_TOKEN', 'LD_PRELOAD']))).not.toContain('NPM_TOKEN')
 })
 
 // gateCall table: [label, class, taint, denyResult, expected]

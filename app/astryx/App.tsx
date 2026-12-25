@@ -1725,9 +1725,10 @@ export function App() {
     setPreviewOpen(false)
     setWide(false)
   }
-  // An expanded panel covers the thread, so showing something there brings it back first.
+  // An expanded panel covers the thread, and so does any panel in a narrow window: showing something there brings it back first.
   const showInThread = (key) => {
-    setWide(false)
+    if (panelStartsOpen(window.innerWidth)) setWide(false)
+    else hidePanel()
     reveal(key)
   }
   useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))

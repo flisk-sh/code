@@ -154,6 +154,9 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 nav[aria-label="Side navigation"] { padding-top: 52px; }
 /* Collapsed sidebar: the pill stays put, so push the main header clear of it */
 body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }
+body:has(button[aria-label="Expand sidebar"]) :is(.fl-usage, .fl-scheduled) { padding-top: 60px !important; }
+/* The collapsed rail is 48px wide: what would be cut off there goes, and the settings gear stays in reach. */
+body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] :is(.astryx-field, .astryx-side-nav-section > div > .astryx-text, .astryx-item:has(.fl-gear) > span:not(:has(.fl-gear))) { display: none; }
 
 /* Spec item 7: effort picker */
 .fl-effort-menu { padding: 6px; }

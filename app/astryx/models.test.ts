@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
 import { sidebarClosed, sidebarTight } from '../web/model.js'
 import { readFileSync } from 'node:fs'
-import { takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { putFile, takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -457,6 +457,16 @@ test('open PRs are proposed again only when no watch holds them', () => {
   expect(openUrls(prs)).toEqual(['a', 'c'])
   expect(unwatched(['a', 'c'], [watch('a')])).toEqual(['c'])
   expect(unwatched(['a'], [watch('a', 'done')])).toEqual([])
+})
+
+test('two different files with one name are both kept, the same file once (issues 393 and 394)', async () => {
+  const png = (n: number) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, n])], 'image.png', { type: 'image/png' })
+  const pictures = (await addFiles([], [png(1), png(2), png(1), png(3)])).files
+  expect(pictures.map((f: any) => [f.name, f.image.name])).toEqual([['image.png', 'image.png'], ['image (2).png', 'image (2).png'], ['image (3).png', 'image (3).png']])
+  const first = (await addFiles([], [new File(['api'], 'index.ts')])).files
+  const both = (await addFiles(first, [new File(['web'], 'index.ts'), new File(['api'], 'index.ts'), new File(['x'], 'Makefile'), new File(['y'], 'Makefile')])).files
+  expect(both).toEqual([{ name: 'index.ts', text: 'api' }, { name: 'index (2).ts', text: 'web' }, { name: 'Makefile', text: 'x' }, { name: 'Makefile (2)', text: 'y' }])
+  expect(putFile(both, first[0]!)).toEqual(both)
 })
 
 test('an image is what its first bytes say, not what its name says', async () => {

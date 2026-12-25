@@ -68,6 +68,11 @@ describe('toolLineView', () => {
 })
 
 describe('transcriptRows', () => {
+  test('a task without its own worktree says so outside the folded steps (issue 402)', () => {
+    const rows = transcriptRows([{ role: 'tool', content: 'WARNING, no worktree was made: disk full. This task works in the SHARED project folder.' }, { role: 'user', content: 'go' }, { role: 'tool', content: 'Read a.ts' }])
+    expect(rows.map((r) => [r.kind, r.role])).toEqual([['message', 'notice'], ['message', 'user'], ['steps', undefined]])
+    expect(turns(rows)[0].work).toHaveLength(1)
+  })
   test('groups consecutive tool messages into one steps row', () => {
     const rows = transcriptRows([
       { role: 'user', content: 'hi' },

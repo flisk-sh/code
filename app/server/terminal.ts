@@ -1,6 +1,7 @@
 // The person's own shell, on its own loopback origin with its own secret (ADR-127). The agent has no path here:
 // nothing in this file is read by the loop, and no byte of the shell is logged or stored.
 import { timingSafeEqual } from 'node:crypto'
+import { readlinkSync } from 'node:fs'
 import { serveFile } from './static'
 
 const FILES = new Map([['/', 'terminal.html'], ['/terminal.js', 'terminal.js'], ['/terminal.css', 'terminal.css']])
@@ -27,6 +28,11 @@ export function startTerminal(o: TerminalOpts) {
   const idle = async (pid: number) => {
     const [pgid, tpgid] = (await new Response(Bun.spawn(['ps', '-o', 'pgid=,tpgid=', '-p', String(pid)]).stdout).text()).trim().split(/\s+/)
     return pgid === tpgid
+  }
+  // Where the shell is now. Linux says it in /proc; macOS needs lsof. Empty: not known.
+  const where = async (pid: number) => {
+    try { return readlinkSync(`/proc/${pid}/cwd`) } catch { /* not Linux */ }
+    try { return (await new Response(Bun.spawn(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { stderr: 'ignore' }).stdout).text()).match(/^n(\/.*)$/m)?.[1] ?? '' } catch { return '' }
   }
   type Data = { proc?: ReturnType<typeof Bun.spawn>; watching?: boolean }
   const server = Bun.serve<Data, never>({
@@ -77,6 +83,8 @@ export function startTerminal(o: TerminalOpts) {
             if (ws.readyState === 1) ws.send('done')
           })()
         }
+        // The terminal page asks before it types a line from the chat: is the shell at its prompt, and in which folder.
+        if (m.t === 'where') void Promise.all([idle(proc.pid), where(proc.pid)]).then(([atPrompt, cwd]) => { if (ws.readyState === 1) ws.send(JSON.stringify({ idle: atPrompt, cwd })) })
         const size = (n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) < 1000
         if (m.t === 'size' && size(m.cols) && size(m.rows)) proc.terminal?.resize(m.cols as number, m.rows as number)
       },

@@ -391,6 +391,17 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card (proposed)
 - [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000 (accepted)
 - [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one (proposed)
+- [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000 (accepted)
+- [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner (accepted)
+- [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access (accepted)
+- [ADR-174](docs/adr/0174-a-model-turn-says-what-happened.md) The model gets the history its context allows, and a turn never ends without saying why (accepted)
+- [ADR-175](docs/adr/0175-commands-and-file-tools-for-real-projects.md) Commands get a time limit you can see, more of the environment, and file tools that handle large and Windows files (accepted)
+- [ADR-176](docs/adr/0176-reviews-and-strangers-comments.md) Babysit and Factory respect reviews, and a stranger's comment is data (accepted)
+- [ADR-177](docs/adr/0177-factory-never-gets-stuck.md) A Factory run always has a next step that a person can choose (accepted)
+- [ADR-178](docs/adr/0178-undo-says-what-it-did.md) Undo works per turn and per file, has a size limit, and says what it could not bring back (accepted)
+- [ADR-179](docs/adr/0179-worktrees-follow-the-real-repository.md) A task's worktree starts from a fresh default branch and says what it cannot hold (accepted)
+- [ADR-180](docs/adr/0180-the-mac-app-updates-itself.md) The installed Mac app offers an update and installs it after a click (accepted)
+- [ADR-181](docs/adr/0181-what-an-adr-status-means.md) An ADR status says whether the decision is in force, and one rule governs budgets (accepted)
 
 </details>
 

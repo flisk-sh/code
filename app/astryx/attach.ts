@@ -67,6 +67,24 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(bin)
 }
 
+/**
+ * One more attachment. Browsers call every pasted picture image.png and give a file only its base name, so a different
+ * file under a taken name gets a number. The same file again stays once.
+ */
+export function putFile(files: readonly Attached[], next: Attached): Attached[] {
+  const same = (f: Attached) => (isImage(f) ? isImage(next) && f.image.base64 === next.image.base64 : !isImage(next) && f.text === next.text)
+  const dot = next.name.lastIndexOf('.')
+  const [stem, ext] = dot > 0 ? [next.name.slice(0, dot), next.name.slice(dot)] : [next.name, '']
+  let name = next.name
+  for (let n = 2; ; n++) {
+    const twin = files.find((f) => f.name === name)
+    if (!twin) break
+    if (same(twin)) return [...files]
+    name = `${stem} (${n})${ext}`
+  }
+  return [...files, isImage(next) ? { name, image: { ...next.image, name } } : { ...next, name }]
+}
+
 // Adds what can be sent to what is already attached, and says why each other file was left out.
 export async function addFiles(have: readonly Attached[], picked: readonly File[]): Promise<{ files: Attached[]; refused: string[] }> {
   let files = [...have]
@@ -82,7 +100,7 @@ export async function addFiles(have: readonly Attached[], picked: readonly File[
         const kind = bytes && imageKind(bytes)
         if (!bytes) refused.push(`${file.name} could not be read`)
         else if (!kind) refused.push(`${file.name} is not really a png, jpeg, webp or gif image (its contents are something else)`)
-        else files = [...files.filter((f) => f.name !== file.name), { name: file.name, image: { name: file.name, mediaType: kind, base64: base64Of(bytes) } }]
+        else files = putFile(files, { name: file.name, image: { name: file.name, mediaType: kind, base64: base64Of(bytes) } })
       }
       continue
     }
@@ -92,7 +110,7 @@ export async function addFiles(have: readonly Attached[], picked: readonly File[
     else if (raw !== null && /[\0]/.test(raw)) refused.push(`${file.name} is not a text file or an image`)
     else {
       // Known token shapes are masked, as in tool results (ADR-117). An env file also loses values with secret names.
-      const next = raw === null ? null : [...files.filter((f) => f.name !== file.name), { name: file.name, text: redact(raw, [], { guess: /\.env\b/.test(file.name) }) }]
+      const next = raw === null ? null : putFile(files, { name: file.name, text: redact(raw, [], { guess: /\.env\b/.test(file.name) }) })
       if (!next || withFiles('', next).length > MESSAGE_LIMIT) refused.push(`${file.name} is too large (a message holds ${MESSAGE_LIMIT} characters)`)
       else files = next
     }

@@ -20,7 +20,7 @@ export async function startNewTask(text, { create, select, deliver, onNotice, on
     .catch((err) => {
       onNotice(describeTurnError(err))
       // A failed turn (502) keeps the message in the transcript.
-      if (err?.status !== 502) onFailed(goal, created.id)
+      if (err?.status !== 502) onFailed(goal, created.id, err)
     })
     .finally(() => {
       onRunning(false)

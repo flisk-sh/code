@@ -25,7 +25,7 @@ export const PrGlyph = (props) => (
 
 // Heroicons has no push pin. Filled once pinned.
 const pin = <path d="M8.5 4h7l-1 6.5 3 2.5v2h-11v-2l3-2.5zM12 15v5.5" />
-const PinGlyph = (props) => <svg {...line} {...props}>{pin}</svg>
+export const PinGlyph = (props) => <svg {...line} {...props}>{pin}</svg>
 const PinnedGlyph = (props) => <svg {...line} {...props} fill="currentColor">{pin}</svg>
 
 // The browser's own voice. Where there is none, no Read aloud button is drawn.

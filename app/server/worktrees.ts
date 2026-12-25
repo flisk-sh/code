@@ -72,7 +72,7 @@ export async function freshBase(repo: string): Promise<{ base: string; note?: st
       else failed = asked.reason
     }
     const branch = named.replace(/^origin\//, '')
-    if (named.startsWith('origin/') && NAME.test(branch) && !/^[-.]|\.\./.test(branch)) {
+    if (named.startsWith('origin/') && NAME.test(branch) && !/(?:^[-.])|(?:\.\.)/.test(branch)) {
       const got = await askOrigin(repo, until, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--upload-pack=git-upload-pack', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`)
       if (!got.ok) failed = got.reason
       // What a clone records. Changes then compares with the same branch.

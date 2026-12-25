@@ -964,7 +964,7 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   /** What a pull request looks like, for telling whether anything changed since. */
-  const looks = (pr: PrView) => JSON.stringify([pr.mergeable, pr.draft, pr.checks.map((c) => `${c.name} ${outcome(c)}`).sort()])
+  const looks = (pr: PrView) => JSON.stringify([pr.mergeable, pr.draft, pr.checks.map((c) => `${c.name} ${outcome(c)}`).sort((a, b) => a.localeCompare(b))])
 
   /** The branch moved on GitHub. Commits put on top are taken in; anything else is the person's. False: not now. */
   async function takeIn(r: Run, i: Item, head: string): Promise<boolean> {

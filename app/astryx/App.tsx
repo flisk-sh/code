@@ -1623,7 +1623,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
-          {panel === 'profile' ? <ProfilePanel status={status} setStatus={setStatus} /> : ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
+          {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
+          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
+          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
     </Dialog>

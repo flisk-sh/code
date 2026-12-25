@@ -190,6 +190,8 @@ export function takeSecret(loc, hist) {
 function App({ secret }) {
   const [shown, setShown] = useState([])
   const [status, setStatus] = useState('Loading...')
+  // A failed decision is said until the next one: the refresh every two seconds must not wipe it.
+  const [failed, setFailed] = useState(null)
   const seen = useRef(new Map())
   const refresh = useCallback(async () => {
     const r = await fetch('/pending', { headers: { 'x-approval-nonce': secret } }).catch(() => null)
@@ -199,17 +201,18 @@ function App({ secret }) {
     setShown(keep(seen.current, approvals))
   }, [secret])
   const decide = useCallback(async (path, body) => {
+    setFailed(null)
     const err = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-approval-nonce': secret }, body: JSON.stringify({ ...body, nonce: secret }) })
       .then((r) => (r.ok ? null : `${path} failed: HTTP ${r.status}`), () => `${path} failed`)
     await refresh()
-    if (err) setStatus(err)
+    setFailed(err)
     return err
   }, [secret, refresh])
   useEffect(() => { refresh(); const t = setInterval(refresh, 2000); return () => clearInterval(t) }, [refresh])
   return (
     <>
       <Text as="h1" display="block" weight="semibold" className="ap-head">Approvals</Text>
-      <Text id="status" display="block" type="supporting" color="secondary" className="ap-head">{status}</Text>
+      <Text id="status" display="block" type="supporting" color="secondary" className="ap-head">{failed ? `${failed}. ${status}` : status}</Text>
       <div id="list">{shown.map((a) => <Approval key={a.approvalId} a={a} decide={decide} />)}</div>
     </>
   )

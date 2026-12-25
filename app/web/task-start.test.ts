@@ -104,6 +104,14 @@ describe('createPrettify', () => {
     expect(await done).toBe(false)
     expect(box.value).toBe('fix login now')
   })
+  test('forget ends the undo and the line that offers it', async () => {
+    const { p, log } = make(async () => 'Fix the login bug.')
+    await p.run()
+    p.forget()
+    expect(p.canUndo()).toBe(false)
+    expect(p.undo()).toBe(false)
+    expect(log.at(-1)).toBe('')
+  })
   test('undo hands focus back to the composer, since the Undo button hides itself', async () => {
     const { box, p } = make(async () => 'Fix the login bug.')
     let focused = 0

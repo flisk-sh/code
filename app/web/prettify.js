@@ -52,7 +52,9 @@ export function createPrettify({ box, enhance, onStatus, onBusy, onUndoChange })
     },
     // Sending or typing makes the saved text stale.
     forget() {
-      if (before !== null) setBefore(null)
+      if (before === null) return
+      setBefore(null)
+      onStatus('')
     },
   }
 }

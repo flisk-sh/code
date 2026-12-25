@@ -795,6 +795,8 @@ function usePrettify({ value, setValue, disabled }) {
   const run = () => { if (!disabled) pretty.current.run().then(() => focusBox()) }
   const undo = () => pretty.current.undo()
   const forget = () => pretty.current.forget()
+  // Any other text in the box (typed, or another task's draft) ends the undo, which would overwrite it.
+  useEffect(() => { if (canUndo && value !== improved.current) forget() }, [value, canUndo])
   const keys = useRef({ run, undo })
   keys.current = { run, undo }
   useEffect(() => {

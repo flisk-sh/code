@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
-import { sidebarClosed, sidebarTight } from '../web/model.js'
+import { readableTitle } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { putFile, takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
@@ -323,7 +323,7 @@ test('the branch and folder names are the same on the chip, in the ... menu and 
   const { branchLabel, folderLabel } = await import('./topbar')
   const agent = (over: object) => ({ activeId: '1', active: null, branch: 'main', workIn: 'worktree', status: { gitRepo: true }, ...over })
   expect(branchLabel(agent({ activeId: null }))).toBe('new worktree')
-  expect(branchLabel(agent({ activeId: null, workIn: 'folder' }))).toBe('checkout: main')
+  expect(branchLabel(agent({ activeId: null, workIn: 'folder' }))).toBe('main')
   expect(branchLabel(agent({ active: { madeBranch: 'feat' } }))).toBe('feat')
   expect(branchLabel(agent({ branch: '' }))).toBe(null)
   const gone = agent({ active: { worktree: { name: 'wt', branch: 'b', missing: true } } })
@@ -556,34 +556,33 @@ test('a missing model list says why, and a sign-in asks before it replaces a pas
   expect(app).toContain('onClick={askSignIn}')
 })
 
-test('sidebar closed keeps the title clear of the switcher', async () => {
+test('the native switcher fits in the open sidebar and the closed one keeps the title clear of it', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
   const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
   // the page is marked only when the native sidebar handler exists
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
-  expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
   // behind another window no animation frame runs: a timer reports too, and the app starts with icons only
   expect(page).toContain('late = setTimeout(report, 200)')
   expect(await read('../../mac/FliskCode.swift')).toMatch(/switcher = pill\n\s*fitSwitcher\(sidebarRight: 0\)/)
-  // closed: the title starts after x 247
-  // open but narrow: the title moves past the switcher, and a wide sidebar changes nothing
-  expect([48, 227, 254, 255, 400].map(sidebarTight)).toEqual([false, true, true, false, false])
-  expect(css).toMatch(/\.fl-native-tight body \.fl-main \.fl-topleft \{ padding-left: 24px; \}/)
-  // it replaces the closed sidebar's 170px header padding (shell.css) instead of stacking a margin on it, and outranks that rule
-  expect(css).toContain('body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }')
-  expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 190px; \}/)
-  expect(css).not.toMatch(/fl-native-closed[^{]*\.fl-title[^{]*\{[^}]*margin-left/)
-  // narrow sidebar: no search field
-  expect(css).toMatch(/@container \(max-width: 250px\) \{[^}]*Search tasks[^}]*display: none/)
+  // the switcher is 82px wide with icons only and ends before the narrowest sidebar (220px)
+  const x = Number(/switcherX: CGFloat = (\d+)/.exec(await read('../../mac/FliskCode.swift'))?.[1])
+  expect(x + 82).toBeLessThan(220)
+  // closed: the 48px strip and the header's padding start the title after it
+  const pad = Number(/Expand sidebar"\]\) \.fl-chat [^{]*\{ padding-left: (\d+)px/.exec(css)?.[1])
+  expect(48 + pad).toBeGreaterThan(x + 82)
   // sidebar-open rules unchanged
   expect(css).toContain('.fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }')
   expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
 })
 
-test('sidebarClosed tells the open sidebar from the closed strip', () => {
-  expect(sidebarClosed(327)).toBe(false)
-  expect(sidebarClosed(55)).toBe(true)
-  expect(sidebarClosed(0)).toBe(true)
+test('every popover opens above or below its button', async () => {
+  // Astryx knows 'above' and 'below'; 'top' and 'bottom' fell back to the side and covered the button
+  for (const file of ['App.tsx', 'Limits.tsx']) expect(await Bun.file(new URL(`./${file}`, import.meta.url)).text()).not.toMatch(/placement="(top|bottom)"/)
+})
+
+test("a Factory's mark is not part of the title", () => {
+  expect(readableTitle('[factory:1645d433:plan] Plan the checkout')).toBe('Plan the checkout')
+  expect(readableTitle('Fix [factory:x] parsing')).toBe('Fix [factory:x] parsing')
 })
 
 // The saved default mode for new tasks.

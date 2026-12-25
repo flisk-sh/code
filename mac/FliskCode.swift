@@ -332,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   // MARK: app switcher (Code | Browser), the same pill as in Flisk Browser
   var switcher: NSView?
   var hints: [NSView] = [], labels: [NSView] = []
-  let switcherX: CGFloat = 164  // right after the sidebar, back and forward buttons
+  let switcherX: CGFloat = 134  // right after the sidebar button; icons only it ends at x 216, inside the narrowest sidebar (220)
 
   func buildSwitcher() {
     func segment(_ name: String, _ label: String, _ key: String, _ selected: Bool, _ action: Selector) -> NSView {
@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     for v in pill.arrangedSubviews { v.heightAnchor.constraint(equalToConstant: 30).isActive = true }
     let host = window.contentView!
     host.addSubview(pill, positioned: .above, relativeTo: web)
-    NSLayoutConstraint.activate([pill.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: switcherX), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 12)])
+    NSLayoutConstraint.activate([pill.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: switcherX), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 8)])
     switcher = pill
     fitSwitcher(sidebarRight: 0)  // icons only until the page says how much room there is
   }
@@ -396,11 +396,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     alert.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { ws.open(URL(string: "https://github.com/flisk-sh/browser/releases")!) } }
   }
 
-  // Put the traffic lights inside the web header's pill (left 8, top 8, height 44; dots 14pt, 20pt apart from x 22).
+  // Put the traffic lights inside the web header's pill (left 8, top 4, height 44; dots 14pt, 20pt apart from x 22).
   func placeTrafficLights() {
     let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
     guard let first = window.standardWindowButton(.closeButton), let bar = first.superview?.superview else { return }
-    let h: CGFloat = 60  // pill centre sits 30pt below the top
+    let h: CGFloat = 52  // pill centre sits 26pt below the top, the middle of the page's 52px header
     bar.frame = NSRect(x: 0, y: window.frame.height - h, width: bar.superview?.frame.width ?? window.frame.width, height: h)
     for (i, kind) in kinds.enumerated() {
       guard let b = window.standardWindowButton(kind) else { continue }

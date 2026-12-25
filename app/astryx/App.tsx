@@ -591,7 +591,8 @@ function useSeen(id, n) {
     if (opened.current?.id !== id) opened.current = { id, done: false }
     if (id && n && !opened.current.done) { opened.current.done = true; back() }
   }, [id, n > 0])
-  useEffect(() => { if (id) keep() }, [id, n])
+  // Not the 0 of a task still loading: the next look would count from there.
+  useEffect(() => { if (id && n) keep() }, [id, n])
   useEffect(() => { window.addEventListener('focus', back); return () => window.removeEventListener('focus', back) })
   return at.id === id ? at.at : -1
 }
@@ -1073,7 +1074,7 @@ function treeOf(paths, onPick, selected) {
       let node = level.find((n) => n.id === id)
       if (!node) {
         const isDir = i < parts.length - 1
-        node = { id, label: name, startContent: <span data-file={full}><FileMark path={isDir ? 'x.dir' : full} isDir={isDir} /></span> }
+        node = { id, label: name, startContent: <span data-file={isDir ? undefined : full}><FileMark path={isDir ? 'x.dir' : full} isDir={isDir} /></span> }
         if (isDir) { node.children = []; node.isExpanded = true } else { node.onClick = () => onPick(full); node.isSelected = full === selected }
         level.push(node)
       }
@@ -1145,7 +1146,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
     const was = from.current
     if (was === null) return
     if (sel) pane.current?.querySelector('button')?.focus()
-    else pane.current?.querySelector(`[data-file="${CSS.escape(was)}"]`)?.closest('button, a, [tabindex]')?.focus()
+    else pane.current?.querySelector(`[data-file="${CSS.escape(was)}"]`)?.closest('[role="treeitem"]')?.focus()
     if (!sel) from.current = null
   }, [sel])
   if (sel) {

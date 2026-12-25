@@ -2,7 +2,7 @@
 // The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppShell } from '@astryxdesign/core/AppShell'
+import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
@@ -207,7 +207,8 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
 }
 
 export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
-  const toast = useToast()
+  // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
+  const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
   const [query, setQuery] = useState('')
@@ -265,7 +266,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
             <StatusDot variant="warning" label="Minimize" />
             <StatusDot variant="success" label="Zoom" />
           </HStack>
-          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
+          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => (isMobile ? toggleMobileNav() : handleRef?.current?.getCollapseState()?.toggle())} />
           <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
           <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
         </HStack>

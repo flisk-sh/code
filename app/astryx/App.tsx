@@ -243,6 +243,8 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     const pin = !on.every((t) => t.pinned)
     const change = async (patch) => {
       setPicked([])
+      // Nothing is marked any more, so the next Cmd-click starts from the open task, not from an unmarked row.
+      anchor.current = null
       for (const t of on) await onUpdate(t.id, patch)
     }
     return [
@@ -253,7 +255,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     ]
   }
   // A right click outside the selection drops it.
-  const onMenu = (id) => { if (!chosen.includes(id)) setPicked([]) }
+  const onMenu = (id) => { if (!chosen.includes(id)) { setPicked([]); anchor.current = null } }
   return (
     <SideNav
       handleRef={handleRef}

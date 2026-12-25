@@ -3,7 +3,7 @@
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, sidebarTight, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -39,6 +39,7 @@ if (nativeSidebar) {
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
     document.documentElement.classList.toggle('fl-native-closed', sidebarClosed(right))
+    document.documentElement.classList.toggle('fl-native-tight', sidebarTight(right))
     if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
   }
   const soon = () => { if (!queued) { queued = true; requestAnimationFrame(report) } }

@@ -127,7 +127,9 @@ const trimEndWhile = (text, re) => {
   return text.slice(0, end)
 }
 // The text without a "Failed" the tool row ends with, and the blank before it.
-const dropFailed = (text) => (text.endsWith('Failed') ? text.slice(0, -'Failed'.length).trimEnd() : text)
+// A command that Claude ran says its exit code too: "Failed (exit 1)".
+const FAILED = /(?:^|\s)Failed(?: \(exit \d+\))?$/
+const dropFailed = (text) => (FAILED.test(text) ? text.replace(FAILED, '').trimEnd() : text)
 // A text cut mid-word loses that word and the blank before it; one word stays as it is.
 const dropLastWord = (text) => {
   let at = text.length
@@ -208,7 +210,7 @@ export function toolLineView(text, fallback = 'Other') {
   const path = writes ? rest.slice(0, rest.length - stat.length).trim() : ''
   const files = path ? path.split(', ') : []
   const [added, removed] = stat ? stat.split(' ') : []
-  return { verb, rest, files, added, removed, failed: /\sFailed$/.test(s), refused: verb === 'Not done' }
+  return { verb, rest, files, added, removed, failed: FAILED.test(s), refused: verb === 'Not done' }
 }
 
 // Tool lines as the call list Astryx ChatToolCalls draws. A call that failed or never ran is an error row.
@@ -662,6 +664,18 @@ export function ranCommands(rows) {
 // "Open in Files" may name a file without its folders.
 export function matchPath(paths, name) {
   return paths.find((p) => p === name) ?? paths.find((p) => p.endsWith(`/${name}`)) ?? name
+}
+
+// Where a link in a reply leads inside the app: `id` for a heading, `path` for a file, or null for a web address.
+// A file may be written with its full path, a leading "./" or a line number; `paths` are the files the app knows.
+export function localLink(href, paths = []) {
+  let to = String(href ?? '')
+  try { to = decodeURIComponent(to) } catch { /* a stray %: as it is written */ }
+  if (to.startsWith('#')) return { id: to.slice(1) }
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(to)) return null
+  const name = to.replace(/[?#].*$/, '').replace(/:\d{1,7}(?::\d{1,7})?$/, '').replace(/^(?:\.\/)+/, '')
+  const [known] = paths.filter((p) => `/${name}`.endsWith(`/${p}`)).sort((a, b) => b.length - a.length)
+  return name ? { path: known ?? name } : null
 }
 
 // A command that took less than this leaves no card behind once it ends.

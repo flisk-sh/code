@@ -20,6 +20,7 @@ import { CalendarIcon } from '@heroicons/react/24/outline'
 import { createRoutine, deleteRoutine, dismissRepeat, listMessages, listRoutines, runRoutine, updateRoutine } from '../web/api.js'
 import { buildSchedule, describeSchedule, draftOf, findRepeat, hintQuote, repeatTasks, stripAttachments, lastRunLabel, nextRunLabel, scheduleFields, WEEKDAYS } from '../web/routines.js'
 import { describeError } from '../web/dom.js'
+import { readableTitle } from '../web/model.js'
 import { DEMO } from './agent'
 import { BabysitRows } from './Babysit'
 
@@ -182,7 +183,7 @@ export function ScheduledPage({ routines, babysit, tasks = [], onOpen, onNew, on
         <VStack gap={2} hAlign="stretch">
           <Heading level={2} type="heading-2">Babysit</Heading>
           <Text color="secondary">Watches on pull requests. Each one waits for Start; nothing is checked before.</Text>
-          <BabysitRows babysit={babysit} watches={babysit.watches} titleOf={(id) => tasks.find((t) => String(t.id) === String(id))?.title || 'Open task'} onOpen={onOpen} />
+          <BabysitRows babysit={babysit} watches={babysit.watches} titleOf={(id) => readableTitle(tasks.find((t) => String(t.id) === String(id))?.title) || 'Open task'} onOpen={onOpen} />
         </VStack>
       )}
       {routines.routines.map((r) => (

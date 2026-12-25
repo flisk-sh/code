@@ -144,7 +144,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
         <div className="fl-mp-foot">
           <Button label="Add a provider" variant="ghost" size="sm" icon={<PlusIcon width="14" height="14" />} onClick={() => { setOpen(false); onOpenSettings?.() }} />
           {notice && rows.length > 0 && <span className="fl-mp-meta" role="status">{notice}</span>}
-          {local && <Button label="About the login on this computer" variant="ghost" size="sm" tooltip={local.note} icon={<ComputerDesktopIcon width="14" height="14" />}>About my login</Button>}
+          {local && <Button label="About the login on this computer" variant="ghost" size="sm" tooltip={local.note} onClick={() => say(local.note)} icon={<ComputerDesktopIcon width="14" height="14" />}>About my login</Button>}
         </div>
       }
     />

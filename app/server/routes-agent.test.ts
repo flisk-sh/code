@@ -734,10 +734,13 @@ describe('routine routes and timer', () => {
     await t.call('/api/routines', 'POST', { prompt: 'keep me', schedule: daily })
     expect((await t.call('/api/routines/dismiss', 'POST', { key: 'fix the build' })).body.dismissed).toEqual(['fix the build'])
     expect((await t.call('/api/routines/dismiss', 'POST', { key: '' })).status).toBe(400)
+    const long = 'check every failing test '.repeat(40).trim() // a long prompt can be dismissed too
+    expect((await t.call('/api/routines/dismiss', 'POST', { key: long })).body.dismissed).toEqual(['fix the build', long])
+    expect((await t.call('/api/routines/dismiss', 'POST', { key: 'x'.repeat(20_001) })).status).toBe(400)
     t.reopen()
     const back = (await t.call('/api/routines')).body
     expect(back.routines.map((r: Routine) => r.prompt)).toEqual(['keep me'])
-    expect(back.dismissed).toEqual(['fix the build'])
+    expect(back.dismissed).toEqual(['fix the build', long])
     expect(JSON.parse(readFileSync(join(t.dir, 'routines.json'), 'utf8')).routines).toHaveLength(1)
     t.done()
   })

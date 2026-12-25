@@ -11,12 +11,13 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Text } from '@astryxdesign/core/Text'
 import { Timer } from '@astryxdesign/core/Timer'
+import { useClipboard } from '@astryxdesign/core/hooks'
 import { CheckIcon, ChevronRightIcon, ClipboardDocumentIcon, CommandLineIcon, MinusIcon, XMarkIcon } from '@heroicons/react/24/outline'
 import { agentState, attention, duration, endedOf, commandFailure, groupLine, marks, waitingLine, pasteable, planNow, plural, stepGroups, toolCalls } from '../web/model.js'
 
 const SHORT = 8
 const link = (label, onClick, key) => <Button key={key} label={label} variant="ghost" size="sm" onClick={onClick} />
-// Small icon + label button: the command's own actions (Copy, Run in terminal tab, Paste into terminal).
+// Small icon + label button: the command's own actions (Copy, Show in terminal tab, Paste into terminal).
 const s20Action = (label, icon, onClick) => <Button key={label} label={label} variant="ghost" size="sm" className="s20-command-btn" icon={<Icon icon={icon} size="sm" />} onClick={onClick}>{label}</Button>
 const Line = ({ verb, text, call }) => (
   <span className="fl-line">
@@ -112,11 +113,12 @@ const Plain = ({ text }) => <CodeBlock code={text} hasCopyButton isWrapped maxHe
 // One call can change several files: each gets its own changes and its own way to Files.
 function Box({ call, live, folder, onOpen, onPaste, diffOf }) {
   const [diff, setDiff] = useState(false)
+  const { copy, isCopied } = useClipboard({ announce: 'Copied' })
   if (call.name === 'Ran') {
     return (
       <Terminal command={call.target} about={call.about} output={call.data} folder={folder} state={call.running ? (live ? 'Running' : 'No result') : endedOf(call.data) === 'timed-out' ? 'Timed out' : endedOf(call.data) === 'interrupted' ? 'Interrupted' : call.status === 'error' ? 'Failed' : 'Done'}>
-        {s20Action('Copy', ClipboardDocumentIcon, () => navigator.clipboard.writeText(call.target))}
-        {onPaste && s20Action('Run in terminal tab', CommandLineIcon, () => onOpen('terminal', call.key))}
+        {s20Action(isCopied ? 'Copied' : 'Copy', isCopied ? CheckIcon : ClipboardDocumentIcon, () => copy(call.target))}
+        {onPaste && s20Action('Show in terminal tab', CommandLineIcon, () => onOpen('terminal', call.key))}
         {onPaste && pasteable(call.target) && s20Action('Paste into terminal', CommandLineIcon, () => onPaste(call.target))}
       </Terminal>
     )

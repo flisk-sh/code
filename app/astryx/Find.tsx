@@ -74,9 +74,10 @@ export function Find({ taskId }) {
   }
   if (!open) return null
   return (
-    <HStack gap={1} vAlign="center" className="fl-find">
+    // Escape closes it from its buttons too, and is used up here: the page would take it as "stop the task".
+    <HStack gap={1} vAlign="center" className="fl-find" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }}>
       <TextInput label="Find in thread" isLabelHidden size="sm" value={q} onChange={setQ} placeholder="Find in thread" hasAutoFocus autoComplete="off"
-        onKeyDown={(e) => { if (e.key === 'Enter') step(e.shiftKey ? -1 : 1); if (e.key === 'Escape') close() }} />
+        onKeyDown={(e) => { if (e.key === 'Enter') step(e.shiftKey ? -1 : 1); }} />
       <Text type="supporting" color="secondary">{q ? (count ? `${Math.min(at, count - 1) + 1}/${count}` : 'No match') : ''}</Text>
       <span className="fl-sr" role="status" aria-live="polite" aria-atomic="true">{q ? (count ? `Match ${Math.min(at, count - 1) + 1} of ${count}` : 'No match') : ''}</span>
       <Button label="Previous match" variant="ghost" size="sm" isIconOnly isDisabled={!count} icon={<Icon icon={ChevronUpIcon} size="sm" />} onClick={() => step(-1)} />

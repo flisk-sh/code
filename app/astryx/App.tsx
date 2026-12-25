@@ -2,7 +2,7 @@
 // The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppShell } from '@astryxdesign/core/AppShell'
+import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell'
 import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
@@ -114,13 +114,13 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
 import { liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
-import { composerKey, followUps } from './followup'
+import { composerKey, followUps, withSuggestion } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
@@ -134,15 +134,15 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WorkLine, WorkSay } from './Live'
-import { topbarItems } from './topbar'
+import { branchLabel, folderLabel, topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
 import { Actions, BranchGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
-import { pullRequestLinks } from '../web/tasks-list.js'
+import { keepsWorktree, pullRequestLinks } from '../web/tasks-list.js'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
 import { ParallelView } from './Parallel'
@@ -206,8 +206,9 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
-  const toast = useToast()
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef }) {
+  // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
+  const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
   const [query, setQuery] = useState('')
@@ -242,7 +243,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     const pin = !on.every((t) => t.pinned)
     const change = async (patch) => {
       setPicked([])
-      for (const t of on) await agent.update(t.id, patch)
+      for (const t of on) await onUpdate(t.id, patch)
     }
     return [
       ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }, { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => onConvert(task) }]),
@@ -265,7 +266,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
             <StatusDot variant="warning" label="Minimize" />
             <StatusDot variant="success" label="Zoom" />
           </HStack>
-          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
+          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => (isMobile ? toggleMobileNav() : handleRef?.current?.getCollapseState()?.toggle())} />
           <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
           <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
         </HStack>
@@ -310,7 +311,7 @@ function Landing({ onPick }) {
       </VStack>
       <HStack gap={3} wrap="wrap" hAlign="center">
         {SUGGESTIONS.map((s) => (
-          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(`${s.prompt}: `)}>
+          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(s.prompt)}>
             <Text type="label" weight="semibold">{s.heading}</Text>
           </ClickableCard>
         ))}
@@ -415,16 +416,18 @@ function ModePicker({ value, onChange, days, onDays }) {
   )
 }
 
-// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
+// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T cycles up, Option+Shift+T cycles down.
 function EffortPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
   const i = Math.max(0, EFFORTS.findIndex((e) => e.value === value))
   const step = (d) => onChange(EFFORTS[Math.min(EFFORTS.length - 1, Math.max(0, i + d))].value)
+  // Past the last level it starts again at the first; the step buttons stop there instead.
+  const cycle = (d) => onChange(EFFORTS[(i + d + EFFORTS.length) % EFFORTS.length].value)
   useEffect(() => {
     const onKey = (e) => {
       if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyT') return
       e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
+      cycle(e.shiftKey ? -1 : 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -440,7 +443,7 @@ function EffortPicker({ value, onChange }) {
             </button>
           ))}
           <Divider />
-          <button type="button" className="fl-effort-row" onClick={() => step(1)}>
+          <button type="button" className="fl-effort-row" onClick={() => cycle(1)}>
             <span>Cycle</span><Kbd keys="alt+t" />
           </button>
         </VStack>
@@ -755,6 +758,20 @@ function Queue({ agent }) {
 // `status` is shown under the composer and read out (role=status). Ctrl+P runs it from the box; Cmd/Ctrl+Z restores
 // the original while the box still holds the rewrite.
 const COMPOSER_BOX = '.fl-chat [contenteditable="true"], .fl-chat textarea'
+// Puts the caret at the end of the message box, once the text just set is drawn.
+const focusBox = () => requestAnimationFrame(() => {
+  const el = document.querySelector(COMPOSER_BOX)
+  if (!el) return
+  el.focus()
+  if (el.isContentEditable) {
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(r)
+  } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
+})
 function usePrettify({ value, setValue, disabled }) {
   const latest = useRef(value)
   latest.current = value
@@ -762,19 +779,6 @@ function usePrettify({ value, setValue, disabled }) {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
-  const focusBox = () => requestAnimationFrame(() => {
-    const el = document.querySelector(COMPOSER_BOX)
-    if (!el) return
-    el.focus()
-    if (el.isContentEditable) {
-      const r = document.createRange()
-      r.selectNodeContents(el)
-      r.collapse(false)
-      const sel = window.getSelection()
-      sel?.removeAllRanges()
-      sel?.addRange(r)
-    } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
-  })
   const pretty = useRef(null)
   if (!pretty.current) {
     pretty.current = createPrettify({
@@ -792,6 +796,8 @@ function usePrettify({ value, setValue, disabled }) {
   const run = () => { if (!disabled) pretty.current.run().then(() => focusBox()) }
   const undo = () => pretty.current.undo()
   const forget = () => pretty.current.forget()
+  // Any other text in the box (typed, or another task's draft) ends the undo, which would overwrite it.
+  useEffect(() => { if (canUndo && value !== improved.current) forget() }, [value, canUndo])
   const keys = useRef({ run, undo })
   keys.current = { run, undo }
   useEffect(() => {
@@ -839,6 +845,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
   const [refused, setRefused] = useState([])
   const [openModel, setOpenModel] = useState(0)
+  const toggleSkills = useRef(null)
   const picker = useRef(null)
   // Below this footer width Skills and Effort leave the row for the + menu (the same width as the container query in shell.css).
   const mark = useRef(null)
@@ -924,11 +931,13 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   useEffect(() => {
     const lost = agent.activeId == null ? undefined : agent.retry[agent.activeId]
     if (lost === undefined) return
-    setValue((v) => mergeDraft(v, lost))
+    const back = takeBack(lost.content, lost.images)
+    setValue((v) => mergeDraft(v, back.text))
+    if (back.files.length) setFiles((all) => [...all.filter((f) => !back.files.some((b) => b.name === f.name)), ...back.files])
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (
-    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
+    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} toggle={toggleSkills} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
@@ -1000,7 +1009,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void attach([...e.target.files]); e.target.value = '' }} />
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
-          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
+          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => toggleSkills.current()} />
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
@@ -1083,7 +1092,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   const picked = pick?.task === agent.activeId ? pick.path : ''
   const changed = agent.changes?.files ?? []
   const all = [...new Set([...changed.map((f) => f.path), ...(agent.git?.rows ?? []).map((r) => r.path)])].filter((p) => !p.endsWith('/'))
-  const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
+  const paths = all.filter((p) => p.toLowerCase().includes(filter.trim().toLowerCase()))
   const sel = picked ? matchPath(all, picked) : ''
   const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
   const stat = changed.find((f) => f.path === sel)
@@ -1109,12 +1118,13 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   return (
     <Pane>
       <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
+      {!paths.length && <Text type="supporting" color="secondary">No file name matches.</Text>}
       <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => setPick({ task: agent.activeId, path }), sel)} />
     </Pane>
   )
 }
 
-// `focus` is the command "Open in Terminal" was pressed on: scroll to it and mark it.
+// `focus` is the command "Show in terminal tab" was pressed on: scroll to it and mark it.
 function TerminalView({ agent, focus, onReveal }) {
   const [tab, setTab] = useState('terminal')
   const marked = useRef(null)
@@ -1138,6 +1148,7 @@ function TerminalView({ agent, focus, onReveal }) {
           </Terminal>
         </div>
       ))}
+      {!shown.length && agent.status.terminal && <Text type="supporting" color="secondary">{tab === 'terminal' ? 'No commands from the agent yet.' : 'No problems.'}</Text>}
       {!shown.length && !agent.status.terminal && <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title={tab === 'terminal' ? 'No commands yet' : 'No problems'} description="Commands the agent runs are listed here." />}
     </Pane>
   )
@@ -1169,11 +1180,14 @@ function AgentView({ agent, focus, onOpen, onPaste, onReveal }) {
 }
 
 function BrowserView() {
-  const [url, setUrl] = useState('http://localhost:3000')
+  const [typed, setUrl] = useState('http://localhost:3000')
+  const url = typed.trim()
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/i.test(url)
+  const go = () => window.open(url, '_blank', 'noopener')
   return (
     <Pane>
-      <TextInput label="Address" isLabelHidden size="sm" value={url} onChange={setUrl} startIcon={GlobeAltIcon} />
-      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url)} onClick={() => window.open(url, '_blank', 'noopener')} />
+      <TextInput label="Address" isLabelHidden size="sm" value={typed} onChange={setUrl} onKeyDown={(e) => e.key === 'Enter' && local && go()} startIcon={GlobeAltIcon} />
+      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!local} onClick={go} />
       <EmptyState isCompact icon={<Icon icon={GlobeAltIcon} size="md" />} title="No preview inside this panel yet" description="Local addresses open in a new tab." />
     </Pane>
   )
@@ -1188,7 +1202,7 @@ function EnvironmentPopover({ agent }) {
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
     ...(agent.active?.worktree ? [{ icon: FolderIcon, label: `Worktree: ${agent.active.worktree.name}` }] : []),
-    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.active?.madeBranch ? agent.active.madeBranch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
+    { icon: BranchGlyph, label: branchLabel(agent) ?? 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
@@ -1286,7 +1300,7 @@ export function Details({ agent, factory, onOpen }) {
         {prs.map((pr) => (
           <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
-        {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
+        {open && <Text type="supporting" color="secondary">{git?.error ? 'Git could not list uncommitted files.' : loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
         {open && loose.map((r, i) => (
           <Fragment key={r.key}>
@@ -1322,19 +1336,22 @@ export function Details({ agent, factory, onOpen }) {
   )
 }
 
-function RenameDialog({ agent, task, onClose }) {
+// The longest name the server takes (MAX_TITLE_CHARS in routes-agent.ts).
+const TITLE_LIMIT = 200
+
+function RenameDialog({ onUpdate, task, onClose }) {
   const [text, setText] = useState('')
   useEffect(() => setText(task?.title ?? ''), [task?.id])
   const save = () => {
     if (text.trim() === '') return
-    agent.update(task.id, { title: text.trim() })
+    onUpdate(task.id, { title: text.trim() })
     onClose()
   }
   return (
     <Dialog isOpen={task !== null} onOpenChange={onClose} purpose="form" width={520}>
       <DialogHeader title="Rename task" onOpenChange={onClose} hasDivider />
       <VStack gap={3} className="fl-dialog-body">
-        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus />
+        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus maxLength={TITLE_LIMIT} />
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={onClose} />
           <Button label="Rename" variant="primary" isDisabled={text.trim() === ''} onClick={save} />
@@ -1357,7 +1374,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
   const [catalog, setCatalog] = useState(null)
-  const [loadingModels, setLoadingModels] = useState(false)
+  const [loadingModels, setLoadingModels] = useState('') // the provider whose list is on its way
+  const [listFailed, setListFailed] = useState({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const current = providers.find((p) => p.id === tab) ?? providers[0]
@@ -1397,23 +1415,19 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (tab === 'flisk' && !DEMO) {
-      if (catalog === null) {
-        setLoadingModels(true)
-        call(keyFetch, '/api/catalog')
-          .then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : []))
-          .catch(() => setCatalog([]))
-          .finally(() => setLoadingModels(false))
-      }
-      return
-    }
-    if (!(current?.hasKey || current?.agent) || current?.off || DEMO) return
-    if (models[tab]) return
-    setLoadingModels(true)
-    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
-      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
-      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
-      .finally(() => setLoadingModels(false))
+    const flisk = tab === 'flisk'
+    if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
+    setLoadingModels(tab)
+    // A list that did not load is not kept, so coming back to the provider asks again.
+    call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
+      .catch(() => null)
+      .then((r) => {
+        const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
+        setListFailed((f) => ({ ...f, [tab]: !list }))
+        if (list && flisk) setCatalog(list)
+        else if (list) setModels((m) => ({ ...m, [tab]: list }))
+        setLoadingModels((now) => (now === tab ? '' : now))
+      })
   }, [tab])
 
   const save = async () => {
@@ -1424,11 +1438,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
         const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
         const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
-        if (!r?.ok) { setMessage('That does not look like a valid key. Check for missing or extra characters.'); return }
+        if (!r?.ok) { setMessage(r?.status === 400 ? 'That does not look like a valid key. Check for missing or extra characters.' : 'Could not save the key. Try again.'); return }
         setKeyValue('')
+        // The key is in even when the settings below are refused.
+        setStatus((s) => ({ ...s, providers: s.providers.map((p) => (p.id === tab ? { ...p, hasKey: true } : p)) }))
       }
       const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
-      if (!r?.ok) { setMessage('Check the base URL: https, or http on localhost only.'); return }
+      if (!r?.ok) { setMessage(r?.status === 400 && !current?.agent ? 'Check the base URL: https, or http on localhost only.' : 'Could not save. Try again.'); return }
       setDrafts({})
       onSaved()
     } catch {
@@ -1465,7 +1481,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
               <Text type="label" weight="semibold">Use for chat</Text>
               <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
             </VStack>
-            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off} value={isActive} onChange={(on) => on && save()} />
+            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off || isActive} disabledMessage={isActive ? 'Chat runs on this provider. To change it, turn on another one.' : undefined} value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
           {current?.agent ? <Text color="secondary">{current.note} {current.off ? 'It is off. To turn it on, pick one of its models in the model picker under the message box. ' : ''}{current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
@@ -1496,10 +1512,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden isDisabled={!!current?.off} value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>
+      {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
         {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={removeKey} />}
@@ -1511,44 +1528,41 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 }
 
 function ProfilePanel({ status, setStatus }) {
-  const on = status?.attribution !== false
-  const change = async (value) => {
-    setStatus((s) => ({ ...s, attribution: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ attribution: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, attribution: !value }))
+  // Shown at once, and put back with a note when the server did not take it.
+  const [failed, setFailed] = useState('')
+  const change = async (key, value, before) => {
+    setFailed('')
+    setStatus((s) => ({ ...s, [key]: value }))
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: value }) }).catch(() => null)
+    if (r?.ok) return
+    setStatus((s) => ({ ...s, [key]: before }))
+    setFailed(key)
   }
+  const failNote = (key) => failed === key && <Text type="supporting" color="secondary">Not saved. Try again.</Text>
+  const on = status?.attribution !== false
   // The pre-prompt (ADR-152): null asks the server for its default again.
   const [pre, setPre] = useState(null)
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
   // The token ceilings of a task (ADR-166), shown and typed in millions.
+  // Saved on Enter or on leaving the field, never while typing: the "1" of "100" would stop a running task.
   const [draft, setDraft] = useState({})
-  const saveCeiling = async (key, value) => {
-    setDraft((d) => ({ ...d, [key]: value }))
+  const [ceilingNote, setCeilingNote] = useState({})
+  const saveCeiling = async (key) => {
+    const value = draft[key]
+    if (value === undefined) return
+    const say = (note) => setCeilingNote((n) => ({ ...n, [key]: note }))
     const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
-    if (!Number.isSafeInteger(tokens) || tokens < 0) return
+    if (!Number.isSafeInteger(tokens) || tokens < 0) return say('Not saved. Type a number, like 25 or 0.5.')
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
-    if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
+    if (!r?.ok) return say('Not saved. Try again.')
+    setStatus((s) => ({ ...s, [key]: tokens }))
+    setDraft((d) => (d[key] === value ? { ...d, [key]: undefined } : d))
+    say('Saved')
   }
   const autoStart = status?.factoryAutoStart !== false
-  const changeAutoStart = async (value) => {
-    setStatus((s) => ({ ...s, factoryAutoStart: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryAutoStart: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryAutoStart: !value }))
-  }
   const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
-  const changeFactoryMode = async (value) => {
-    const before = factoryMode
-    setStatus((s) => ({ ...s, factoryMode: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ factoryMode: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, factoryMode: before }))
-  }
   const autoUpdate = status?.autoUpdate !== false
-  const changeAutoUpdate = async (value) => {
-    setStatus((s) => ({ ...s, autoUpdate: value }))
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ autoUpdate: value }) }).catch(() => null)
-    if (!r?.ok) setStatus((s) => ({ ...s, autoUpdate: !value }))
-  }
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1584,23 +1598,26 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Say Flisk Code made it</Text>
             <Text type="supporting" color="secondary">Adds a line with a link to Flisk Code to commit messages, pull requests and issues it writes.</Text>
+            {failNote('attribution')}
           </VStack>
-          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={change} />
+          <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={(v) => change('attribution', v, on)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
-          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
+          <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
               <Text type="supporting" color="secondary">When on, an Auto-Factory run goes to work as soon as its plan has no question. Co-Factory still shows the plan card.</Text>
+              {failNote('factoryAutoStart')}
             </VStack>
-            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={changeAutoStart} />
+            <Switch label="Auto-Factory starts its own plans" isLabelHidden value={autoStart} isDisabled={!status} onChange={(v) => change('factoryAutoStart', v, autoStart)} />
           </HStack>
-          <Selector label="Factory mode" value={factoryMode} onChange={changeFactoryMode} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
+          <Selector label="Factory mode" value={factoryMode} isDisabled={!status} onChange={(v) => change('factoryMode', v, factoryMode)} options={[{ value: 'auto', label: 'Auto-Factory' }, { value: 'co', label: 'Co-Factory' }]} width={220} />
           <Text type="supporting" color="secondary">The mode of a goal proposed through the agent API. The composer always sends its own.</Text>
+          {failNote('factoryMode')}
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>
@@ -1608,14 +1625,18 @@ function ProfilePanel({ status, setStatus }) {
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
             <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+            {failNote('autoUpdate')}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={changeAutoUpdate} />
+          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
-            <TextInput key={key} label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => saveCeiling(key, v)} />
+            <VStack key={key} gap={1} onBlur={() => saveCeiling(key)}>
+              <TextInput label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => { setDraft((d) => ({ ...d, [key]: v })); setCeilingNote((n) => ({ ...n, [key]: '' })) }} onEnter={() => saveCeiling(key)} />
+              {ceilingNote[key] && <Text type="supporting" color="secondary">{ceilingNote[key]}</Text>}
+            </VStack>
           ))}
         </VStack>
       </Card>
@@ -1639,13 +1660,15 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   const [panel, setPanel] = useState('providers')
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
+  // The providers panel mounts once the status of this opening is here: it starts on the active provider and lists its models.
+  const [ready, setReady] = useState(DEMO)
   const load = () => {
     if (DEMO) return
     call(keyFetch, '/api/status')
-      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false) } else setLoadError(true) })
+      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false); setReady(true) } else setLoadError(true) })
       .catch(() => setLoadError(true))
   }
-  useEffect(() => { if (isOpen) load() }, [isOpen])
+  useEffect(() => { if (isOpen) { setReady(DEMO); load() } }, [isOpen])
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
@@ -1663,7 +1686,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
-          {panel === 'profile' ? <ProfilePanel status={status} setStatus={setStatus} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
+          {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
+          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
+          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
     </Dialog>
@@ -1763,13 +1788,23 @@ export function App() {
     if (id === 'agent' && path) setSub({ task: agent.activeId, key: path, back: view === 'agent' ? sub?.back : view })
     panel.show(id)
   }
+  // A link in a reply to a file or a heading stays in the app. Followed by the browser it would leave this page.
+  const followLink = (e) => {
+    const a = e.target.closest?.('.astryx-markdown a[href]')
+    const to = a && localLink(a.getAttribute('href'), [...(agent.changes?.files ?? []), ...(agent.git?.rows ?? [])].map((f) => f.path))
+    if (!to) return
+    e.preventDefault()
+    if (to.path) openPanel('files', to.path)
+    else a.closest('.astryx-markdown').querySelector(`[id="${CSS.escape(to.id)}"]`)?.scrollIntoView({ block: 'start' })
+  }
   const hidePanel = () => {
     setPreviewOpen(false)
     setWide(false)
   }
-  // An expanded panel covers the thread, so showing something there brings it back first.
+  // An expanded panel covers the thread, and so does any panel in a narrow window: showing something there brings it back first.
   const showInThread = (key) => {
-    setWide(false)
+    if (panelStartsOpen(window.innerWidth)) setWide(false)
+    else hidePanel()
     reveal(key)
   }
   useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))
@@ -1810,18 +1845,41 @@ export function App() {
         agent.undoAll()
       },
     })
-  const deleteTasks = (list) =>
+  // The thread shows why an action on a task failed. A page in its place (Usage, Scheduled) does not, so a toast says it.
+  const sayFailed = (failed) => { if (failed && page) toast({ body: failed, type: 'error', uniqueID: 'task' }) }
+  const updateTask = async (id, patch) => sayFailed(await agent.update(id, patch))
+  const removeTasks = async (ids, force) => {
+    const { held, failed } = await agent.remove(ids, force)
+    sayFailed(failed)
+    return held
+  }
+  const deleteTasks = (all) => {
+    // The server refuses these until they are archived (ADR-162), so the dialog does not offer to delete them.
+    const kept = all.filter((t) => keepsWorktree(t.id, agent.rawTasks))
+    const list = all.filter((t) => !kept.includes(t))
+    if (list.length === 0) {
+      return confirm.show({
+        title: kept.length > 1 ? `Archive ${kept.length} tasks first?` : `Archive "${kept[0].title}" first?`,
+        description: `${kept.length > 1 ? `${kept.map((t) => t.title).join(', ')}. ` : ''}A task that is not archived keeps its worktree, so no work is lost. Archive it now, then delete it from the archived tasks.`,
+        actionLabel: 'Archive',
+        onAction: async () => {
+          confirm.hide()
+          for (const t of kept) await updateTask(t.id, { archived: true })
+        },
+      })
+    }
     confirm.show({
       title: list.length > 1 ? `Delete ${list.length} tasks?` : `Delete "${list[0].title}"?`,
-      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.`,
+      description: `${list.length > 1 ? `${list.map((t) => t.title).join(', ')}. ` : ''}The conversation is removed for good and its changes can no longer be undone here. ${list.flatMap((t) => { const w = agent.rawTasks.find((x) => String(x.id) === t.id)?.worktree; return w && !w.shared ? [`Its worktree ${w.name} is removed with it; branch ${w.branch} stays in the repository. `] : [] }).join('')}Your other files stay as they are.${kept.length ? ` Not deleted, because a task keeps its worktree until it is archived: ${kept.map((t) => t.title).join(', ')}.` : ''}`,
       actionLabel: 'Delete',
       onAction: async () => {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
-        const held = await agent.remove(list.map((t) => t.id))
-        if (held?.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); agent.remove(held.map((h) => h.id), true) } })
+        const held = await removeTasks(list.map((t) => t.id))
+        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
       },
     })
+  }
   const deleteRoutine = (r) =>
     confirm.show({
       title: `Delete "${r.name}"?`,
@@ -1833,12 +1891,13 @@ export function App() {
         if (failed) toast({ body: failed, uniqueID: 'routine' })
       },
     })
+  // After the next paint: the box may only now be coming back in place of a page.
   // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
   const newTask = () => {
     setWide(false)
     setPage(null)
     agent.select(null)
-    requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
+    focusBox()
   }
   useEffect(() => wireZoom(document), [])
   // A flisk-code:// link (mac/FliskCode.swift) opens New Task with its text in the box. Nothing is sent.
@@ -1875,9 +1934,9 @@ export function App() {
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
-      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
-      <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} />}>
+      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
+      <HStack onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Announcer agent={agent} />
         <Toolbar
@@ -1899,7 +1958,7 @@ export function App() {
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
           endContent={
@@ -1917,7 +1976,7 @@ export function App() {
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(v) => setValue(v)} />}
+            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>
@@ -1957,7 +2016,7 @@ export function App() {
           return failed
         }}
       />
-      <RenameDialog agent={agent} task={renaming} onClose={() => setRenaming(null)} />
+      <RenameDialog onUpdate={updateTask} task={renaming} onClose={() => setRenaming(null)} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
   )

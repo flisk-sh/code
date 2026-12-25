@@ -15,6 +15,11 @@ The owner typed `/pr-fast-lane` in Flisk Code and nothing found it. Claude Code 
 3. Only the text. Frontmatter is dropped, nothing is run, and the launch flags do not change.
 4. A remote skill is outside content (ADR-115): after one is loaded, the task allows no command by itself, neither an exact command allowed earlier nor Autopilot. The thread row names the repository and commit. Each file is capped at 20,000 bytes; the index and texts are read once and kept in memory.
 
+5. Update 2026-12-25 (issues 376, 378, 379, 380, 466, 467):
+   - What is typed after the name, up to the next skill, fills `$ARGUMENTS`, `$ARGUMENTS[0]` and `$1`. Claude Code now counts from `$0`; a skill that uses neither `$0` nor `$ARGUMENTS[n]` is read the older way, where `$1` is the first. A placeholder with no argument, `\$1`, and a `$1` inside braces (awk) stay as written. Named arguments (`arguments:` in the frontmatter) are not filled in.
+   - The name is found in capitals, quotes and parentheses, and between two separate code blocks. When code fences do not pair up, everything from the first to the last is still code.
+   - A skill that is named or present but cannot be used is never silent: the thread gets a "not loaded: reason" row, and the `/` list shows it with the reason. `/plugin:skill` is refused with the reason, since plugins are not read.
+
 Ranker ranks repositories and `flisk-sh/flisk-tools` is a catalog of links to other people's repositories; neither holds skills of its own, so neither is a source.
 
 ## Consequences

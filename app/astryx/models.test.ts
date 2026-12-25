@@ -297,7 +297,7 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
   const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
   const steps = await Bun.file(new URL('./Steps.tsx', import.meta.url)).text()
   expect(steps).not.toContain('function CommandLine')
-  expect(steps).toContain("s20Action('Copy'")
+  expect(steps).toContain("() => copy(call.target)")
   expect(steps).toContain('<div className="fl-detail">')
   expect(css).not.toMatch(/\.fl-(working|now|quiet|plantag|cmd)\b|\.s20-command-(box|text)/)
   // One surface: a rule for the container, and no uppercase tag or pill in the working state.

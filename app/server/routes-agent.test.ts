@@ -634,7 +634,7 @@ describe('routine routes and timer', () => {
     t.tick()
     expect(t.fired).toEqual(['locked'])
     const held = readFileSync(lock, 'utf8')
-    expect(held).toMatch(new RegExp(`^${process.pid} \\d+`))
+    expect(held).toBe(`${process.pid} ${startedAt(process.pid)}`) // the start time is a number on Linux and a date on a Mac
     t.done()
   })
 

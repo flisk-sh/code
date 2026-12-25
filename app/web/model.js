@@ -127,7 +127,9 @@ const trimEndWhile = (text, re) => {
   return text.slice(0, end)
 }
 // The text without a "Failed" the tool row ends with, and the blank before it.
-const dropFailed = (text) => (text.endsWith('Failed') ? text.slice(0, -'Failed'.length).trimEnd() : text)
+// A command that Claude ran says its exit code too: "Failed (exit 1)".
+const FAILED = /(?:^|\s)Failed(?: \(exit \d+\))?$/
+const dropFailed = (text) => (FAILED.test(text) ? text.replace(FAILED, '').trimEnd() : text)
 // A text cut mid-word loses that word and the blank before it; one word stays as it is.
 const dropLastWord = (text) => {
   let at = text.length
@@ -208,7 +210,7 @@ export function toolLineView(text, fallback = 'Other') {
   const path = writes ? rest.slice(0, rest.length - stat.length).trim() : ''
   const files = path ? path.split(', ') : []
   const [added, removed] = stat ? stat.split(' ') : []
-  return { verb, rest, files, added, removed, failed: /\sFailed$/.test(s), refused: verb === 'Not done' }
+  return { verb, rest, files, added, removed, failed: FAILED.test(s), refused: verb === 'Not done' }
 }
 
 // Tool lines as the call list Astryx ChatToolCalls draws. A call that failed or never ran is an error row.

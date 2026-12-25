@@ -1,6 +1,6 @@
 # ADR-114: run_command as carded argv execution, no PTY
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-142: A message sent while a task works waits in a queue in the page
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-08
 
 ## Context

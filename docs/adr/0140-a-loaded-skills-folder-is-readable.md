@@ -1,6 +1,6 @@
 # ADR-140: A loaded skill's own folder is readable
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-08
 **Amends:** ADR-129 (the consequence that files beside SKILL.md may not be readable).
 

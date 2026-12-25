@@ -9,11 +9,14 @@ export type Entry = {
   key: string // `${task}:${call}`
   path: string // absolute path the call writes
   preHash: string | null // null: the file did not exist before the write
-  preImage: string // base64 bytes before the write ('' when the file did not exist)
+  preImage?: string // older entries only: base64 bytes before the write. Now they are in blobs/<preHash>, once per content
   postHash: string | null // null until the write is known to have landed
   intendedHash: string | undefined // sha of the data the write was going to put in place (absent when the caller did not give it)
   seq?: number // write order within the app journal (absent on older entries); undo sorts by this, not by mtime
   dirs?: string[] // directories this write had to create, deepest first; undo removes them when they are empty
+  at?: number // when the write began (ms); of a merged entry, its oldest write
+  covers?: number // a merged entry (ADR-178): the seq of the oldest write it stands for
+  last?: number // a merged entry: when its newest write began
   conflict?: true // recover found neither the pre-image nor the intended post-image: never restore
 }
 
@@ -22,6 +25,7 @@ export class UndoRefused extends Error {}
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 const jdir = (dir: string) => join(dir, 'journal')
 const entryFile = (dir: string, key: string) => join(jdir(dir), `${sha(key).slice(0, 40)}.json`)
+const blobFile = (dir: string, hash: string) => join(jdir(dir), 'blobs', hash)
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'
 
 function readBytes(path: string): Buffer | null {
@@ -103,7 +107,7 @@ export function setAsideIn(dir: string): { file: string; copy: string }[] {
   })
 }
 
-export const readEntry = (file: string) => readState(file, (e): Entry | undefined => (typeof e?.key === 'string' && typeof e.path === 'string' && typeof e.preImage === 'string' && e.postHash !== undefined ? e : undefined))
+export const readEntry = (file: string) => readState(file, (e): Entry | undefined => (typeof e?.key === 'string' && typeof e.path === 'string' && (typeof e.preImage === 'string' || e.preImage === undefined) && e.postHash !== undefined ? e : undefined))
 
 function saveEntry(dir: string, e: Entry): void {
   mkdirSync(jdir(dir), { recursive: true, mode: 0o700 })
@@ -116,16 +120,104 @@ function mustLoad(dir: string, key: string): Entry {
   return e
 }
 
-// One past the highest live seq, so a new entry always sorts after every entry still in the journal.
-function nextSeq(dir: string): number {
-  if (!existsSync(jdir(dir))) return 1
-  let max = 0
-  for (const name of readdirSync(jdir(dir))) {
+export type Stored = { e: Entry; file: string; mtime: number; size: number }
+
+// Parsed journal files, kept while the file's mtime and size stay the same. A poll then costs a readdir and a stat per
+// entry, not a read and a JSON parse of the whole journal.
+const parsed = new Map<string, Stored & { sig: string }>()
+
+/** Every entry in the journal, in no order. */
+export function allEntries(dir: string): Stored[] {
+  const root = jdir(dir)
+  if (!existsSync(root)) return []
+  const out: Stored[] = []
+  const seen = new Set<string>()
+  for (const name of readdirSync(root)) {
     if (!name.endsWith('.json')) continue
-    const s = readEntry(join(jdir(dir), name))?.seq ?? 0
-    if (s > max) max = s
+    const file = join(root, name)
+    seen.add(file)
+    const st = statSync(file, { throwIfNoEntry: false })
+    if (!st) continue
+    const sig = `${st.mtimeMs}:${st.size}`
+    let hit = parsed.get(file)
+    if (!hit || hit.sig !== sig) {
+      const e = readEntry(file)
+      if (!e) continue
+      hit = { sig, e, file, mtime: st.mtimeMs, size: st.size }
+      parsed.set(file, hit)
+    }
+    out.push(hit)
   }
-  return max + 1
+  for (const k of parsed.keys()) if (k.startsWith(`${root}/`) && !seen.has(k)) parsed.delete(k)
+  return out
+}
+
+export const taskOf = (e: Entry) => e.key.slice(0, e.key.indexOf(':'))
+
+/** The bytes a write replaced: null when there was no file, undefined when they are gone from the journal. */
+export function preBytes(dir: string, e: Entry): Buffer | null | undefined {
+  if (e.preHash === null) return null
+  return e.preImage === undefined ? (readBytes(blobFile(dir, e.preHash)) ?? undefined) : Buffer.from(e.preImage, 'base64')
+}
+
+export const blobSize = (dir: string, hash: string) => statSync(blobFile(dir, hash), { throwIfNoEntry: false })?.size ?? 0
+
+/** Removes file contents that no entry names. A new one is left alone: another window may be about to name it. */
+export function sweepBlobs(dir: string, graceMs = 60_000): void {
+  const root = join(jdir(dir), 'blobs')
+  if (!existsSync(root)) return
+  const named = new Set(allEntries(dir).map((s) => s.e.preHash))
+  for (const name of readdirSync(root)) {
+    const st = named.has(name) ? undefined : statSync(join(root, name), { throwIfNoEntry: false })
+    if (st && Date.now() - st.mtimeMs >= graceMs) rmSync(join(root, name), { force: true })
+  }
+}
+
+/** Undo history one task may take on disk, and all tasks together (ADR-178). */
+export const TASK_MAX = 200_000_000
+export const TOTAL_MAX = 1_000_000_000
+
+// Per data folder: the last write number, and the bytes each task has stored since the journal was read. Read once.
+const state = new Map<string, { seq: number; bytes: Map<string, number> }>()
+function stateOf(dir: string) {
+  let s = state.get(dir)
+  if (!s) {
+    s = { seq: 0, bytes: new Map() }
+    for (const { e, size } of allEntries(dir)) {
+      s.seq = Math.max(s.seq, e.seq ?? 0)
+      s.bytes.set(taskOf(e), (s.bytes.get(taskOf(e)) ?? 0) + size + (e.preHash && e.preImage === undefined ? blobSize(dir, e.preHash) : 0))
+    }
+    state.set(dir, s)
+  }
+  return s
+}
+
+// A task over its limit keeps every file's first content and its latest writes. Older writes to one file are merged
+// with the write after them, oldest first, so the whole file can still be undone and only the steps between are lost.
+export function compactTask(dir: string, task: string, max = TASK_MAX): number {
+  const all = allEntries(dir)
+  const mine = all.filter((s) => taskOf(s.e) === task).sort((a, b) => (a.e.seq ?? 0) - (b.e.seq ?? 0))
+  const uses = new Map<string, number>() // by any task: only what nobody names is removed
+  for (const { e } of all) if (e.preHash && e.preImage === undefined) uses.set(e.preHash, (uses.get(e.preHash) ?? 0) + 1)
+  let size = mine.reduce((n, s) => n + s.size, 0) + [...new Set(mine.flatMap((s) => (s.e.preHash && s.e.preImage === undefined ? [s.e.preHash] : [])))].reduce((n, h) => n + blobSize(dir, h), 0)
+  const before = new Map<string, Stored>()
+  for (const s of mine) {
+    if (size <= max) break
+    const a = before.get(s.e.path)
+    before.set(s.e.path, s)
+    if (!a || a.e.conflict || s.e.conflict || s.e.postHash === null || a.e.postHash !== s.e.preHash) continue
+    const freed = s.e.preHash
+    s.e = { ...s.e, preHash: a.e.preHash, preImage: a.e.preImage, covers: a.e.covers ?? a.e.seq, at: a.e.at, last: s.e.last ?? s.e.at, dirs: [...(s.e.dirs ?? []), ...(a.e.dirs ?? [])] }
+    saveEntry(dir, s.e)
+    rmSync(a.file, { force: true })
+    size -= a.size
+    if (freed && uses.has(freed)) {
+      const left = uses.get(freed)! - 1
+      uses.set(freed, left)
+      if (left === 0) { size -= blobSize(dir, freed); rmSync(blobFile(dir, freed), { force: true }) }
+    }
+  }
+  return size
 }
 
 // Step 1 of a journaled write: the pre-image and the intended post-image hash are on disk before the target is touched.
@@ -143,17 +235,31 @@ function missingDirs(path: string): string[] {
 export function beginWrite(dir: string, key: string, path: string, intended?: Buffer | string): Entry {
   if (readBytes(entryFile(dir, key))) throw new Error(`journal already has an entry for ${key}`)
   const before = readBytes(path)
+  const s = stateOf(dir)
   const entry: Entry = {
     key,
     path,
-    seq: nextSeq(dir),
+    seq: (s.seq = Math.max(s.seq + 1, Date.now() * 1000)), // from the clock, so two windows on one folder do not hand out the same number
+    at: Date.now(),
     dirs: missingDirs(path),
     preHash: before ? sha(before) : null,
-    preImage: before ? before.toString('base64') : '',
     postHash: null,
     intendedHash: intended === undefined ? undefined : sha(intended),
   }
+  // The content is on disk before the entry that names it, and looked for once more after: another window may clean up.
+  const keep = () => {
+    const blob = blobFile(dir, entry.preHash!)
+    if (existsSync(blob)) return 0
+    mkdirSync(dirname(blob), { recursive: true, mode: 0o700 })
+    writeAtomic(blob, before!, 0o600)
+    return before!.length
+  }
+  const added = before ? keep() : 0
   saveEntry(dir, entry)
+  if (before) keep()
+  const total = (s.bytes.get(taskOf(entry)) ?? 0) + added + 1000
+  // Down to three quarters, so that a task at its limit does not do this at every write.
+  s.bytes.set(taskOf(entry), total > TASK_MAX ? compactTask(dir, taskOf(entry), TASK_MAX * 0.75) : total)
   return entry
 }
 
@@ -191,7 +297,9 @@ export function undo(dir: string, key: string): void {
   if (e.conflict) throw new UndoRefused(`${e.path} changed since the write`)
   if (e.postHash === null) throw new UndoRefused(`write ${key} did not complete; run recover() first`)
   if (hashFile(e.path) !== e.postHash) throw new UndoRefused(`${e.path} changed since the write`)
-  if (e.preHash === null) {
+  const before = preBytes(dir, e)
+  if (before === undefined) throw new UndoRefused(`${e.path}: its earlier content is no longer kept`)
+  if (before === null) {
     rmSync(e.path, { force: true })
     for (const d of e.dirs ?? []) {
       try {
@@ -200,7 +308,7 @@ export function undo(dir: string, key: string): void {
         break
       }
     }
-  } else writeAtomic(e.path, Buffer.from(e.preImage, 'base64'))
+  } else writeAtomic(e.path, before)
   rmSync(entryFile(dir, key), { force: true })
 }
 

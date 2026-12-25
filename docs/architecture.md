@@ -46,8 +46,8 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 
 ### 2.4 Journal and undo
 
-- `journal.ts`: the sole writer of the pre-image journal and of the decision log (ADR-118). Writes are atomic. `journaledWrite` records the pre-image before a write, and `undo` and `recover` restore from it. `UndoRefused` is raised when a file changed after the write. Decision lines are appended through `appendDecision` and read through `readDecisions`.
-- `undo.ts`: builds the user-facing view of a task's changes (`listChanges`, `lineDiff`, `ChangeSummary`) and runs `undoTask` on top of the journal's undo. Undo is file-only.
+- `journal.ts`: the sole writer of the pre-image journal and of the decision log (ADR-118). Writes are atomic. `journaledWrite` records the pre-image before a write, and `undo` and `recover` restore from it. `UndoRefused` is raised when a file changed after the write. File content is stored once per hash in `journal/blobs`; a task over 200 MB has the older steps of a file merged, and always keeps each file's first content (`compactTask`, ADR-178). Decision lines are appended through `appendDecision` and read through `readDecisions`.
+- `undo.ts`: builds the user-facing view of a task's changes (`listChanges`, `lineDiff`, `ChangeSummary`) and runs `undoTask` on top of the journal's undo, for a task, its last turn or one file (`planUndo` says beforehand what happens to each file). `pruneJournal` removes the history of finished tasks after 14 days, or the oldest first above 1 GB. Undo is file-only.
 
 ### 2.5 Command, git and provider
 
@@ -62,7 +62,7 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 - `agent-runtime.ts`: one agent per task. Joins the session, the loop, the tool executor and the approval step, answers a card itself in Autopilot (ADR-126, ADR-148), runs subagents and workflows (ADR-137, ADR-138) and saves the task.
 - `claude-agent.ts`: runs the person's own Claude Code for a turn (ADR-125).
 - `threads.ts`: tasks on disk (ADR-131). `worktrees.ts`: a worktree and branch per task (ADR-146).
-- `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158).
+- `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158). Both read a pull request through `pull-request-read.ts` (ADR-176).
 - `terminal.ts`: the person's own shell, on its own origin (ADR-127). `agent-api.ts`: the key for one outside program (ADR-153).
 - `guard.ts`: loopback request guard. Exact Host, exact Origin when present, and the per-launch token (ADR-121).
 - `routes-agent.ts`: the route handler factory for `/api/tasks` and what hangs off a task (messages, mode, stop), `/api/autopilot`, `/api/approvals`, `/api/undo` and `/api/diff`. Every dependency is an injected narrow port, so this module does not import the executor. `index.ts` mounts it behind `guard()`. Approval decisions are not made here; they happen on the approval origin (ADR-105).
@@ -106,7 +106,7 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 ### 6.3 Undo
 
 - The change summary comes from `undo.ts` (`listChanges`, `lineDiff`), which reads the journal.
-- `undoTask` restores pre-images through `journal.undo`. It refuses if the file changed since the write (`UndoRefused`), and it deletes files the agent created. Undo is file-only; commands and git operations carded as not undoable are marked as such.
+- `undoTask` restores pre-images through `journal.undo`. It skips a file that changed since the write and says why, refuses when no file is left, and deletes files the agent created. A file whose history was pruned is named, never reported as undone (ADR-178). When the task ran commands, the question and the result name what Git still shows as changed. Undo is file-only; commands and git operations carded as not undoable are marked as such.
 
 ### 6.4 Goal
 
@@ -128,6 +128,6 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 
 [docs/adr/README.md](adr/README.md) lists every ADR with its status. A copy of that list used to be here and stopped at ADR-126.
 
-## 9. Open question
+## 9. Runtime
 
-- Runtime: ADR-111 records "Node LTS, Vitest, no Bun in the app", but this repo runs on Bun and tests with `bun test`. Which is current needs an owner decision.
+Bun runs the app and its tests (ADR-181, which replaces ADR-111). Node.js is needed only for `scripts/check-budget.mjs`.

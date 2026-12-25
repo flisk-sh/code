@@ -1,6 +1,6 @@
 # ADR-115: Autonomous auto writes and the task taint model (T1-T5)
 
-**Status:** Proposed
+**Status:** Superseded by ADR-126 (Autopilot is the mode that runs writes without a card; ADR-148 says what it allows)
 **Date:** 2026-12-02
 
 ## Context

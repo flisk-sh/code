@@ -2,8 +2,8 @@ import { afterAll, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beginWrite, endWrite, journaledWrite } from './journal'
-import { lineDiff, listChanges, pruneJournal, undoTask } from './undo'
+import { allEntries, beginWrite, compactTask, endWrite, journaledWrite } from './journal'
+import { forgetTask, journalBytes, lineDiff, listChanges, planUndo, pruneJournal, undoTask } from './undo'
 
 const roots: string[] = []
 afterAll(() => {
@@ -108,7 +108,7 @@ test('undoTask skips a hand-edited file, restores the others and says why', () =
   const r = undoTask(app, 'task-ref')
   expect(r.status).toBe('partial')
   if (r.status !== 'partial') return
-  expect(r.skipped).toEqual([{ path: changed, reason: `${changed} changed since the write` }])
+  expect(r.skipped).toEqual([{ path: changed, reason: 'it was changed after the agent wrote it' }])
   expect(r.summary.files.length).toBe(2)
   expect(readFileSync(changed, 'utf8')).toBe('edited by user\n')
   expect(readFileSync(other, 'utf8')).toBe('base\n')
@@ -123,7 +123,7 @@ test('undoTask refuses when every file was edited, with the skipped list', () =>
   const r = undoTask(app, 'task-all')
   expect(r.status).toBe('refused')
   if (r.status !== 'refused') return
-  expect(r.reason).toContain('changed since the write')
+  expect(r.reason).toBe('it was changed after the agent wrote it')
   expect(r.skipped?.map((k) => k.path)).toEqual([path])
 })
 
@@ -133,7 +133,7 @@ test('pruneJournal drops old entries; listChanges reflects a changed entry after
   writeFileSync(path, 'a\n')
   journaledWrite(app, 'task-old:1', path, 'b\n')
   expect(listChanges(app, 'task-old').files.length).toBe(1)
-  expect(pruneJournal(app, 1000, Date.now() + 5000)).toBe(1)
+  expect(pruneJournal(app, () => true, { maxAgeMs: 1000, now: Date.now() + 5000 })).toBe(1)
   expect(listChanges(app, 'task-old').files).toEqual([])
 })
 
@@ -212,4 +212,86 @@ test("listChanges during another writer's in-flight write keeps its journal entr
   const r = undoTask(app, 'task-x')
   expect(r.status).toBe('undone')
   expect(readFileSync(path, 'utf8')).toBe('orig\n')
+})
+
+const DAY = 86_400_000
+const age = (app: string, key: string, days: number) => {
+  const at = new Date(Date.now() - days * DAY)
+  utimesSync(allEntries(app).find((s) => s.e.key === key)!.file, at, at)
+}
+const GONE = 'its undo history was removed to save space or after 14 days'
+
+test('pruning takes the whole history of a file or none, never of an open task, and Undo says what is gone (#361)', () => {
+  const { app, file } = setup()
+  writeFileSync(file('both.txt'), 'original')
+  writeFileSync(file('old.txt'), 'original')
+  journaledWrite(app, 't:1', file('both.txt'), 'first')
+  journaledWrite(app, 't:2', file('old.txt'), 'first')
+  journaledWrite(app, 't:3', file('both.txt'), 'second')
+  age(app, 't:1', 20)
+  age(app, 't:2', 20)
+  expect(pruneJournal(app, () => false)).toBe(0)
+  expect(listChanges(app, 't')).not.toHaveProperty('gone')
+  expect(pruneJournal(app, () => true)).toBe(1)
+  expect(listChanges(app, 't')).toMatchObject({ files: [{ path: file('both.txt') }], gone: [file('old.txt')] })
+  expect(planUndo(app, 't')).toEqual([{ path: file('both.txt'), will: 'restored' }, { path: file('old.txt'), will: 'kept', reason: GONE }])
+  expect(undoTask(app, 't')).toMatchObject({ status: 'partial', skipped: [{ path: file('old.txt'), reason: GONE }] })
+  expect(readFileSync(file('both.txt'), 'utf8')).toBe('original')
+  expect(readFileSync(file('old.txt'), 'utf8')).toBe('first')
+  expect(undoTask(app, 't')).toMatchObject({ status: 'refused', reason: GONE })
+  // A file that was changed again since then goes back to that point only, and says so.
+  journaledWrite(app, 't:4', file('old.txt'), 'later')
+  expect(undoTask(app, 't')).toMatchObject({ status: 'partial', skipped: [{ path: file('old.txt'), partly: true }] })
+  expect(readFileSync(file('old.txt'), 'utf8')).toBe('first')
+  forgetTask(app, 't')
+  expect(listChanges(app, 't')).not.toHaveProperty('gone')
+})
+
+test('over the limit the oldest finished tasks go first, and only as many as needed (#297)', () => {
+  const { app, file } = setup()
+  for (const [i, t] of ['open', 'a', 'b', 'c'].entries()) {
+    writeFileSync(file(t), Buffer.alloc(10_000, i))
+    journaledWrite(app, `${t}:1`, file(t), 'x')
+    age(app, `${t}:1`, 9 - i)
+  }
+  const all = journalBytes(app)
+  expect(all).toBeGreaterThan(40_000)
+  expect(pruneJournal(app, (t) => t !== 'open', { totalMax: 25_000 })).toBe(2)
+  expect(allEntries(app).map((s) => s.e.key).sort()).toEqual(['c:1', 'open:1'])
+})
+
+test('one file, or the last turn, can be undone on its own (#364)', async () => {
+  const { app, file } = setup()
+  const [a, b, c] = ['a.txt', 'b.txt', 'c.txt'].map(file) as [string, string, string]
+  for (const p of [a, b]) writeFileSync(p, '0\n')
+  journaledWrite(app, 't:1', a, '1\n')
+  journaledWrite(app, 't:2', b, '1\n')
+  expect(listChanges(app, 't', 0)).not.toHaveProperty('turn') // one turn: the same as the whole task
+  await Bun.sleep(3)
+  const since = Date.now()
+  journaledWrite(app, 't:3', a, '2\n')
+  journaledWrite(app, 't:4', c, 'new\n')
+  expect(listChanges(app, 't', since).turn!.sort()).toEqual([a, c])
+  expect(planUndo(app, 't', { since })).toContainEqual({ path: c, will: 'removed' })
+  expect(undoTask(app, 't', { since }).status).toBe('undone')
+  expect([readFileSync(a, 'utf8'), readFileSync(b, 'utf8'), existsSync(c)]).toEqual(['1\n', '1\n', false])
+  writeFileSync(b, 'mine\n')
+  expect(undoTask(app, 't', { path: b }).status).toBe('refused')
+  expect(undoTask(app, 't', { path: a }).status).toBe('undone')
+  expect([readFileSync(a, 'utf8'), readFileSync(b, 'utf8')]).toEqual(['0\n', 'mine\n'])
+})
+
+test('a turn whose steps were merged to save space is not undone by guesswork; the whole file still is', async () => {
+  const { app, file } = setup()
+  const path = file('a.bin')
+  writeFileSync(path, Buffer.alloc(5000, 0))
+  journaledWrite(app, 't:1', path, Buffer.alloc(5000, 1))
+  await Bun.sleep(3)
+  const since = Date.now()
+  journaledWrite(app, 't:2', path, Buffer.alloc(5000, 2))
+  compactTask(app, 't', 6000)
+  expect(allEntries(app).length).toBe(1)
+  expect(undoTask(app, 't', { since })).toMatchObject({ status: 'refused', reason: expect.stringContaining('undo the whole file') })
+  expect(undoTask(app, 't').status).toBe('undone')
+  expect(readFileSync(path).equals(Buffer.alloc(5000, 0))).toBe(true)
 })

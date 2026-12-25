@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { middleOps } from './approval-card'
-import { type Entry, UndoRefused, readEntry, recover, undo } from './journal'
+import { type Entry, type Stored, TOTAL_MAX, UndoRefused, allEntries, blobSize, preBytes, readState, recover, sweepBlobs, taskOf, undo, writeAtomic } from './journal'
 import { isSecretPath } from './paths'
 import { redact } from './redact'
 
@@ -10,8 +10,14 @@ import { redact } from './redact'
 // Journal entries are keyed by `${task}:${call}`; a task's entries are those whose key starts with `${task}:`.
 
 export type FileChange = { path: string; added: number; removed: number }
-export type ChangeSummary = { task: string; files: FileChange[]; added: number; removed: number }
-export type SkippedFile = { path: string; reason: string }
+// `turn`: the files of the last turn, when it was asked for. `gone`: files whose undo history was removed.
+export type ChangeSummary = { task: string; files: FileChange[]; added: number; removed: number; turn?: string[]; gone?: string[] }
+// `partly`: it was restored, but older history was gone, so not all the way back.
+export type SkippedFile = { path: string; reason: string; partly?: true }
+/** What to undo: one file, what was written since a time (the last turn), or without either the whole task. */
+export type UndoScope = { path?: string; since?: number }
+/** What Undo would do to one file, asked before the person agrees. */
+export type PlannedFile = { path: string; will: 'restored' | 'removed' | 'kept'; reason?: string }
 // undone: every file restored. partial: some restored, `skipped` says which were left alone and why.
 // refused: nothing restored (`reason` is the first skipped reason, or a task-wide reason).
 export type UndoResult =
@@ -97,45 +103,22 @@ function fileDiff(before: Buffer | null, after: Buffer | null): { added: number;
   return d
 }
 
-// Parsed journal files, kept while the file's mtime and size stay the same. The 3 s poll then costs a readdir and
-// a stat per entry, not a read and a JSON parse of the whole journal. Old entries are dropped by pruneJournal.
-const parsed = new Map<string, { sig: string; e: Entry; mtime: number }>()
-
 // Entries for one task, newest first: by write seq, with journal file mtime only as the tie-break for older entries.
 function entriesFor(dir: string, task: string): Entry[] {
-  const root = jdir(dir)
-  if (!existsSync(root)) return []
-  const found: { e: Entry; mtime: number }[] = []
-  const seen = new Set<string>()
-  for (const name of readdirSync(root)) {
-    if (!name.endsWith('.json')) continue
-    const file = join(root, name)
-    seen.add(file)
-    const st = statSync(file, { throwIfNoEntry: false })
-    if (!st) continue
-    const sig = `${st.mtimeMs}:${st.size}`
-    let hit = parsed.get(file)
-    if (!hit || hit.sig !== sig) {
-      const e = readEntry(file)
-      if (!e) continue
-      hit = { sig, e, mtime: st.mtimeMs }
-      parsed.set(file, hit)
-    }
-    if (hit.e.key.startsWith(`${task}:`)) found.push(hit)
-  }
-  for (const k of parsed.keys()) if (k.startsWith(`${root}/`) && !seen.has(k)) parsed.delete(k)
-  return found.sort((x, y) => (y.e.seq ?? 0) - (x.e.seq ?? 0) || y.mtime - x.mtime).map((x) => x.e)
+  const found = allEntries(dir).filter((s) => taskOf(s.e) === task).sort((x, y) => (y.e.seq ?? 0) - (x.e.seq ?? 0) || y.mtime - x.mtime).map((x) => x.e)
+  // A merge that was cut off leaves both the merged entry and the write it stands for.
+  const merged = found.filter((e) => e.covers !== undefined)
+  return merged.length ? found.filter((e) => !merged.some((m) => m !== e && m.path === e.path && (e.seq ?? 0) >= m.covers! && (e.seq ?? 0) < m.seq!)) : found
 }
 
-const preBytes = (e: Entry): Buffer | null => (e.preHash === null ? null : Buffer.from(e.preImage, 'base64'))
-
 // Per changed path: the oldest pre-image against the current content. Unchanged paths are left out.
-function summarize(task: string, entries: Entry[]): ChangeSummary {
+function summarize(dir: string, task: string, entries: Entry[]): ChangeSummary {
   const oldest = new Map<string, Entry>()
   for (const e of [...entries].reverse()) if (!oldest.has(e.path)) oldest.set(e.path, e)
   const files: FileChange[] = []
   for (const e of oldest.values()) {
-    const before = preBytes(e)
+    const before = preBytes(dir, e)
+    if (before === undefined) continue
     const after = readOptional(e.path)
     if (before === null && after === null) continue
     if (before !== null && after !== null && before.equals(after)) continue
@@ -150,17 +133,19 @@ function summarize(task: string, entries: Entry[]): ChangeSummary {
   }
 }
 
+const CHANGED = 'it was changed after the agent wrote it'
+
 // Checks one path's entries (newest first) before anything is restored, simulating the newest-first order so that
 // several writes to one path are judged against the state each one left behind.
 function precheck(entries: Entry[]): string | null {
   let expected: string | null | undefined
   for (const e of entries) {
-    if (e.postHash === null) return `write ${e.key} did not complete; run recover() first`
+    if (e.postHash === null) return 'the last write to it did not finish'
     if (expected === undefined) {
       const cur = readOptional(e.path)
       expected = cur ? sha(cur) : null
     }
-    if (e.conflict || expected !== e.postHash) return `${e.path} changed since the write`
+    if (e.conflict || expected !== e.postHash) return CHANGED
     expected = e.preHash
   }
   return null
@@ -171,13 +156,23 @@ const lastPrune = new Map<string, number>()
 
 // Summary of what a task changed, measured from its oldest pre-image to the current file. Read-only: it does not
 // call recover(), so an in-flight write from another caller keeps its journal entry until its endWrite runs.
-export function listChanges(dir: string, task: string): ChangeSummary {
+// `since`: when the last turn began, to name its files too.
+export function listChanges(dir: string, task: string, since?: number): ChangeSummary {
+  const entries = entriesFor(dir, task)
+  const summary = summarize(dir, task, entries)
+  // Only when the task wrote something before that too: else the last turn is the whole task.
+  const early = since !== undefined && entries.some((e) => (e.at ?? 0) < since)
+  const turn = early ? [...new Set(entries.filter((e) => (e.last ?? e.at ?? 0) >= since).map((e) => e.path))].filter((p) => summary.files.some((f) => f.path === p)) : []
+  const gone = trimmed(dir)[task] ?? []
+  return { ...summary, ...(turn.length ? { turn } : {}), ...(gone.length ? { gone } : {}) }
+}
+
+/** Prunes the journal, at most every ten minutes. `finished` says whether a task's history may go. */
+export function tidyJournal(dir: string, finished: (task: string) => boolean): void {
   const now = Date.now()
-  if (now - (lastPrune.get(dir) ?? 0) > PRUNE_EVERY_MS) {
-    lastPrune.set(dir, now)
-    pruneJournal(dir)
-  }
-  return summarize(task, entriesFor(dir, task))
+  if (now - (lastPrune.get(dir) ?? 0) <= PRUNE_EVERY_MS) return
+  lastPrune.set(dir, now)
+  pruneJournal(dir, finished)
 }
 
 const CONTEXT = 3
@@ -228,7 +223,8 @@ export function taskDiff(dir: string, task: string, path: string, keys: readonly
   if (!first || isSecretPath(path)) return null
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (stat && (!stat.isFile() || realpathSync(path) !== path)) return null
-  const before = preBytes(first)
+  const before = preBytes(dir, first)
+  if (before === undefined) return null
   const after = readOptional(path)
   if (before === null ? after === null : after !== null && before.equals(after)) return null
   if (before?.includes(0) || after?.includes(0)) return 'Binary file changed'
@@ -238,49 +234,123 @@ export function taskDiff(dir: string, task: string, path: string, keys: readonly
   return text.length > DIFF_MAX_CHARS ? `${text.slice(0, DIFF_MAX_CHARS)}\n[diff cut: too long to show]` : text
 }
 
-// Undoes the journaled writes of a task, newest first, one file at a time. A file that was edited by hand since, or
-// whose write did not finish, is skipped with the reason; every other file is still restored.
-export function undoTask(dir: string, task: string): UndoResult {
-  recover(dir)
-  const entries = entriesFor(dir, task)
-  const summary = summarize(task, entries)
+// The entries of a scope by path, newest first, and why a path cannot be undone, or null.
+function plannedGroups(dir: string, task: string, scope: UndoScope): { path: string; group: Entry[]; reason: string | null }[] {
   const byPath = new Map<string, Entry[]>()
-  for (const e of entries) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
-  const skipped: SkippedFile[] = []
+  for (const e of entriesFor(dir, task)) {
+    if (scope.path !== undefined && e.path !== scope.path) continue
+    if (scope.since !== undefined && (e.last ?? e.at ?? 0) < scope.since) continue
+    byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+  }
+  return [...byPath].map(([path, group]) => {
+    // Its older steps were merged to save space, so this turn cannot be told apart from the one before it.
+    const mixed = scope.since !== undefined && group.some((e) => (e.at ?? 0) < scope.since!)
+    const reason = mixed ? 'its separate steps are no longer kept; undo the whole file instead' : precheck(group) ?? (group.some((e) => preBytes(dir, e) === undefined) ? HISTORY_GONE : null)
+    return { path, group, reason }
+  })
+}
+
+const HISTORY_GONE = 'its undo history was removed to save space or after 14 days'
+const HISTORY_CUT = 'only as far back as its remaining undo history'
+const goneIn = (dir: string, task: string, scope: UndoScope) => (scope.since === undefined ? (trimmed(dir)[task] ?? []).filter((p) => scope.path === undefined || p === scope.path) : [])
+
+/** What Undo would do to each file, before anything is touched. */
+export function planUndo(dir: string, task: string, scope: UndoScope = {}): PlannedFile[] {
+  const groups = plannedGroups(dir, task, scope).filter((g) => summarize(dir, task, g.group).files.length > 0 || g.reason)
+  const gone = goneIn(dir, task, scope)
+  const plan = groups.map(({ path, group, reason }): PlannedFile =>
+    reason ? { path, will: 'kept', reason } : { path, will: group.at(-1)!.preHash === null ? 'removed' : 'restored', ...(gone.includes(path) ? { reason: HISTORY_CUT } : {}) })
+  return [...plan, ...gone.filter((p) => !groups.some((g) => g.path === p)).map((path): PlannedFile => ({ path, will: 'kept', reason: HISTORY_GONE }))]
+}
+
+// Undoes the journaled writes of a scope, newest first, one file at a time. A file that was edited by hand since, or
+// whose write did not finish, is skipped with the reason; every other file is still restored.
+export function undoTask(dir: string, task: string, scope: UndoScope = {}): UndoResult {
+  recover(dir)
+  const groups = plannedGroups(dir, task, scope)
+  const summary = summarize(dir, task, groups.flatMap((g) => g.group))
+  const gone = goneIn(dir, task, scope)
+  const skipped: SkippedFile[] = gone.filter((p) => !groups.some((g) => g.path === p)).map((path) => ({ path, reason: HISTORY_GONE }))
   let restored = 0
-  for (const [path, group] of byPath) {
-    let reason = precheck(group)
+  for (const g of groups) {
+    let reason = g.reason
+    let partly = false
     if (!reason) {
       try {
-        for (const e of group) undo(dir, e.key)
+        for (const e of g.group) undo(dir, e.key)
         restored++
+        if ((partly = gone.includes(g.path))) reason = HISTORY_CUT
       } catch (err) {
         if (!(err instanceof UndoRefused)) throw err
-        reason = err.message
+        reason = CHANGED
       }
     }
-    if (reason) skipped.push({ path, reason })
+    if (reason) skipped.push({ path: g.path, reason, ...(partly ? { partly } : {}) })
   }
   if (skipped.length === 0) return { status: 'undone', summary }
   if (restored === 0) return { status: 'refused', reason: skipped[0].reason, summary, skipped }
   return { status: 'partial', summary, skipped }
 }
 
-// Drops journal entries older than maxAgeMs (by file mtime). Such an entry could only restore a file that has long
-// since moved on, and every poll pays for it.
-export function pruneJournal(dir: string, maxAgeMs = 14 * 86_400_000, now = Date.now()): number {
-  const root = jdir(dir)
-  if (!existsSync(root)) return 0
+// Which files of which task lost their history, so that Undo can say so (ADR-178). Not named .json: that is an entry.
+const trimmedFile = (dir: string) => join(jdir(dir), 'trimmed')
+const trimmed = (dir: string): Record<string, string[]> => readState(trimmedFile(dir), (v) => (v && typeof v === 'object' && Object.values(v).every((x) => Array.isArray(x)) ? (v as Record<string, string[]>) : undefined)) ?? {}
+
+/** Removes the undo history of finished tasks: what is older than 14 days, then the oldest until all of it is under the
+ *  limit. One file's history goes whole or not at all, and never while its task is open. Returns how many entries went. */
+export function pruneJournal(dir: string, finished: (task: string) => boolean, o: { maxAgeMs?: number; totalMax?: number; now?: number } = {}): number {
+  const { maxAgeMs = 14 * 86_400_000, totalMax = TOTAL_MAX, now = Date.now() } = o
+  const groups = new Map<string, { task: string; path: string; mtime: number; all: Stored[] }>()
+  const uses = new Map<string, number>()
+  let total = 0
+  for (const s of allEntries(dir)) {
+    const task = taskOf(s.e)
+    const g = groups.get(`${task}\0${s.e.path}`) ?? { task, path: s.e.path, mtime: 0, all: [] }
+    g.all.push(s)
+    g.mtime = Math.max(g.mtime, s.mtime)
+    groups.set(`${task}\0${s.e.path}`, g)
+    total += s.size
+    if (!s.e.preHash || s.e.preImage !== undefined) continue
+    if (!uses.has(s.e.preHash)) total += blobSize(dir, s.e.preHash)
+    uses.set(s.e.preHash, (uses.get(s.e.preHash) ?? 0) + 1)
+  }
+  const done = new Map<string, boolean>()
+  const isDone = (task: string) => done.get(task) ?? done.set(task, finished(task)).get(task)!
+  const lost = trimmed(dir)
   let dropped = 0
-  for (const name of readdirSync(root)) {
-    if (!name.endsWith('.json')) continue
-    const file = join(root, name)
-    const st = statSync(file, { throwIfNoEntry: false })
-    if (st && now - st.mtimeMs > maxAgeMs) {
+  for (const g of [...groups.values()].sort((a, b) => a.mtime - b.mtime)) {
+    if (now - g.mtime <= maxAgeMs && total <= totalMax) break
+    if (!isDone(g.task)) continue
+    for (const { e, file, size } of g.all) {
       rmSync(file, { force: true })
       dropped++
+      total -= size
+      if (!e.preHash || e.preImage !== undefined) continue
+      const left = uses.get(e.preHash)! - 1
+      uses.set(e.preHash, left)
+      if (left === 0) total -= blobSize(dir, e.preHash)
     }
-    if (!existsSync(file)) parsed.delete(file)
+    lost[g.task] = [...new Set([...(lost[g.task] ?? []), g.path])].slice(-500)
   }
+  if (dropped) writeAtomic(trimmedFile(dir), JSON.stringify(lost), 0o600)
+  sweepBlobs(dir)
   return dropped
+}
+
+/** The undo history of a deleted task goes with it. */
+export function forgetTask(dir: string, task: string): void {
+  const mine = allEntries(dir).filter((s) => taskOf(s.e) === task)
+  for (const s of mine) rmSync(s.file, { force: true })
+  const lost = trimmed(dir)
+  if (lost[task]) {
+    delete lost[task]
+    writeAtomic(trimmedFile(dir), JSON.stringify(lost), 0o600)
+  }
+  if (mine.length) sweepBlobs(dir)
+}
+
+/** Bytes the undo history takes on disk. */
+export function journalBytes(dir: string): number {
+  const blobs = join(jdir(dir), 'blobs')
+  return allEntries(dir).reduce((n, s) => n + s.size, 0) + (existsSync(blobs) ? readdirSync(blobs).reduce((n, name) => n + blobSize(dir, name), 0) : 0)
 }

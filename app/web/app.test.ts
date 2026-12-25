@@ -74,6 +74,7 @@ function routeBody(url: string): unknown {
   if (url.startsWith('/api/tasks/')) return { messages: [] }
   if (url.startsWith('/api/approvals')) return { approvals: [] }
   if (url === '/api/undo?task=A') return { task: 'A', files: [{ path: 'a.txt', added: 1, removed: 0 }], added: 1, removed: 0 }
+  if (url === '/api/undo?task=B&preview=1') return { files: [{ path: 'b.txt', will: 'restored' }] }
   if (url === '/api/undo?task=B') return { task: 'B', files: [], added: 0, removed: 0 }
   return {}
 }
@@ -283,5 +284,6 @@ describe('task selection during an in-flight refresh', () => {
 
     expect(confirms).toHaveLength(1)
     expect(confirms[0]).toContain('Task B')
+    expect(confirms[0]).toContain('Restored (1): b.txt.')
   })
 })

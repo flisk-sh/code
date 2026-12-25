@@ -1,14 +1,16 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { setAsideIn } from '../../packages/core/src/journal'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendDecision, setAsideIn } from '../../packages/core/src/journal'
+import { journalBytes } from '../../packages/core/src/undo'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import { FLISK_TOKEN_BUDGET, tokenBudgetFor, type ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
 import { createFileLog } from './filelog'
 import { createFliskLogin, FLISK_AI_URL } from './flisk-login'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
+import { redact as redactAll } from '../../packages/core/src/redact'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
 import { guard, type GuardOpts } from './guard'
 import { cookieExchange, startApprovals } from './approval'
@@ -18,7 +20,7 @@ import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
 import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
-import { createRoutines, parseLoop } from './routines'
+import { createRoutines, everyText, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
 import { createFactory } from './factory/engine'
 import { exec, factoryTasks, notify } from './factory/host'
@@ -32,15 +34,17 @@ import { createSelfUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
 import { AGENT_NOTE, CLAUDE_MODELS, contextOf, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
-type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; cancelled?: boolean; lastStop?: string }
+type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; /** The step whose approval card expired unanswered. */ asked?: string; cancelled?: boolean; lastStop?: string }
 
 /** How a turn that Babysit or a routine started really ended. `retry`: nothing was wrong with the work, so ask again later. */
-export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean } {
+export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean; asked?: string } {
   const { body } = sent
   if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.kind === 'not-started' }
-  if (body.ended !== 'halted') return {}
+  const asked = body.asked ? { asked: body.asked } : {}
+  if (body.ended !== 'halted') return asked
   if (body.cancelled) return { error: 'You stopped the turn.' }
-  return { error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
+  if (body.lastStop === 'max_steps') return { ...asked, error: 'The turn paused at its step limit before it was done. Open the task and send "continue" to go on.' }
+  return { ...asked, error: `The turn stopped before it was done${body.lastStop ? ` (${body.lastStop})` : ''}.`, retry: body.lastStop === 'limit' }
 }
 
 export interface Deps {
@@ -116,7 +120,10 @@ export function start(port = 0, deps: Deps = {}) {
   // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-163).
   const autopilotPath = join(dataDir, 'autopilot')
   const autopilotKept = (() => { try { return readFileSync(autopilotPath, 'utf8').trim() === 'on' } catch { return false } })()
+  // Only what an earlier launch left on is announced: a confirmation of this launch is no news.
+  let announceAutopilot = autopilotKept
   const rememberAutopilot = () => {
+    announceAutopilot = false
     try {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       writeFileSync(autopilotPath, 'on\n', { mode: 0o600 })
@@ -134,7 +141,12 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
   // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
-  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot })
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot, onDecision: (d) => {
+    const p = d.payload as { tool?: string; task?: string; args?: unknown; autopilot?: true; aiLogin?: string }
+    // The hash names the whole payload; the detail says in short what it was, with saved keys taken out.
+    const detail = p.args === undefined ? undefined : redactAll(JSON.stringify(p.args), savedKeys()).slice(0, 500)
+    appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
+  } })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`
@@ -192,6 +204,7 @@ export function start(port = 0, deps: Deps = {}) {
     moreKeyPaths: keyPaths.slice(1),
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
+    gh: deps.gh,
     dataDir,
     approvals: approval,
     skillsDir,
@@ -234,13 +247,13 @@ export function start(port = 0, deps: Deps = {}) {
     },
   })
   const agent = createAgentRoutes({
-    schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l) routines.ensure(l.prompt, l.schedule) },
+    schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l && !('refused' in l)) routines.ensure(l.prompt, l.schedule) },
     // /loop <interval> <task> makes a routine on the Scheduled page; the model is told, and does the task once.
     loop: (content) => {
       const looped = parseLoop(content, Date.now())
-      if (!looped) return null
+      if (!looped || 'refused' in looped) return looped
       const made = routines.ensure(looped.prompt, looped.schedule, true)
-      const every = looped.schedule.every === 'minutes' ? `every ${looped.schedule.interval} minutes` : 'every hour'
+      const every = everyText(looped.schedule)
       const about = !made ? 'but Flisk Code could not make the routine (the Scheduled page is full or cannot be saved). Say so in one line, then do the task once.'
         : `${made.created ? `Flisk Code made a routine "${made.name}" that starts a new task ${every}, while the app is open.` : `the routine "${made.name}" for it already exists, so no second one was made; it now runs ${every}.`} It is on the Scheduled page. ${looped.raised ? 'Routines cannot run more often than every 5 minutes, so tell them it is every 5 minutes instead of what they asked. ' : ''}Do the task once now, then say in one line that it repeats from Scheduled and that they can pause or delete it there.`
       return { note: `The person typed "${content.trim()}", ${about}\n\nTask: ${looped.prompt}`, undo: () => made?.undo?.() }
@@ -251,7 +264,8 @@ export function start(port = 0, deps: Deps = {}) {
     goal: { createGoal, start: startGoal },
     undo: runtime.undo,
     approvals: { status: approval.status },
-    autopilot: { state: approval.autopilot, request: approval.requestAutopilot },
+    autopilot: { state: approval.autopilot, request: approval.requestAutopilot, withdraw: () => { rmSync(autopilotPath, { force: true }); announceAutopilot = false; approval.withdrawAutopilot() } },
+    decision: (type, payload) => appendDecision(dataDir, type, payload),
     journalDir: dataDir,
     knownKeys: () => savedKeys(),
     projectRoot: deps.projectRoot ?? process.cwd(),
@@ -283,6 +297,7 @@ export function start(port = 0, deps: Deps = {}) {
       return t ? t.pullRequests ?? [] : null
     },
     view: (url) => ghView(url, deps.gh, deps.projectRoot ?? process.cwd()),
+    asked: async (task) => ((await ask('GET', `/api/tasks/${task}`, undefined)).body as SentTurn).asked,
     fix: async (w, message) => {
       if ((await taskOf(w.task))?.canStop) return { retry: true }
       // The task's own mode decides: Autopilot if the owner chose it in this launch, else every change waits for a card.
@@ -321,8 +336,9 @@ export function start(port = 0, deps: Deps = {}) {
     timer: deps.keepThreads === true,
     onTick: () => { void babysit.tick(); void factory.tick(); if (deps.keepThreads && updateTicks++ % 10 === 0) void selfUpdate.tick().catch(() => {}) },
     projectRoot: deps.projectRoot ?? process.cwd(),
+    waiting: async () => new Set((((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { id: string; waiting?: boolean }[] }).tasks ?? []).filter((t) => t.waiting).map((t) => t.id)),
     fire: async (r) => {
-      const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
+      const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 50 } }, mode: 'ask' })
       if (!made.ok || !made.body.id) return { error: made.body.error ?? 'The task could not be created.' }
       const id = made.body.id
       await ask('POST', `/api/tasks/${id}`, { title: `${r.name} (scheduled)`.slice(0, 200) })
@@ -381,6 +397,8 @@ export function start(port = 0, deps: Deps = {}) {
         return json({ ...usage.report('today'), canRefresh: claudeOn() && canRefresh })
       }
       const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [keyAccount(k, x.label).id] : [] } catch { return [] } }))
+      // The page also shows what the undo history takes on disk (ADR-178).
+      if (used?.ok && pathname === '/api/usage' && req.method === 'GET') return json({ ...((await used.json()) as object), undoBytes: journalBytes(dataDir) })
       if (used) return used
       try {
         if (pathname === '/api/skills' && req.method === 'GET') {
@@ -405,7 +423,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { if (presetOf(a.id)?.agent) return true; try { return loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })

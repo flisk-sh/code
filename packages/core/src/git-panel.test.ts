@@ -83,7 +83,7 @@ describe('parseStatus', () => {
 
   test('takes the new path of a rename', () => {
     const r = parseStatus('## main\nR  old name.txt -> new name.txt\n')
-    expect(r.entries).toEqual([{ path: 'new name.txt', status: 'renamed', untracked: false }])
+    expect(r.entries).toEqual([{ path: 'new name.txt', from: 'old name.txt', status: 'renamed', untracked: false }])
   })
 
   test('unknown codes are kept, not dropped', () => {
@@ -212,8 +212,8 @@ describe('loadBranchChanges', () => {
   test('tracked files carry git counts and status words, untracked ones follow without counts', async () => {
     const { read, calls } = branchRead({
       head: 'origin/main',
-      numstat: '3\t1\ta.ts\n-\t-\tlogo.png\n2\t0\t"caf\\303\\251.txt"\n0\t4\tgone\n1\t1\tlink\n',
-      names: 'M\ta.ts\nM\tlogo.png\nA\t"caf\\303\\251.txt"\nD\tgone\nT\tlink\n',
+      numstat: '3\t1\ta.ts\0-\t-\tlogo.png\x002\t0\tcafé.txt\x000\t4\tgone\x001\t1\tlink\x001\t0\t\0docs/old => x.md\0docs/new.md\0',
+      names: 'M\ta.ts\nM\tlogo.png\nA\t"caf\\303\\251.txt"\nD\tgone\nT\tlink\nR090\tdocs/old => x.md\tdocs/new.md\n',
       // `gone` was dropped from the index and is still on disk: it is listed once.
       others: ok('new file.txt\0gone\0'),
     })
@@ -223,10 +223,10 @@ describe('loadBranchChanges', () => {
       base: 'origin/main',
       branch: 'work',
       truncated: false,
-      files: [file('a.ts', 'modified', 3, 1), file('logo.png', 'modified', null, null, true), file('café.txt', 'added', 2, 0), file('gone', 'deleted', 0, 4), file('link', 'type changed', 1, 1), file('new file.txt', 'untracked', null, null)] as any,
+      files: [file('a.ts', 'modified', 3, 1), file('logo.png', 'modified', null, null, true), file('café.txt', 'added', 2, 0), file('gone', 'deleted', 0, 4), file('link', 'type changed', 1, 1), { ...file('docs/new.md', 'renamed', 1, 0), from: 'docs/old => x.md' }, file('new file.txt', 'untracked', null, null)] as any,
     })
     for (const c of calls.filter((c) => c.sub === 'diff')) {
-      expect(c).toMatchObject({ flags: expect.arrayContaining(['--merge-base', '--no-renames']), revs: ['origin/main'] })
+      expect(c).toMatchObject({ flags: expect.arrayContaining(['--merge-base', '--find-renames']), revs: ['origin/main'] })
     }
   })
 
@@ -263,26 +263,38 @@ describe('loadGitPanel', () => {
       behind: 0,
       files: [
         { path: 'src/a.ts', status: 'modified', added: 3, deleted: 1, binary: false, untracked: false },
-        { path: 'notes.md', status: 'untracked', added: 0, deleted: 0, binary: false, untracked: true },
+        { path: 'notes.md', status: 'untracked', added: null, deleted: null, binary: false, untracked: true },
       ],
       totals: { files: 2, added: 3, deleted: 1 },
-      commitDraft: 'Update 2 files\n\n- modified src/a.ts (+3 -1)\n- untracked notes.md (+0 -0)',
+      commitDraft: 'Update 2 files\n\n- modified src/a.ts (+3 -1)\n- untracked notes.md',
       sensitive: [],
     })
     expect(calls).toEqual([
-      { sub: 'status', flags: ['-s', '-b'] },
+      { sub: 'status', flags: ['-s', '-b', '--untracked-files=all'] },
       { sub: 'branch', flags: ['--show-current'] },
-      { sub: 'diff', flags: ['--numstat', '--no-renames'] },
+      { sub: 'diff', flags: ['--numstat', '--find-renames', '-z'], revs: ['HEAD'] },
     ])
   })
 
-  test('issues only read-only subcommands with no revisions or paths', async () => {
+  test('issues only read-only subcommands with no paths, and no revision but HEAD', async () => {
     const { read, calls } = fakeRead({})
     await loadGitPanel(read)
     for (const c of calls) {
-      expect(c.revs).toBeUndefined()
+      expect(c.revs ?? ['HEAD']).toEqual(['HEAD'])
       expect(c.paths).toBeUndefined()
     }
+  })
+
+  test('untracked files are named one by one, but in git\'s short form when there are very many', async () => {
+    const seen: string[][] = []
+    const many = `## main\n${Array.from({ length: 600 }, (_, i) => `?? node_modules/f${i}`).join('\n')}\n`
+    const read: GitRead = async (call) => {
+      if (call.sub !== 'status') return ok('')
+      seen.push(call.flags!)
+      return ok(call.flags!.includes('--untracked-files=all') ? many : '## main\n?? node_modules/\n')
+    }
+    expect(await loadGitPanel(read)).toMatchObject({ ok: true, files: [{ path: 'node_modules/', added: null }] })
+    expect(seen).toHaveLength(2)
   })
 
   test('a clean repo gives an empty file list and an empty draft', async () => {

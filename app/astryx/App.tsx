@@ -125,8 +125,9 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { SetAside } from './SetAside'
+import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
-import { FactoryProgress, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
+import { FactoryProgress, ProposedGoal, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
 import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
@@ -186,10 +187,20 @@ function groupByProject(tasks, fallback) {
 
 const Spacer = () => <StackItem size="fill" />
 
+// Shift+F10 opens a task's menu from the keyboard. A Mac has no menu key, and its browsers give Shift+F10 no meaning.
+function openMenuKey(e) {
+  if (e.key !== 'F10' || !e.shiftKey) return
+  e.preventDefault()
+  const { left, bottom } = e.currentTarget.getBoundingClientRect()
+  e.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left + 24, clientY: bottom }))
+}
+
 function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   return (
     <ContextMenu label={`Actions for ${task.title}`} items={menu} onOpenChange={(open) => open && onMenu(task.id)}>
     <SideNavItem
+      aria-keyshortcuts="Shift+F10"
+      onKeyDown={openMenuKey}
       className={picked ? 'fl-task is-picked' : 'fl-task'}
       aria-description={picked ? 'In the selection' : task.pinned ? 'Pinned' : undefined}
       onDoubleClick={() => onRename(task)}
@@ -206,10 +217,15 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef }) {
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef, showCurrent = 0 }) {
   // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
   const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
+  // Unarchive in the open task's own menu: that task is among the current ones now. From the list, the archived view
+  // stays while it still holds something.
+  useEffect(() => setArchived(false), [showCurrent])
+  const held = agent.tasks.some((t) => t.archived)
+  useEffect(() => { if (!held) setArchived(false) }, [held])
   // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<{ q: string; ids: string[] | null } | null>(null)
@@ -263,11 +279,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
       resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-7' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
-          <HStack gap={2} vAlign="center" className="fl-lights">
-            <StatusDot variant="error" label="Close" />
-            <StatusDot variant="warning" label="Minimize" />
-            <StatusDot variant="success" label="Zoom" />
-          </HStack>
+          <span className="fl-lights" aria-hidden />
           <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => (isMobile ? toggleMobileNav() : handleRef?.current?.getCollapseState()?.toggle())} />
         </HStack>
       }
@@ -573,8 +585,14 @@ function useSeen(id, n) {
   const seen = () => { try { return Number(localStorage.getItem(key) ?? Number.NaN) } catch { return Number.NaN } }
   const keep = () => { try { if (document.hasFocus()) localStorage.setItem(key, String(n)) } catch { /* private window */ } }
   const back = () => { const s = seen(); setAt({ id, at: s < n ? s : -1 }); keep() }
-  useEffect(() => { if (id && n) back() }, [id, n > 0])
-  useEffect(() => { if (id) keep() }, [id, n])
+  // Once per opening: a new task's thread is empty for a moment, and that is not a return to it.
+  const opened = useRef(null)
+  useEffect(() => {
+    if (opened.current?.id !== id) opened.current = { id, done: false }
+    if (id && n && !opened.current.done) { opened.current.done = true; back() }
+  }, [id, n > 0])
+  // Not the 0 of a task still loading: the next look would count from there.
+  useEffect(() => { if (id && n) keep() }, [id, n])
   useEffect(() => { window.addEventListener('focus', back); return () => window.removeEventListener('focus', back) })
   return at.id === id ? at.at : -1
 }
@@ -588,7 +606,7 @@ const factoryRows = (agent, run) => {
     const rows = hideAsk(agent.rows)
     return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
   }
-  const rows = restateStopped(hideFactoryData(agent.rows, run.planTask != null && String(run.planTask) === String(agent.activeId)), run)
+  const rows = restateStopped(hideFactoryData(agent.rows), run)
   return rows.length === agent.rows.length && rows.every((r, i) => r === agent.rows[i]) ? agent : { ...agent, rows }
 }
 
@@ -601,12 +619,12 @@ function Thread({ agent, onOpen, onPaste }) {
   if (!agent.activeId) return null
   const waiting = agent.approvals.find((a) => !a.expired)
   const all = turns(agent.rows, busy)
-  const fresh = since < 0 ? null : all.flatMap((t) => [t.ask, ...t.answer]).find((r) => r && agent.rows.indexOf(r) >= since)?.key
+  const fresh = since < 0 ? null : all.flatMap((t) => t.answer).find((r) => agent.rows.indexOf(r) >= since)?.key
   const on = { onOpen, onPaste, diffOf: diffsOf(agent), folder: agent.status.project }
   // The row under a message. Fork and Pin write to the saved thread: not in the demo, nor with the server not answering.
   // The message of a turn still running cannot be forked yet.
   const saved = !agent.demo && !agent.lost
-  const actions = (row, text, { ms, running } = {}) => {
+  const actions = (row, text, { ms, waited, running } = {}) => {
     const index = Number(row.key.slice(2))
     return (
       <Actions
@@ -614,6 +632,7 @@ function Thread({ agent, onOpen, onPaste }) {
         // The demo's times are placeholders, not times anything was said.
         at={agent.demo ? undefined : row.at}
         ms={ms}
+        waited={waited}
         pinned={row.pinned}
         onFork={saved && !running ? () => agent.fork(index) : undefined}
         onPin={saved ? () => agent.pin(index, !row.pinned) : undefined}
@@ -628,7 +647,8 @@ function Thread({ agent, onOpen, onPaste }) {
     if (row.role === 'assistant' && /^Interrupted: /.test(row.text)) {
       // A closed-app notice is a system line, not the assistant's words; once the task runs again it no longer holds.
       const latest = all.at(-1)?.answer.includes(row)
-      if (latest && busy) return null
+      // The message box says it, next to Continue.
+      if (latest && (busy || agent.interrupted)) return null
       return <ChatSystemMessage key={row.key} className={`s20-interrupted-notice${latest ? '' : ' s20-interrupted-resolved'}`}><Icon icon={BoltIcon} size="sm" /> {row.text}{latest ? '' : ' Resumed since.'}</ChatSystemMessage>
     }
     if (row.role === 'user') {
@@ -663,7 +683,6 @@ function Thread({ agent, onOpen, onPaste }) {
         const text = said.map((row) => row.text).join('\n\n')
         return (
           <Fragment key={turn.key}>
-            {turn.ask?.key === fresh && <NewLine />}
             {turn.ask && show(turn.ask, { running: isLast && busy })}
             {(() => {
               const rows = threadRows(turn.work)
@@ -686,13 +705,16 @@ function Thread({ agent, onOpen, onPaste }) {
                         : <div key={r.key} className="fl-say" data-call={r.key}><Markdown density="compact">{r.text}</Markdown>{r.pinned && actions(r, r.text)}</div>)}
                     </div>
                   )}
-                  {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms }) : undefined, latest: isLast })}</Fragment>)}
+                  {turn.answer.map((row) => <Fragment key={row.key}>{row.key === fresh && <NewLine />}{show(row, { foot: row === reply ? actions(row, text, { ms: turn.ms, waited: turn.waited }) : undefined, latest: isLast })}</Fragment>)}
                   {files && (
                     <Card variant="muted" padding={0} width="100%" className="fl-changes">
                       <div className="fl-turn" role="presentation" onKeyDown={escapeRow}>
                         <div className="fl-changes-head">
                           <b>{files.title}</b><span className="fl-pos">{files.stat.split(' ')[0]}</span><span className="fl-neg">{files.stat.split(' ')[1]}</span>
-                          <Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={agent.onUndo} />
+                          <HStack gap={1} className="fl-undo">
+                            {files.turn && <Button label="Undo last turn" variant="ghost" size="sm" onClick={() => agent.onUndo({ turn: true })} />}
+                            <Button label={files.turn ? 'Undo all' : 'Undo'} variant="ghost" size="sm" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo({})} />
+                          </HStack>
                         </div>
                         {files.files.map((f) => (
                           <Collapsible key={f.path} className="fl-step" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
@@ -702,12 +724,13 @@ function Thread({ agent, onOpen, onPaste }) {
                               <span className="fl-time"><span className="fl-pos">+{f.added}</span> <span className="fl-neg">-{f.removed}</span></span>
                             </span>
                           }>
-                            {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /></div>}
+                            {opened[f.path] === true && <div className="fl-detail"><Diff agent={agent} path={f.path} stat={f.stat} /><HStack gap={1}><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /><Button label="Undo this file" variant="ghost" size="sm" onClick={() => agent.onUndo({ path: f.path })} /></HStack></div>}
                           </Collapsible>
                         ))}
                       </div>
                     </Card>
                   )}
+                  {isLast && agent.changes?.gone && <ChatSystemMessage>These changes can no longer be undone, because their history was removed after 14 days or to save space: {agent.changes.gone.slice(0, 12).join(', ')}{agent.changes.gone.length > 12 ? ` and ${agent.changes.gone.length - 12} more` : ''}.</ChatSystemMessage>}
                   {plan.length > 0 && (
                     <div className="fl-plan">
                       <div className="fl-plan-head"><b>Plan</b><span>{plan.filter((i) => i.done).length} of {plan.length}</span></div>
@@ -723,7 +746,7 @@ function Thread({ agent, onOpen, onPaste }) {
         )
       })}
       {/* Thread tail: the undo notice, then what waits for the person. */}
-      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
+      {agent.undo && <ChatSystemMessage>{agent.undo.text}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">
           <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(the “approvals:” line printed in your terminal).'}</span></span></span>
@@ -965,7 +988,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           {agent.interrupted && (
             <HStack gap={2} vAlign="center">
               <Text type="supporting" color="secondary">Flisk Code was closed during the last turn.</Text>
-              <Button label="Continue" variant="secondary" size="sm" onClick={() => agent.send('Continue where you stopped.')} />
+              <Button label="Continue" className="fl-whole" variant="secondary" size="sm" onClick={() => agent.send('Continue where you stopped.')} />
             </HStack>
           )}
           <ComposerImages images={pictures} onRemove={(name) => detach((x) => x.name === name)} />
@@ -1011,8 +1034,8 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           setFiles(files, at)
         }
       }}
-      placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message. Send now runs one first') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
-      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
+      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card, !!openApprovals) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card, !!openApprovals) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -1031,7 +1054,6 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
-          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan goal" title={`Plan the proposed goal: ${factory.proposed.goal}`} variant="ghost" size="sm" className="fl-plan-goal" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
@@ -1052,7 +1074,7 @@ function treeOf(paths, onPick, selected) {
       let node = level.find((n) => n.id === id)
       if (!node) {
         const isDir = i < parts.length - 1
-        node = { id, label: name, startContent: <FileMark path={isDir ? 'x.dir' : full} isDir={isDir} /> }
+        node = { id, label: name, startContent: <span data-file={isDir ? undefined : full}><FileMark path={isDir ? 'x.dir' : full} isDir={isDir} /></span> }
         if (isDir) { node.children = []; node.isExpanded = true } else { node.onClick = () => onPick(full); node.isSelected = full === selected }
         level.push(node)
       }
@@ -1098,7 +1120,10 @@ function FileText({ agent, path, stat }) {
     return () => { off = true }
   }, [path, stat, agent.working])
   if (got?.asked !== path) return <Spinner size="sm" label="Loading file" />
-  if (got.text === undefined) return <Text type="supporting" color="secondary">{got.note || 'Nothing to show.'}</Text>
+  const note = <Text type="supporting" color="secondary">{got.note || 'Nothing to show.'}</Text>
+  if (got.diff !== undefined) return <VStack gap={1} hAlign="stretch">{note}<DiffView diff={got.diff} path={path} /></VStack>
+  if (got.text === undefined) return note
+  if (got.note) return <VStack gap={1} hAlign="stretch">{note}<CodeBlock code={got.text} language={langOf(path)} hasLineNumbers isWrapped size="sm" width="100%" /></VStack>
   if (/\.(md|markdown)$/i.test(path)) return <Markdown>{got.text}</Markdown>
   return <CodeBlock code={got.text} language={langOf(path)} hasLineNumbers isWrapped size="sm" width="100%" />
 }
@@ -1114,14 +1139,24 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   const sel = picked ? matchPath(all, picked) : ''
   const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
   const stat = changed.find((f) => f.path === sel)
+  // Opening a file from the list, and going back to it, takes away what had the focus: it moves to the file, or to its row.
+  const pane = useRef(null)
+  const from = useRef(null)
+  useEffect(() => {
+    const was = from.current
+    if (was === null) return
+    if (sel) pane.current?.querySelector('button')?.focus()
+    else pane.current?.querySelector(`[data-file="${CSS.escape(was)}"]`)?.closest('[role="treeitem"]')?.focus()
+    if (!sel) from.current = null
+  }, [sel])
   if (sel) {
     return (
-      <Pane>
+      <div ref={pane}><Pane>
         <HStack gap={2} vAlign="center">
-          <IconButton label="All files" variant="ghost" size="sm" icon={<Icon icon={ArrowLeftIcon} size="sm" />} onClick={() => setPick(null)} />
+          <IconButton label="All files" variant="ghost" size="sm" icon={<Icon icon={ArrowLeftIcon} size="sm" />} onClick={() => { from.current = sel; setPick(null) }} />
           <Heading level={3} accessibilityLevel={2} maxLines={1}>{sel.split('/').pop()}</Heading>
         </HStack>
-        <Text type="supporting" color="secondary" maxLines={1}>{sel} · {row?.statusLabel ?? 'Changed'}{stat ? ` · +${stat.added} −${stat.removed}` : ''}</Text>
+        <Text type="supporting" color="secondary" maxLines={1}>{sel} · {row?.statusLabel ?? 'Changed'}{row?.from ? ` from ${row.from}` : ''}{stat ? ` · +${stat.added} −${stat.removed}` : ''}</Text>
         {stat && (
           <TabList size="sm" value={mode} onChange={setMode} aria-label="File view">
             <Tab value="content" label="Content" />
@@ -1129,16 +1164,16 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
           </TabList>
         )}
         {stat && mode === 'changes' ? <Diff agent={agent} path={sel} stat={stat.stat} /> : <FileText agent={agent} path={sel} stat={stat?.stat} />}
-      </Pane>
+      </Pane></div>
     )
   }
   if (!all.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
   return (
-    <Pane>
+    <div ref={pane}><Pane>
       <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
-      {!paths.length && <Text type="supporting" color="secondary">No file name matches.</Text>}
-      <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => setPick({ task: agent.activeId, path }), sel)} />
-    </Pane>
+      {!paths.length && <Text type="supporting" color="secondary">No changed file matches. This list holds changed files only.</Text>}
+      <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => { from.current = path; setPick({ task: agent.activeId, path }) }, sel)} />
+    </Pane></div>
   )
 }
 
@@ -1311,13 +1346,13 @@ export function Details({ agent, factory, onOpen }) {
     <VStack gap={0} className="fl-details">
       <VStack gap={1} className="fl-card">
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
-        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
+        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={!hasTask ? 'Working tree changes' : agent.active.worktree ? 'Changes' : 'Changes in the project folder'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
         <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? 'Git' : !agent.active?.worktree && agent.active?.madeBranch ? agent.active.madeBranch : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
         {git?.error && <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.error}</Text>}
         {git?.error && git.hint ? <Text as="p" type="supporting" color="secondary" className="fl-wrap">{git.hint}</Text> : null}
         {prs.map((pr) => (
-          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? `Found by this task's branch ${pr.branch}. ${pr.title}` : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
+          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? <span title={`Found by this task's branch ${pr.branch}`}>{pr.title}</span> : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
         ))}
         {open && <Text type="supporting" color="secondary">{git?.error ? 'Git could not list uncommitted files.' : loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
         {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
@@ -1325,7 +1360,7 @@ export function Details({ agent, factory, onOpen }) {
           <Fragment key={r.key}>
             {i > 0 && loose[i - 1].conflicted && !r.conflicted && <Text type="supporting" color="secondary">Other changes</Text>}
           <Collapsible className="fl-step" isOpen={opened[r.path] === true} onOpenChange={() => flip(r.path)} trigger={
-            <span className="fl-line" title={r.path}><FileMark path={r.path} /><span className="fl-line-text">{r.path}</span><span className="fl-took">{r.statusLabel}</span></span>
+            <span className="fl-line" title={r.path}><FileMark path={r.path} /><span className="fl-line-text fl-base">{r.path.split('/').pop()}</span><span className="fl-line-text fl-dir">{r.path.split('/').slice(0, -1).join('/')}</span><span className="fl-took">{r.statusLabel}</span></span>
           }>
             {opened[r.path] === true && <VStack gap={1} hAlign="stretch">{diffsOf(agent)(r.path)}<HStack><Button label="Open in Changes" variant="ghost" size="sm" onClick={() => onOpen('changes', r.path)} /></HStack></VStack>}
           </Collapsible>
@@ -1591,7 +1626,7 @@ const CEILINGS = {
   tokenStop: { label: 'Stop at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
   historyTokens: { label: 'History per request (thousand tokens)', about: 'The most of a thread that is sent to the model each time. 0 sends what the model can take.', unit: 1000 },
 }
-function ProfilePanel({ status, setStatus }) {
+function ProfilePanel({ status, setStatus, onChanged }) {
   // Shown at once, and put back with a note when the server did not take it.
   const [failed, setFailed] = useState('')
   const change = async (key, value, before) => {
@@ -1678,6 +1713,7 @@ function ProfilePanel({ status, setStatus }) {
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={(v) => change('attribution', v, on)} />
         </HStack>
       </Card>
+      <AutopilotCard status={status} onChanged={() => { setStatus((s) => ({ ...s, autopilot: undefined })); onChanged?.() }} />
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
@@ -1773,7 +1809,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
-          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
+          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} onChanged={onChanged} /></div>
           <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
@@ -1938,18 +1974,22 @@ export function App() {
   }, [agent.status.terminal])
   const resize = useResizable({ defaultSize: Math.max(262, Math.min(380, Math.round(window.innerWidth * 0.3))), minSize: 240, maxSize: 760, autoSaveId: 'flisk-preview-8' })
   const confirm = useImperativeAlertDialog()
-  agent.onUndo = () =>
+  agent.onUndo = async (scope) => {
+    const ask = await agent.askUndo(scope, agent.active?.title || 'this task')
+    if (!ask) return
     confirm.show({
-      title: `Undo all recorded changes for "${agent.active?.title || 'this task'}"?`,
-      description: 'This restores the files the agent changed.',
-      actionLabel: 'Undo',
+      title: ask.title,
+      description: ask.lines.map((line, i) => <span key={i} className="fl-ask-line">{line}</span>),
+      actionLabel: ask.nothing ? 'OK' : 'Undo',
       onAction: () => {
         confirm.hide()
-        agent.undoAll()
+        if (!ask.nothing) void agent.undoNow(ask.id, ask.scope)
       },
     })
+  }
   // The thread shows why an action on a task failed. A page in its place (Usage, Scheduled) does not, so a toast says it.
   const sayFailed = (failed) => { if (failed && page) toast({ body: failed, type: 'error', uniqueID: 'task' }) }
+  const [showCurrent, setShowCurrent] = useState(0)
   const updateTask = async (id, patch) => sayFailed(await agent.update(id, patch))
   const removeTasks = async (ids, force) => {
     const { held, failed } = await agent.remove(ids, force)
@@ -1979,7 +2019,7 @@ export function App() {
         confirm.hide()
         // A worktree with uncommitted files is kept until the person says to remove it anyway.
         const held = await removeTasks(list.map((t) => t.id))
-        if (held.length) confirm.show({ title: 'Uncommitted changes in a worktree', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
+        if (held.length) confirm.show({ title: 'This work is only on this computer', description: held.map((h) => h.message).join(' '), actionLabel: 'Delete anyway', onAction: () => { confirm.hide(); void removeTasks(held.map((h) => h.id), true) } })
       },
     })
   }
@@ -2036,8 +2076,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
+  // Only a task with a worktree has a folder of its own to open.
+  const ownFolder = agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} showCurrent={showCurrent} />}>
       {page === 'usage' ? <UsagePage status={agent.status} /> : page === 'scheduled' ? <ScheduledPage status={agent.status} routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : null}
       {/* Behind a page the thread stays mounted once the shell was opened: its frame leaving the page would end the shell. */}
       {(!page || shellUsed) && (
@@ -2055,7 +2097,9 @@ export function App() {
                 items={[
                   { label: 'Rename', isDisabled: agent.demo, onClick: () => setRenaming(agent.active) },
                   { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => convert(agent.active) },
-                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
+                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: agent.demo, onClick: () => { if (agent.active.archived) setShowCurrent((n) => n + 1); void updateTask(agent.activeId, { archived: !agent.active.archived }) } },
+                  { label: agent.active?.pinned ? 'Unpin' : 'Pin', isDisabled: agent.demo, onClick: () => updateTask(agent.activeId, { pinned: !agent.active.pinned }) },
+                  { label: 'Delete', isDisabled: agent.demo, onClick: () => deleteTasks([{ ...agent.active, id: agent.activeId }]) },
                 ]}
               />}
               {fit < 3 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
@@ -2063,16 +2107,13 @@ export function App() {
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
-              {fit > 0 && <MoreMenu size="sm" label="More" items={topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) })} />}
+              {fit > 0 && <MoreMenu size="sm" label="More" items={topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: ownFolder, branch: branchLabel(agent) })} />}
             </HStack>
           }
           endContent={
             <HStack gap={1} vAlign="center">
               <Pinned rows={agent.rows} onShow={showInThread} />
-              {fit < 2 && <DropdownMenu
-                button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <Icon icon={FolderOpenIcon} size="sm" />, isIconOnly: true }}
-                items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
-              />}
+              {fit < 2 && ownFolder && <Tooltip content="Open this task's folder"><Button label="Open this task's folder" variant="ghost" size="sm" isIconOnly icon={<Icon icon={FolderOpenIcon} size="sm" />} onClick={agent.openFolder} /></Tooltip>}
               {fit < 1 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
               <EnvironmentPopover agent={agent} />
               {!previewOpen && <Button label="Show panel" className="fl-panel-toggle" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen(true)} />}
@@ -2080,7 +2121,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><SetAside status={agent.status} onPicked={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><SetAside status={agent.status} onPicked={agent.refreshStatus} /><AutopilotKept status={agent.status} onChanged={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><ProposedGoal factory={factory} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

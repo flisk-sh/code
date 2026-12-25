@@ -1,6 +1,6 @@
 # ADR-117: Secrets: path deny list, best-effort redaction, accepted residual
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

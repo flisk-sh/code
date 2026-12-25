@@ -1,6 +1,6 @@
 # ADR-164: A turn ends with a GOAL line, saved as the task outcome
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-152 (the default pre-prompt), ADR-153 (what list_tasks and read_task show).
 

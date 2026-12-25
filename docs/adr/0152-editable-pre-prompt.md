@@ -1,6 +1,6 @@
 # ADR-152: Every task gets an editable pre-prompt, by default the session-naming rules
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-10
 
 ## Context

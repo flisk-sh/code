@@ -11,7 +11,7 @@ import { deleteThread, loadThreads, saveThread, threadStamp, type Thread, type O
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync, statfsSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { DEFAULT_TOKEN_BUDGET, REPEAT_NOTE, runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -20,15 +20,17 @@ import { isConnector } from '../../packages/core/src/connectors'
 import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
-import { linkedRoots } from '../../packages/core/src/paths'
+import { isSecretPath, linkedRoots } from '../../packages/core/src/paths'
 import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
-import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
+import { gitRead } from '../../packages/core/src/git'
+import { parseStatus } from '../../packages/core/src/git-panel'
+import { forgetTask, listChanges, planUndo, taskDiff, tidyJournal, undoTask } from '../../packages/core/src/undo'
 import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agent'
-import { removeWorktree, restoreWorktree, trusted, view, type Worktree } from './worktrees'
+import { missingParts, removeWorktree, restoreWorktree, trusted, view, type Kept, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
@@ -46,7 +48,7 @@ export function printed(result: string): { text: string; failed: boolean } {
   }
 }
 
-const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Explored', search: 'Explored', git_read: 'Explored', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
+const VERB: Record<string, string> = { read_file: 'Read', list_dir: 'Listed', search: 'Explored', git_read: 'Git read', write_file: 'Wrote', edit_file: 'Updated', run_command: 'Ran', subagents: 'Agents', workflow: 'Workflow' }
 
 type WireCall = { id: string; function: { name: string; arguments: string } }
 
@@ -129,6 +131,8 @@ export interface RuntimeOpts {
   allowEnv?: () => readonly string[]
   /** Estimated tokens of history one request may carry, for a pinned provider and model (ADR-174). */
   tokenBudget?: (pin?: Pin) => number
+  /** The gh program. Defaults to `gh`. */
+  gh?: string
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
   keepThreads?: boolean
   /** The pre-prompt from Settings, sent first as a system message at each turn and never kept in history (ADR-152). */
@@ -246,6 +250,9 @@ export class TaskAgent implements AgentSession {
   private lastStop?: StopWhy
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
+  /** Time cards waited for the person that no row carries yet, and since when one waits. Cards open together count once. */
+  private waited = 0
+  private waitingFrom = 0
   /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
   private unasked?: string
   /** Steps whose approval card is open now, saved so that a restart can name them. */
@@ -330,7 +337,13 @@ export class TaskAgent implements AgentSession {
       env: {
         get root() { return cwd() },
         dataDir: o.dataDir,
-        webFetch: { fetch: pinnedFetch },
+        webFetch: {
+          // Written before the connection is made (ADR-113, ADR-118): a hop that is not in the log is not fetched.
+          fetch: (to) => {
+            appendDecision(o.dataDir, 'web-fetch-hop', { task: this.id, url: redact(to.url.href, this.knownKeys()).slice(0, 500), ip: to.ip })
+            return pinnedFetch(to)
+          },
+        },
         get signal() { return stopSignal() },
         get allowEnv() { return o.allowEnv?.() },
         // Read on every call: a skill loaded by the latest message is readable at once.
@@ -510,7 +523,7 @@ export class TaskAgent implements AgentSession {
   useWorktree(wt?: Worktree, note?: string): void {
     this.wt = wt
     const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}${note ? `\n${note}` : ''}` : note
-    if (text) this.say({ role: 'tool', content: text })
+    if (text) this.say({ role: 'tool', notice: true, content: text })
   }
 
   expiredAsk(): string | undefined {
@@ -543,13 +556,13 @@ export class TaskAgent implements AgentSession {
   }
 
   // Takes this task's worktree away before the task is deleted. Null: nothing left, or the person agreed; else why not.
-  async release(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null> {
+  async release(force: boolean): Promise<Kept | { error: string } | null> {
     if (!this.wt) return null
     // Forks share the folder: only the last task that uses it takes it away.
     for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
     // Only an archived task gives up its folder (ADR-162). A folder that is already gone has nothing to keep.
     if (!this.archived && existsSync(this.wt.path)) return { error: 'Archive this task first. A task that is not archived keeps its worktree, so no work is lost.' }
-    return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
+    return removeWorktree(this.o.root, this.o.dataDir, this.wt, force, this.o.gh)
   }
 
   /** The bytes of a picture this task's messages hold, with its type. Null for anything else. */
@@ -563,8 +576,15 @@ export class TaskAgent implements AgentSession {
   remove(): void {
     this.deleted = true
     deleteThread(this.o.dataDir, this.fileId)
-    // A second copy (another window) shares the id; the file that kept the id owns the pictures.
-    if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
+    // A second copy (another window) shares the id; the file that kept the id owns the pictures and the undo history.
+    if (this.fileId !== this.id) return
+    deleteImages(this.o.dataDir, this.id)
+    forgetTask(this.o.dataDir, this.id)
+  }
+
+  /** Nobody works in it now, so its undo history may go when space or time runs out (ADR-178). */
+  finished(): boolean {
+    return this.archived || this.deleted
   }
 
   meta(): { lastStop?: StopWhy; title?: string; archived: boolean; pinned?: boolean; outcome?: Outcome; usage: Tokens; turns: TurnUse[]; tokenWarning?: string; failure?: string; worktree?: ReturnType<typeof view> } {
@@ -594,10 +614,10 @@ export class TaskAgent implements AgentSession {
   }
 
   // A new task with this transcript up to `upTo`. The model gets what it gets after a restart (words and step lines),
-  // and Claude a session of its own. What came from outside the project came along, so those marks do too.
+  // and Claude a session of its own. The provider and model stay: another one would be sent the whole history. What came from outside the project came along, so those marks do too.
   forkInto(id: string, upTo: number, goal: Goal): TaskAgent {
     const messages = this.session.messages.slice(0, upTo + 1).map((m) => ({ ...m }))
-    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside, ...(this.wt ? { worktree: { ...this.wt, shared: true } } : {}) })
+    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside, pin: this.startedWith, ...(this.wt ? { worktree: { ...this.wt, shared: true } } : {}) })
     copy.taint = this.taint
     copyImages(this.o.dataDir, this.id, id, messages.flatMap((m) => m.pics ?? []))
     copy.keep()
@@ -609,6 +629,11 @@ export class TaskAgent implements AgentSession {
   }
 
   private say(m: Message): void {
+    // How long cards waited for the person since the row before: the page takes it off the time the turn worked.
+    if (m.role !== 'user' && this.waited > 0) {
+      m = Object.assign(m, { waited: this.waited })
+      this.waited = 0
+    }
     // A tool row is stamped in place: a command's row is updated when it ends, so the transcript must hold that object.
     if (m.role === 'tool') this.session.append(Object.assign(m, { at: Date.now() }))
     else this.session.append(m.role === 'assistant' ? { ...m, at: Date.now() } : m)
@@ -700,7 +725,9 @@ export class TaskAgent implements AgentSession {
     const wt = this.wt
     if (!wt || this.lost || existsSync(wt.path)) return
     this.noRestore = (await restoreWorktree(this.o.root, wt)) ?? undefined
-    if (!this.noRestore) this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}` })
+    if (this.noRestore) return
+    const missing = await missingParts(wt.path)
+    this.say({ role: 'tool', content: `The worktree folder was gone. Restored it on branch ${wt.branch}: ${wt.path}${missing ? `\n${missing}` : ''}` })
   }
 
   // The message after an expired approval card asks that step again (ADR-167). A turn that throws keeps it for the retry.
@@ -1050,6 +1077,7 @@ export class TaskAgent implements AgentSession {
     const drop = () => this.o.approvals.cancel?.(approvalId)
     gone?.addEventListener('abort', drop, { once: true })
     if (gone?.aborted) drop()
+    if (!this.asking.length) this.waitingFrom = Date.now()
     this.asking.push(step)
     this.keep()
     try {
@@ -1075,6 +1103,7 @@ export class TaskAgent implements AgentSession {
       gone?.removeEventListener('abort', drop)
       this.cards.delete(approvalId)
       this.asking.splice(this.asking.indexOf(step), 1)
+      if (!this.asking.length) this.waited += Date.now() - this.waitingFrom
       this.keep()
     }
   }
@@ -1088,11 +1117,21 @@ export interface AgentRuntime {
   runTurn(taskId: string): Promise<boolean | void>
   /** The folder a task works in when it is not the project's: its worktree, even when that folder is gone. */
   rootOf(taskId: string): string | undefined
-  undo: { listChanges: typeof listChanges; undoTask: typeof undoTask; taskDiff: typeof taskDiff }
+  undo: { listChanges: typeof listChanges; planUndo: typeof planUndo; undoTask: typeof undoTask; taskDiff: typeof taskDiff; gitChanged(dir: string): Promise<string[]> }
 }
 
 export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
   const agents = new Map<string, TaskAgent>()
+  // Another project's task, or another window's, is known only by its file. One that cannot be read may still be open.
+  const finished = (taskId: string): boolean => {
+    const agent = agents.get(taskId)
+    if (agent) return agent.finished()
+    try {
+      return JSON.parse(readFileSync(join(o.dataDir, 'threads', `${taskId}.json`), 'utf8')).archived === true
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+  }
   return {
     openSession: (taskId, mode, goal, worktree, note) => {
       const agent = new TaskAgent(o, taskId, mode, goal)
@@ -1114,6 +1153,19 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
     },
     runTurn: async (taskId) => agents.get(taskId)?.run(),
     rootOf: (taskId) => agents.get(taskId)?.workRoot(),
-    undo: { listChanges, undoTask, taskDiff },
+    undo: {
+      listChanges: (dir, task, since) => {
+        tidyJournal(dir, finished)
+        return listChanges(dir, task, since)
+      },
+      planUndo,
+      undoTask,
+      taskDiff,
+      // What Git shows as changed in a folder, by name. Nothing when it is no repository or Git cannot say.
+      gitChanged: async (dir) => {
+        const r = await gitRead(dir, { sub: 'status', flags: ['-s', '--untracked-files=all'] }).catch(() => null)
+        return r?.ok ? parseStatus(r.stdout).entries.map((f) => f.path).filter((p) => !p.startsWith('../') && !isSecretPath(p)) : []
+      },
+    },
   }
 }

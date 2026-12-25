@@ -18,8 +18,9 @@ describe('SECURITY.md', () => {
     expect(text).toContain('Do not open a public GitHub issue')
   })
 
-  test('leaves the private channel as an owner placeholder', () => {
-    expect(text).toMatch(/\[OWNER TO FILL IN[^\]]*\]/)
+  test('names the private channel and holds no placeholder', () => {
+    expect(text).toContain('https://github.com/flisk-sh/code/security/advisories/new')
+    expect(text).not.toMatch(/OWNER TO FILL|TODO|TBD/)
   })
 
   test('points at the ADR-117 and ADR-119 residuals, and both files exist', () => {

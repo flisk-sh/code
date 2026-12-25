@@ -308,19 +308,23 @@ test('a raw command lives only in the opened detail of its row, with its own Cop
   expect(css.slice(css.indexOf('.fl-turn {'))).not.toMatch(/text-transform|box-shadow/)
 })
 
-test('task header folds Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
+test('task header folds Report a bug, the folder button, folder, branch away in that order as the chat narrows', async () => {
   const { topbarHidden, topbarItems } = await import('./topbar')
   expect([680, 650, 600, 560, 520, 400].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
-  const labels = topbarItems(2, { report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
-  expect(labels).toEqual(['Report a bug', 'Open in Finder / Terminal'])
+  const labels = (openFolder: any) => topbarItems(2, { report() {}, folder: 'proj', openFolder, branch: 'main' }).map((i) => i.label)
+  expect(labels(() => {})).toEqual(['Report a bug', "Open this task's folder"])
+  // No folder of its own: no entry that can never be used (issue 414).
+  expect(labels(null)).toEqual(['Report a bug'])
   // Folded away, the folder of a task still opens; a project folder has nothing to open.
   const openFolder = () => {}
   expect(topbarItems(4, { folder: 'wt', openFolder, branch: 'main' })[2]).toEqual({ label: 'Folder: wt', onClick: openFolder, isDisabled: false })
-  expect(topbarItems(4, { folder: 'proj', openFolder: null, branch: 'main' })[2]?.isDisabled).toBe(true)
+  expect(topbarItems(4, { folder: 'proj', openFolder: null, branch: 'main' })[1]?.isDisabled).toBe(true)
 })
 
 test('the branch and folder names are the same on the chip, in the ... menu and under Environment', async () => {
-  const { branchLabel, folderLabel } = await import('./topbar')
+  const { branchLabel, folderLabel, sameNames } = await import('./topbar')
+  // One chip when the folder and the branch share a name, two when they do not or the folder is gone.
+  expect([{ name: 'a-1', branch: 'claude/a-1' }, { name: 'a-1', branch: 'feat' }, { name: 'a-1', branch: 'claude/a-1', missing: true }, undefined].map(sameNames)).toEqual([true, false, false, false])
   const agent = (over: object) => ({ activeId: '1', active: null, branch: 'main', workIn: 'worktree', status: { gitRepo: true }, ...over })
   expect(branchLabel(agent({ activeId: null }))).toBe('new worktree')
   expect(branchLabel(agent({ activeId: null, workIn: 'folder' }))).toBe('main')

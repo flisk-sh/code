@@ -8,7 +8,7 @@ import { loadThreads } from './threads'
 // @ts-ignore plain JavaScript
 import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
-import { fillArguments, listSkills, loadSkills } from './skills'
+import { fillArguments, listSkills, loadSkills, wantsRemote } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -600,11 +600,11 @@ describe('loadSkills', () => {
   test('a skill that is named but cannot be used says why (issues 378, 380, 467)', () => {
     const own = folder({ huge: 'x'.repeat(100_001), 'release notes': 'n' })
     expect(load('/team:release now', own).why).toEqual([expect.stringMatching(/^team:release: .*plugin.*\.claude\/skills\/release /)])
-    expect(load('/release notes please', own).why).toEqual([expect.stringMatching(/^release notes: its folder name may hold only letters/)])
+    expect(load('/release notes please', own).why).toEqual([expect.stringMatching(/^release notes: its name may hold only letters/)])
     expect(load('/huge', own).why).toEqual(['huge: its SKILL.md is too large (101 KB, at most 100 KB)'])
     expect(listSkills(own)).toEqual([
       { name: 'huge', description: '', unavailable: expect.stringContaining('too large') },
-      { name: 'release notes', description: '', unavailable: expect.stringContaining('its folder name') },
+      { name: 'release notes', description: '', unavailable: expect.stringContaining('its name') },
     ])
     rmSync(own, { recursive: true, force: true })
   })
@@ -697,6 +697,36 @@ test('lists the skills with a one-line description', () => {
   expect(listSkills(join(dir, 'nope'))).toEqual([])
 })
 
+test('command files are found like skills, and bring no folder with them (issue 377)', () => {
+  const claude = join(mkdtempSync(join(tmpdir(), 'skills-commands-')), '.claude')
+  const all = join(claude, 'skills')
+  const put = (path: string, text: string) => { mkdirSync(join(claude, path, '..'), { recursive: true }); writeFileSync(join(claude, path), text) }
+  put('skills/deploy/SKILL.md', 'The skill wins')
+  put('commands/deploy.md', 'not this one')
+  put('commands/ship.md', '---\ndescription: Ships it.\n---\nShip $1 now')
+  put('commands/team/release.md', 'Team release')
+  put('commands/two words.md', 'spaced')
+  put('commands/notes.txt', 'not a command')
+  symlinkSync(join(claude, 'commands', 'notes.txt'), join(claude, 'commands', 'linked.md'))
+  const why: string[] = []
+  const load = (message: string) => loadSkills(message, all, (n, w) => why.push(`${n}: ${w}`))
+  expect(load('/ship billing')).toMatchObject({ names: ['ship'], folders: [] })
+  expect(load('/ship billing')!.prompt).toContain('Ship billing now')
+  expect(load('/team:release now')!.prompt).toContain('Team release')
+  expect(load('/deploy')!.prompt).toContain('The skill wins')
+  expect(why).toEqual([])
+  expect(load('/team:gone')).toBeNull()
+  expect(why.pop()).toContain('there is no .claude/commands/team/gone.md')
+  expect(load('/linked')).toBeNull()
+  expect(why.pop()).toBe('linked: its linked.md is a link to another file')
+  expect(wantsRemote('/ship /team:gone', all)).toBe(false)
+  expect(listSkills(all)).toEqual([
+    { name: 'deploy', description: '' }, { name: 'ship', description: 'Ships it.' }, { name: 'team:release', description: '' },
+    { name: 'linked', description: '', unavailable: 'its linked.md is a link to another file' },
+    { name: 'two words', description: '', unavailable: expect.stringContaining('only letters') },
+  ])
+})
+
 test('the project\'s skills are searched before the person\'s own', () => {
   const project = mkdtempSync(join(tmpdir(), 'skills-project-'))
   mkdirSync(join(project, 'fast'))
@@ -787,6 +817,22 @@ describe('TaskAgent hosted turns', () => {
     const row = agent.messages[1]!
     expect(row.endedAt! - row.at!).toBeGreaterThanOrEqual(50)
     expect(agent.busy()).toBe(false)
+  })
+
+  test('the row after a card says how long the card waited, once, also when two cards were open together', async () => {
+    let state = 'pending'
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => 'c', status: () => state as 'pending' }, pollMs: 5 }, 'task-waited', 'ask')
+    const ask = () => (agent as any).awaitApproval({ id: 'w', name: 'write_file', args: { path: 'a.txt', content: 'x' } })
+    const cards = [ask(), ask()]
+    await new Promise((r) => setTimeout(r, 120))
+    state = 'approved'
+    await Promise.all(cards)
+    ;(agent as any).say({ role: 'assistant', content: 'one' })
+    ;(agent as any).say({ role: 'assistant', content: 'two' })
+    const [one, two] = agent.messages.slice(-2)
+    expect(one!.waited!).toBeGreaterThanOrEqual(110)
+    expect(one!.waited!).toBeLessThan(220)
+    expect(two!.waited).toBeUndefined()
   })
 
   test('a call with a string longer than the approval card shows is refused without a card', async () => {
@@ -1107,6 +1153,11 @@ describe('task worktrees', () => {
     expect((err as Error & { branch?: string }).branch).toBe('main')
   })
 
+  test('a web address in the title is left out of the branch name', async () => {
+    const { slug } = await import('./worktrees')
+    expect([slug('Fix https://github.com/a/b/issues/12 now'), slug('https://github.com/a/b')]).toEqual(['fix-now', 'task'])
+  })
+
   test('a new task gets its own folder and branch, and the main checkout is untouched', async () => {
     const { repo, dataDir } = scratch()
     const wt = await createWorktree(repo, dataDir, 'Add a --dangerous title')
@@ -1197,7 +1248,100 @@ describe('task worktrees', () => {
     expect(sh(repo, 'worktree', 'list')).not.toContain(lost.path)
   })
 
-  test('a worktree is never removed, even forced, while its branch has commits no remote has (ADR-162)', async () => {
+  const remoteOf = () => {
+    const { repo, dataDir } = scratch()
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), 'wt-remote-')))
+    sh(bare, 'init', '-q', '--bare', '-b', 'trunk')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-q', 'origin', 'main:trunk')
+    return { repo, dataDir, bare }
+  }
+
+  test('a new worktree starts from the default branch as origin has it now, whatever its name, and says so when it cannot (ADR-179)', async () => {
+    const { repo, dataDir, bare } = remoteOf()
+    const other = join(mkdtempSync(join(tmpdir(), 'wt-other-')), 'c')
+    sh(repo, 'clone', '-q', bare, other)
+    writeFileSync(join(other, 'new.txt'), 'new')
+    sh(other, 'add', '.')
+    sh(other, 'commit', '-qm', 'new')
+    sh(other, 'push', '-q', 'origin', 'trunk')
+    // A clone's own config names programs: none of them may run.
+    const ran = join(dataDir, 'ran')
+    for (const [k, v] of [['core.sshCommand', `touch ${ran}`], ['remote.origin.uploadpack', `touch ${ran};`], ['credential.helper', `!touch ${ran}`]] as const) sh(repo, 'config', k, v)
+    const wt = await createWorktree(repo, dataDir, 'fresh')
+    expect(wt).toMatchObject({ base: 'origin/trunk' })
+    expect(wt.note).toBeUndefined()
+    expect(existsSync(join(wt.path, 'new.txt'))).toBe(true)
+    expect(existsSync(ran)).toBe(false)
+    expect(sh(repo, 'rev-parse', '--abbrev-ref', 'origin/HEAD')).toBe('origin/trunk')
+    rmSync(bare, { recursive: true })
+    const old = await createWorktree(repo, dataDir, 'offline')
+    expect(old.base).toBe('origin/trunk')
+    expect(old.note).toMatch(/^Origin could not be reached \(.*as this computer last saw it: its last commit is from .* ago\.$/s)
+  })
+
+  test('submodules and Git LFS files that a new worktree lacks are named, with the command that brings them (ADR-179)', async () => {
+    const { repo, dataDir } = scratch()
+    const lib = scratch().repo
+    sh(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'vendor/lib')
+    writeFileSync(join(repo, 'logo.bin'), 'version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-qm', 'parts')
+    const wt = await createWorktree(repo, dataDir, 'parts')
+    expect(wt.note).toContain('Submodule folders are empty here: vendor/lib. To fill them: git submodule update --init')
+    expect(wt.note).toContain('Git LFS files are small pointers here, not the real content: logo.bin. To get them: git lfs pull')
+  })
+
+  test('a branch that was squash merged and deleted no longer keeps its worktree (ADR-179)', async () => {
+    const { repo, dataDir, bare } = remoteOf()
+    const wt = await createWorktree(repo, dataDir, 'squash')
+    for (const n of ['1', '2']) {
+      writeFileSync(join(wt.path, `${n}.txt`), n)
+      sh(wt.path, 'add', '.')
+      sh(wt.path, 'commit', '-qm', n)
+    }
+    expect(await removeWorktree(repo, dataDir, wt, false, 'false')).toEqual({ dirty: 0, unpushed: 2, branch: wt.branch })
+    // Someone else merges it as one commit, and main moves on.
+    const other = join(mkdtempSync(join(tmpdir(), 'wt-other-')), 'c')
+    sh(repo, 'clone', '-q', bare, other)
+    for (const n of ['1', '2']) writeFileSync(join(other, `${n}.txt`), n)
+    sh(other, 'add', '.')
+    sh(other, 'commit', '-qm', 'squash')
+    writeFileSync(join(other, '1.txt'), 'later')
+    sh(other, 'commit', '-qam', 'later')
+    sh(other, 'push', '-q', 'origin', 'trunk')
+    expect(await removeWorktree(repo, dataDir, wt, false, 'false')).toBeNull()
+    expect(existsSync(wt.path)).toBe(false)
+  })
+
+  test('a branch whose pull request was merged at that commit no longer keeps its worktree (ADR-179)', async () => {
+    const { repo, dataDir } = remoteOf()
+    const wt = await createWorktree(repo, dataDir, 'merged')
+    writeFileSync(join(wt.path, 'x.txt'), 'x')
+    sh(wt.path, 'add', '.')
+    sh(wt.path, 'commit', '-qm', 'x')
+    const gh = join(dataDir, 'gh')
+    const says = (oid: string) => writeFileSync(gh, `#!/bin/sh\necho '[{"headRefOid":"${oid}"}]'\n`, { mode: 0o755 })
+    says('0'.repeat(40))
+    expect(await removeWorktree(repo, dataDir, wt, false, gh)).toMatchObject({ unpushed: 1 })
+    says(sh(wt.path, 'rev-parse', 'HEAD'))
+    expect(await removeWorktree(repo, dataDir, wt, false, gh)).toBeNull()
+  })
+
+  test('a fork keeps the provider and model of its source', async () => {
+    const { repo, dataDir } = scratch()
+    let now = { provider: 'flisk', model: 'a' }
+    const asked: string[] = []
+    const rt = createAgentRuntime({ chat: async () => { throw new Error('no') }, chatFor: (pin) => async () => { asked.push(pin.provider); return { text: 'ok', toolCalls: [], model: 't' } }, pinNow: () => now as never, root: repo, dataDir, approvals: { open: () => 'x', status: () => 'pending' } })
+    rt.openSession('p', 'ask', goal).append({ role: 'user', content: 'go' })
+    await rt.runTurn('p')
+    now = { provider: 'fireworks', model: 'b' }
+    rt.fork('p', 'f', 1, goal).append({ role: 'user', content: 'more' })
+    await rt.runTurn('f')
+    expect(new Set(asked)).toEqual(new Set(['flisk']))
+  })
+
+  test('commits no remote has keep the worktree until the person agrees, and commits on no branch keep it always (ADR-179)', async () => {
     const { repo, dataDir } = scratch()
     const bare = realpathSync(mkdtempSync(join(tmpdir(), 'wt-remote-')))
     sh(bare, 'init', '-q', '--bare')
@@ -1207,11 +1351,14 @@ describe('task worktrees', () => {
     writeFileSync(join(wt.path, 'work.txt'), 'x')
     sh(wt.path, 'add', '.')
     sh(wt.path, 'commit', '-qm', 'mine')
-    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/not on any remote/))
+    expect(await removeWorktree(repo, dataDir, wt, false, 'false')).toEqual({ dirty: 0, unpushed: 1, branch: wt.branch })
     expect(existsSync(wt.path)).toBe(true)
-    sh(wt.path, 'push', '-q', 'origin', `HEAD:refs/heads/${wt.branch}`)
-    sh(repo, 'fetch', '-q', 'origin')
+    sh(wt.path, 'checkout', '-q', '--detach')
+    sh(wt.path, 'commit', '-q', '--allow-empty', '-m', 'on no branch')
+    expect(await removeWorktree(repo, dataDir, wt, true)).toHaveProperty('error', expect.stringMatching(/on no branch/))
+    sh(wt.path, 'checkout', '-q', wt.branch)
     expect(await removeWorktree(repo, dataDir, wt, true)).toBeNull()
+    expect(sh(repo, 'log', '-1', '--format=%s', wt.branch)).toBe('mine')
   })
 
   test('a task that is not archived keeps its worktree, even when the person forces the delete (ADR-162)', async () => {

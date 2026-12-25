@@ -1,6 +1,6 @@
 # ADR-112: No skills in MVP
 
-**Status:** Proposed
+**Status:** Superseded by ADR-129 (a person may name a skill)
 **Date:** 2026-12-02
 
 ## Context

@@ -112,6 +112,7 @@ export function useBabysit(agent: any, scheduled = false) {
       mine.filter((w) => w.state === 'planned').forEach((w) => act(send(`/api/babysit/${encodeURIComponent(w.id)}`, 'POST', { days: Number(v) })))
     },
     start: (w: any) => act(send(`/api/babysit/${encodeURIComponent(w.id)}`, 'POST', { start: true })),
+    retry: (w: any) => act(send(`/api/babysit/${encodeURIComponent(w.id)}`, 'POST', { retry: true })),
     remove: (w: any) => act(send(`/api/babysit/${encodeURIComponent(w.id)}`, 'DELETE')),
   }
 }
@@ -127,10 +128,12 @@ export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: an
               <Text type="label" weight="semibold">#{w.number} {w.title ?? ''}</Text>
               <span className="fl-state"><Badge label={stateLabel(w.state)} /></span>
             </HStack>
-            <Text type="supporting" color="secondary">{[w.why, w.state === 'planned' && planText(w.plan, w.until)].filter(Boolean).join(' · ')}</Text>
+            <Text type="supporting" color="secondary">{[w.why && w.why[0].toUpperCase() + w.why.slice(1), w.state === 'planned' && planText(w.plan, w.until)].filter(Boolean).join(' · ')}</Text>
           </VStack>
-          <HStack gap={2} style={{ marginLeft: 'auto' }}>
+          <HStack gap={2} vAlign="center" style={{ marginLeft: 'auto' }}>
             {onOpen && titleOf && <Button label={titleOf(w.task)} size="sm" variant="ghost" onClick={() => onOpen(w.task)} />}
+            <Text type="supporting"><a href={w.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open on GitHub</a></Text>
+            {w.state === 'needs-you' && <Button label="Retry" size="sm" variant="secondary" onClick={() => babysit.retry(w)} />}
             {w.state === 'planned' && <Button label="Start" size="sm" variant="primary" onClick={() => babysit.start(w)} />}
             <Button label="Remove" size="sm" variant="ghost" onClick={() => babysit.remove(w)} />
           </HStack>

@@ -2,8 +2,8 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
+import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getUndoPlan, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
+import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard, undoQuestion, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -97,7 +97,7 @@ function demoMarkdown(doc) {
   return out.join('\n\n')
 }
 
-const troubles = (b) => ({ setAside: b?.setAside ?? [], keyProblem: b?.keyProblem, unconfirmed: b?.unconfirmed })
+const troubles = (b) => ({ setAside: b?.setAside ?? [], keyProblem: b?.keyProblem, unconfirmed: b?.unconfirmed, autopilot: b?.autopilot })
 
 export function useAgent() {
   const [tasks, setTasks] = useState([])
@@ -178,7 +178,7 @@ export function useAgent() {
     setter(value)
   }, [])
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (idle = false) => {
     if (DEMO) {
       setTasks(demoTasks())
       const active = activeRef.current === DEMO_ACTIVE_ID
@@ -205,12 +205,14 @@ export function useAgent() {
           else setNewMode('autopilot')
         }
       }
-      const gitRes = await call(fetchImpl, gitUrl(activeRef.current))
-      commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const before = activeRef.current
       const asked = epoch.current
       const list = await listTasks(fetchImpl)
       setLost('')
+      // An idle tick asks only for the list: with no task at work and nothing changed in it, there is nothing more to read.
+      if (idle && lastRef.current.tasks === JSON.stringify(list) && !list.some((t) => t.working) && !isWaiting(queuesRef.current)) return
+      const gitRes = await call(fetchImpl, gitUrl(activeRef.current))
+      commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       tasksRef.current = list
       // Every task, not only the one on screen: the next message of each turn that ended well goes now.
       if (asked === epoch.current) {
@@ -280,8 +282,10 @@ export function useAgent() {
       }
     })()
     // Poll only while the page is visible, or a queued message waits; catch up once when it becomes visible again.
+    let ticks = 0
     const tick = () => {
-      if (!document.hidden || isWaiting(queuesRef.current)) refresh()
+      // Files the person edits outside the app are still seen, on every fifth tick.
+      if (!document.hidden || isWaiting(queuesRef.current)) refresh(++ticks % 5 !== 0)
     }
     const onVisible = () => {
       if (!document.hidden) refresh()
@@ -525,10 +529,23 @@ export function useAgent() {
     return () => window.removeEventListener('beforeunload', ask)
   }, [unsent])
 
-  const undoAll = useCallback(async () => {
-    if (!activeRef.current || DEMO) return
+  // The question names the files before anything is undone. It is about the task that was open when it was asked.
+  const askUndo = useCallback(async (scope, name) => {
+    const id = activeRef.current
+    if (!id || DEMO) return null
     try {
-      setUndo(undoCard(await undoTask(fetchImpl, activeRef.current)))
+      const plan = await getUndoPlan(fetchImpl, id, scope)
+      return { id, scope: { ...(plan.path === undefined ? {} : { path: plan.path }), ...(plan.turn === undefined ? {} : { turn: plan.turn }) }, ...undoQuestion(plan, name) }
+    } catch (err) {
+      setNotice(describeError(err))
+      return null
+    }
+  }, [])
+
+  const undoNow = useCallback(async (id, scope) => {
+    try {
+      const card = undoCard(await undoTask(fetchImpl, id, scope))
+      if (id === activeRef.current) setUndo(card)
       await refresh()
     } catch (err) {
       setNotice(describeError(err))
@@ -705,7 +722,8 @@ export function useAgent() {
       made,
       startTask,
       send,
-      undoAll,
+      askUndo,
+      undoNow,
       stop,
       stopThread,
       update,
@@ -716,6 +734,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [defaultMode, sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, interrupted, sendQueued, removeQueued, mode, confirming, dropConfirm, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, made, startTask, send, askUndo, undoNow, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

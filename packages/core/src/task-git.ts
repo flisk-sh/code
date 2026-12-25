@@ -31,7 +31,14 @@ export interface TaskGit {
   readonly urls: string[]
 }
 
-export function taskGit(rows: readonly { role: string; content: string; detail?: string }[]): TaskGit {
+/** The host of a git remote address (https, ssh or git@host:path), in lower case, or '' when it has none. */
+export const hostOf = (remote: string): string => (/^[a-z][a-z+]*:\/\/(?:[^/@]*@)?([\w.-]+)/i.exec(remote.trim()) ?? /^(?:[^/@:]+@)([\w.-]+):/.exec(remote.trim()))?.[1]?.toLowerCase() ?? ''
+
+/** The host of a full pull request link and nothing else, or ''. The host is compared whole, never by part (ADR-179). */
+export const prHost = (url: string): string => /^https:\/\/([\w.-]+)\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.exec(url)?.[1]?.toLowerCase() ?? ''
+
+/** `hosts`: where pull requests may be, github.com and the GitHub Enterprise host of the project's origin. */
+export function taskGit(rows: readonly { role: string; content: string; detail?: string }[], hosts: readonly string[] = ['github.com']): TaskGit {
   const branches = new Set<string>()
   const urls = new Set<string>()
   for (const row of rows) {
@@ -39,7 +46,7 @@ export function taskGit(rows: readonly { role: string; content: string; detail?:
     // The row holds "Ran " and at most 200 characters of the command: the word the cut fell in is not a name.
     const text = row.content.length >= 204 ? dropLastWord(row.content.slice(0, 204)) + row.content.slice(204) : row.content
     for (const m of marks(text)) {
-      if (m.creates) for (const [, url] of (row.detail ?? '').matchAll(/^[ \t]*(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)[ \t\r]*$/gm)) urls.add(url!)
+      if (m.creates) for (const [, url] of (row.detail ?? '').matchAll(/^[ \t]*(https:\/\/\S+)[ \t\r]*$/gm)) if (hosts.includes(prHost(url!))) urls.add(url!)
       if (m.branch && !TRUNK.has(m.branch)) {
         branches.delete(m.branch)
         branches.add(m.branch)

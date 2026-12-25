@@ -1,6 +1,6 @@
 # ADR-165: A resumed session may report a lost background command before its prompt hook
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-14
 **Amends:** ADR-125 (when a run counts as having no hooks), ADR-160 (decision 4).
 

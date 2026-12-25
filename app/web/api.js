@@ -171,12 +171,12 @@ export function getBranchDiff(fetchImpl, path, task) {
   return call(fetchImpl, forTask(`/api/changes?path=${encodeURIComponent(path)}`, task)).then((r) => (outdated(r) ? { path, note: RESTART_FOR_CHANGES } : must(r)))
 }
 
-// The file as it is now. A server from before this answers with the diff, so say what to do.
+// The file as it is now, or for a very large one its diff with a note. A server from before this answers with the diff alone.
 export function getFileText(fetchImpl, path, task) {
   return call(fetchImpl, forTask(`/api/changes?path=${encodeURIComponent(path)}&view=text`, task)).then((r) => {
     if (outdated(r)) return { path, note: RESTART_FOR_CHANGES }
     const got = must(r)
-    return got.diff === undefined ? got : { path, note: RESTART_FOR_CHANGES }
+    return got.diff === undefined || got.note ? got : { path, note: RESTART_FOR_CHANGES }
   })
 }
 
@@ -212,6 +212,9 @@ export function autopilotState(fetchImpl, { request = false } = {}) {
   const init = request ? { method: 'POST', body: '{}' } : {}
   return call(fetchImpl, '/api/autopilot', init).then((r) => String(must(r).state ?? 'off'))
 }
+
+// Takes the confirmation back: every task goes to Co-pilot, and Autopilot has to be confirmed again.
+export const withdrawAutopilot = (fetchImpl) => call(fetchImpl, '/api/autopilot', { method: 'DELETE' }).then(must)
 
 // Stops a long run (Claude on this computer).
 export function stopTask(fetchImpl, taskId) {
@@ -282,9 +285,16 @@ export function getChanges(fetchImpl, taskId) {
   return call(fetchImpl, url).then(must)
 }
 
+/** What Undo would do to each file, asked before the person agrees. */
+export function getUndoPlan(fetchImpl, taskId, scope = {}) {
+  const only = `${scope.path === undefined ? '' : `&path=${encodeURIComponent(scope.path)}`}${scope.turn ? '&turn=1' : ''}`
+  return call(fetchImpl, `/api/undo?task=${encodeURIComponent(taskId)}&preview=1${only}`).then(must)
+}
+
 // Undo returns an UndoResult. A refusal comes back as HTTP 409 with a body, so both are returned.
-export async function undoTask(fetchImpl, taskId) {
-  const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId }) })
+// `scope`: { path } for one file, { turn } for the last turn, or nothing for the whole task.
+export async function undoTask(fetchImpl, taskId, scope = {}) {
+  const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId, ...scope }) })
   if (r.body && typeof r.body === 'object' && 'status' in r.body) return r.body
   throw new ApiError(r.body?.error ?? `HTTP ${r.status}`, r.status)
 }

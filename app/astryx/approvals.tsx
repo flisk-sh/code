@@ -41,7 +41,8 @@ export function visible(raw) {
 const SPECIAL = {
   autopilot: ['Turn on Autopilot?', AUTOPILOT_CARD_LEAD, ['Turn on Autopilot', 'Keep Co-pilot']],
   ai: ['Turn on Claude (this computer)?', 'Your own Claude Code, with its own sign-in, works in this project. What it reads goes to Anthropic under your account. It asks before changes and commands, except in Autopilot. Commands are not sandboxed. For the owner of this computer only. It stays on after restarts until you turn it off in Settings.', ['Turn on Claude', 'Keep it off']],
-  'factory-grant': ['Let this Factory run work on its own?', 'For up to 3 days its tasks edit files and run commands without asking you, and the app pushes and merges pull requests that pass its gate. Commands are not sandboxed. Stop in the task\'s Progress list ends it.', ['Start the run', 'Do not start']],
+  'factory-grant': ['Let this Factory run work on its own?', 'For up to 3 days its tasks edit files and run commands without asking you, and the app pushes and merges pull requests that pass its gate. Commands are not sandboxed. Stop in the task\'s Progress list ends it.', ['Start the run', 'Do not start', 'Ask for changes']],
+  'factory-extend': ['Let this Factory run go on past its limit?', 'It reached the limit you approved and is paused. Yes gives it the time or tokens below once; the same plan and the same rules stay.', ['Extend it', 'Keep it paused']],
   'factory-check': ['Run this new check?', 'The app runs it itself, not inside a task.', ['Run it', 'Do not run it']],
   'factory-threads': ['Resolve these review threads?', 'Factory does not resolve them without you. The text below was written by reviewers and by its tasks.', ['Resolve them', 'Leave them open']],
   'factory-merge': ['Merge this pull request?', 'Factory does not merge it without you.', ['Merge', 'Do not merge']],
@@ -97,8 +98,8 @@ export const keyAction = (e, asking) => {
   return e.key === 'Escape' && asking ? 'back' : cmd && e.key === 'Enter' ? (asking ? 'deny' : 'approve') : cmd && e.key === 'Backspace' ? 'deny' : null
 }
 
-// The keys as they act now: while the note is open, Cmd+Enter confirms the denial.
-export const keyHint = (note, asking) => (!note ? 'Cmd+Enter approves.' : asking ? 'Cmd+Enter or Cmd+Backspace denies, Esc goes back.' : 'Cmd+Enter approves, Cmd+Backspace denies. Enter alone does nothing.')
+// The keys as they act now: while the note is open, Cmd+Enter confirms the denial, or sends the changes asked for.
+export const keyHint = (note, asking, changes) => (changes && asking ? 'Cmd+Enter sends the changes, Esc goes back. Factory plans again and a new card shows what is different.' : !note ? 'Cmd+Enter approves.' : asking ? 'Cmd+Enter or Cmd+Backspace denies, Esc goes back.' : 'Cmd+Enter approves, Cmd+Backspace denies. Enter alone does nothing.')
 
 export const clock = (s) => (s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Expired: ask the task again.')
 
@@ -135,13 +136,18 @@ export const Approval = memo(function Approval({ a, decide }) {
   }
   const toEnd = () => end.current?.scrollIntoView({ block: 'center' })
   const approve = () => (more ? toEnd() : go('/approve'))
+  // A plan card has three answers: with the box open only the written changes can be sent, never a plain no.
+  const changes = v.labels[2]
+  const send = () => (note.trim() ? go('/deny', { note }) : box.current?.querySelector('textarea')?.focus())
   const deny = () => (v.note && !asking ? setAsking(true) : go('/deny', { note: v.note ? note : undefined }))
   const press = (e) => {
     const k = keyAction(e, asking)
+    // Cmd+Backspace clears the line in the box: it sends nothing.
+    if (changes && asking && e.key === 'Backspace') return
     if (k) e.preventDefault()
     // A held key repeats: the first press may only scroll to the end or open the note, and the repeats must not decide.
     if (e.repeat) return
-    if (k === 'back') { setAsking(false); box.current?.focus() } else if (k) (k === 'deny' ? deny : approve)()
+    if (k === 'back') { setAsking(false); box.current?.focus() } else if (k) (changes && asking ? send : k === 'deny' ? deny : approve)()
   }
   // The text of the card never changes while it is on screen, so the second-by-second countdown does not redraw it.
   const body = useMemo(() => v.blocks.map(([kind, text, label], i) =>
@@ -159,12 +165,15 @@ export const Approval = memo(function Approval({ a, decide }) {
           <div ref={end} />
           <VStack ref={foot} gap={2} hAlign="stretch" className="ap-foot">
           <HStack gap={2} wrap="wrap">
-            <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />
+            {!(changes && asking) && <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />}
             {a.exact && !more && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
-            <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />
+            {changes && <Button label={asking ? 'Send the changes' : changes} variant={asking ? 'primary' : 'secondary'} size="sm" isDisabled={busy || lapsed || (asking && !note.trim())} onClick={() => (asking ? send() : setAsking(true))} />}
+            {changes && asking
+              ? <Button label="Back" variant="secondary" size="sm" isDisabled={busy} onClick={() => setAsking(false)} />
+              : <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />}
           </HStack>
-          {asking && <TextArea label="Optional: tell it what to do instead" isLabelHidden placeholder="Optional: tell it what to do instead" rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
-          <Text type="supporting" color="secondary">{more && !asking ? `${v.labels[0]} comes after the end of the text.` : keyHint(v.note, asking)}</Text>
+          {asking && <TextArea label={changes ? 'What the plan should do differently' : 'Optional: tell it what to do instead'} isLabelHidden placeholder={changes ? 'What the plan should do differently' : 'Optional: tell it what to do instead'} rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
+          <Text type="supporting" color="secondary">{more && !asking ? `${v.labels[0]} comes after the end of the text.` : keyHint(v.note, asking, changes)}</Text>
           <Text type="supporting" color={s <= 60 ? 'inherit' : 'secondary'} className={s <= 60 ? 'ap-late' : undefined}>{clock(s)}</Text>
           </VStack>
         </VStack>

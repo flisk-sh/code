@@ -259,7 +259,7 @@ The composer has two modes. The default is **Co-pilot**. Read tools are `read_fi
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |
 
-Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or delete `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
+Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or press **Turn off Autopilot** in Settings, Profile, which deletes `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
 
 ![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
 
@@ -275,7 +275,7 @@ In Co-pilot each write or shell call stops and shows a card with the exact argum
 
 ### `Step 3` Review the change, then undo it
 
-When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api/undo?task=<id>` lists the files a task changed, and `POST /api/undo` with `{"task": "<id>"}` restores them. If undo cannot restore cleanly it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches.
+When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. Undo covers the whole task, its last turn, or one file, and the question before it names each file and whether it is restored, removed or left as it is. `GET /api/undo?task=<id>` lists the files a task changed (add `&preview=1` for the plan, with `&turn=1` or `&path=<file>`), and `POST /api/undo` with `{"task": "<id>"}` restores them; `"turn": true` or `"path": "<file>"` narrows it. If nothing can be restored it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches. The journal keeps 200 MB per task and 1 GB in all; an archived task loses its undo history after 14 days, or sooner when space runs out.
 
 ![Step 3: a finished task with 1 file changed, +4 -0, and an Undo button](docs/images/feature-3.png)
 
@@ -325,14 +325,14 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-101](docs/adr/0101-local-web-app-on-loopback.md) Local web app and CLI on loopback
 - [ADR-102](docs/adr/0102-budgets-in-budget-json.md) Budgets in budget.json
 - [ADR-103](docs/adr/0103-two-tool-classes-pure-gate.md) Two tool classes and a pure gate
-- [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md) Plan mode read-only schema (superseded by ADR-126)
+- [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md) Plan mode read-only schema
 - [ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md) Approval UI on a second origin
 - [ADR-106](docs/adr/0106-paste-key-in-0600-file.md) Paste key in a 0600 file
 - [ADR-107](docs/adr/0107-inference-contract-workers-ai-shim.md) Inference contract and Workers AI shim
 - [ADR-108](docs/adr/0108-connectors-deferred-no-app-held-tokens.md) Connectors deferred, no app-held tokens
 - [ADR-109](docs/adr/0109-m5-approval-and-login-model.md) M5 approval and login model
 - [ADR-110](docs/adr/0110-repo-visibility-and-distribution.md) Repo visibility and distribution
-- [ADR-111](docs/adr/0111-node-lts-vitest-no-bun.md) Node LTS, Vitest, no Bun (conflicts with current code, see the ADR index)
+- [ADR-111](docs/adr/0111-node-lts-vitest-no-bun.md) Node LTS, Vitest, no Bun (replaced: the app runs on Bun, see ADR-181)
 - [ADR-112](docs/adr/0112-no-skills-in-mvp.md) No skills in MVP
 - [ADR-113](docs/adr/0113-web-fetch-pinned-dns-and-deny-ranges.md) web_fetch with pinned DNS and deny ranges
 - [ADR-114](docs/adr/0114-run-command-argv-no-pty.md) run_command as argv, no PTY
@@ -345,63 +345,63 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-121](docs/adr/0121-host-origin-cookie-exchange.md) Host, Origin and cookie exchange
 - [ADR-122](docs/adr/0122-optional-playwright-egress-browser-driver.md) Optional Playwright egress driver
 - [ADR-123](docs/adr/0123-astryx-react-ui.md) Astryx (React) UI as a pre-built bundle
-- [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si (proposed)
-- [ADR-125](docs/adr/0125-external-agent-behind-our-approvals.md) The person's own Claude Code as the agent, behind Flisk Code's approvals (proposed)
+- [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si
+- [ADR-125](docs/adr/0125-external-agent-behind-our-approvals.md) The person's own Claude Code as the agent, behind Flisk Code's approvals
 - [ADR-126](docs/adr/0126-co-pilot-and-autopilot.md) Two modes, Co-pilot and Autopilot
-- [ADR-127](docs/adr/0127-person-terminal-in-panel.md) A terminal the person can type in, on its own loopback origin (proposed)
-- [ADR-128](docs/adr/0128-connectors-through-one-gateway.md) Connectors through one gateway, behind approval cards (proposed)
-- [ADR-129](docs/adr/0129-skills-by-name.md) A skill the person types by name (proposed)
-- [ADR-130](docs/adr/0130-subagents.md) Claude may start subagents, and the thread shows them (proposed)
+- [ADR-127](docs/adr/0127-person-terminal-in-panel.md) A terminal the person can type in, on its own loopback origin
+- [ADR-128](docs/adr/0128-connectors-through-one-gateway.md) Connectors through one gateway, behind approval cards
+- [ADR-129](docs/adr/0129-skills-by-name.md) A skill the person types by name
+- [ADR-130](docs/adr/0130-subagents.md) Claude may start subagents, and the thread shows them
 - [ADR-137](docs/adr/0137-subagents-for-every-provider.md) Parallel subagents for every provider
 - [ADR-138](docs/adr/0138-dynamic-workflows.md) A dynamic workflow tool, with the plan in a script
-- [ADR-131](docs/adr/0131-threads-on-disk.md) Threads are kept on disk and come back after a restart (accepted)
-- [ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md) Deny with a note, and allow one exact command for a task (proposed)
-- [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards (proposed)
-- [ADR-134](docs/adr/0134-changes-view-sends-one-files-diff.md) The Changes view gets the diff text of one listed file (proposed)
+- [ADR-131](docs/adr/0131-threads-on-disk.md) Threads are kept on disk and come back after a restart
+- [ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md) Deny with a note, and allow one exact command for a task
+- [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards
+- [ADR-134](docs/adr/0134-changes-view-sends-one-files-diff.md) The Changes view gets the diff text of one listed file
 - [ADR-135](docs/adr/0135-another-folder-for-one-task.md) The person can allow another folder for one task
-- [ADR-139](docs/adr/0139-run-command-keeps-home.md) run_command keeps HOME, USER and the ssh agent socket, so git, gh and ssh work (proposed)
-- [ADR-140](docs/adr/0140-a-loaded-skills-folder-is-readable.md) A loaded skill's own folder is readable for the task (proposed)
-- [ADR-141](docs/adr/0141-pasted-screenshots-go-to-vision-models.md) A pasted screenshot reaches a vision model as an image (proposed)
+- [ADR-139](docs/adr/0139-run-command-keeps-home.md) run_command keeps HOME, USER and the ssh agent socket, so git, gh and ssh work
+- [ADR-140](docs/adr/0140-a-loaded-skills-folder-is-readable.md) A loaded skill's own folder is readable for the task
+- [ADR-141](docs/adr/0141-pasted-screenshots-go-to-vision-models.md) A pasted screenshot reaches a vision model as an image
 - [ADR-142](docs/adr/0142-messages-queue-in-the-page.md) A message sent while a task works waits in a queue in the page
-- [ADR-143](docs/adr/0143-files-tab-reads-one-listed-file.md) The Files tab shows the text of one listed file (proposed)
-- [ADR-144](docs/adr/0144-scheduled-routines.md) Scheduled routines start a normal task on a timer (proposed)
-- [ADR-145](docs/adr/0145-token-usage-per-account.md) Token usage is counted per provider, account and model (proposed)
-- [ADR-146](docs/adr/0146-a-worktree-and-branch-for-each-task.md) A task can work in a git worktree and branch of its own (proposed)
-- [ADR-147](docs/adr/0147-prod-loc-cap-16250.md) The production line cap goes from 16000 to 16250 (proposed)
-- [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no exceptions by tool and no taint (accepted)
-- [ADR-149](docs/adr/0149-goal-follows-the-thread.md) The Goal card follows the thread: later requests under the goal, "Waiting for you" while steps are open (accepted)
-- [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500 (accepted)
-- [ADR-151](docs/adr/0151-ui-bundles-stay-committed.md) The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses (proposed)
-- [ADR-152](docs/adr/0152-editable-pre-prompt.md) Every task gets an editable pre-prompt, by default the session-naming rules (proposed)
-- [ADR-153](docs/adr/0153-agent-api-and-mcp.md) An agent key and an MCP that drive tasks, in Co-pilot only (accepted)
-- [ADR-154](docs/adr/0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) Claude acts on short replies and reads its own saved output (accepted)
-- [ADR-155](docs/adr/0155-prod-loc-cap-17000.md) The production line cap goes from 16500 to 17000 (accepted)
-- [ADR-156](docs/adr/0156-babysit-prs.md) Babysit PRs watches a task's own pull requests and starts fix turns until they are green (accepted)
-- [ADR-157](docs/adr/0157-prod-loc-cap-17250.md) The production line cap goes from 17000 to 17250 (accepted)
-- [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500 (accepted)
-- [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2 (accepted)
-- [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back (proposed)
-- [ADR-161](docs/adr/0161-a-task-with-its-own-background-command-is-not-ended.md) A task whose own background command still runs is not ended after the follow-up window (proposed)
-- [ADR-162](docs/adr/0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk (proposed)
-- [ADR-163](docs/adr/0163-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash (accepted)
-- [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome (proposed)
-- [ADR-165](docs/adr/0165-a-resumed-session-may-report-before-its-hook.md) A resumed session may report a lost background command before its prompt hook (proposed)
-- [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once (proposed)
-- [ADR-167](docs/adr/0167-an-expired-approval-card-waits-for-the-person.md) A task whose approval card expired is waiting for you, and the next message asks that step again (proposed)
-- [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card (proposed)
-- [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000 (accepted)
-- [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one (proposed)
-- [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000 (accepted)
-- [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner (accepted)
-- [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access (accepted)
-- [ADR-174](docs/adr/0174-a-model-turn-says-what-happened.md) The model gets the history its context allows, and a turn never ends without saying why (accepted)
-- [ADR-175](docs/adr/0175-commands-and-file-tools-for-real-projects.md) Commands get a time limit you can see, more of the environment, and file tools that handle large and Windows files (accepted)
-- [ADR-176](docs/adr/0176-reviews-and-strangers-comments.md) Babysit and Factory respect reviews, and a stranger's comment is data (accepted)
-- [ADR-177](docs/adr/0177-factory-never-gets-stuck.md) A Factory run always has a next step that a person can choose (accepted)
-- [ADR-178](docs/adr/0178-undo-says-what-it-did.md) Undo works per turn and per file, has a size limit, and says what it could not bring back (accepted)
-- [ADR-179](docs/adr/0179-worktrees-follow-the-real-repository.md) A task's worktree starts from a fresh default branch and says what it cannot hold (accepted)
-- [ADR-180](docs/adr/0180-the-mac-app-updates-itself.md) The installed Mac app offers an update and installs it after a click (accepted)
-- [ADR-181](docs/adr/0181-what-an-adr-status-means.md) An ADR status says whether the decision is in force, and one rule governs budgets (accepted)
+- [ADR-143](docs/adr/0143-files-tab-reads-one-listed-file.md) The Files tab shows the text of one listed file
+- [ADR-144](docs/adr/0144-scheduled-routines.md) Scheduled routines start a normal task on a timer
+- [ADR-145](docs/adr/0145-token-usage-per-account.md) Token usage is counted per provider, account and model
+- [ADR-146](docs/adr/0146-a-worktree-and-branch-for-each-task.md) A task can work in a git worktree and branch of its own
+- [ADR-147](docs/adr/0147-prod-loc-cap-16250.md) The production line cap goes from 16000 to 16250
+- [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no exceptions by tool and no taint
+- [ADR-149](docs/adr/0149-goal-follows-the-thread.md) The Goal card follows the thread: later requests under the goal, "Waiting for you" while steps are open
+- [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500
+- [ADR-151](docs/adr/0151-ui-bundles-stay-committed.md) The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses
+- [ADR-152](docs/adr/0152-editable-pre-prompt.md) Every task gets an editable pre-prompt, by default the session-naming rules
+- [ADR-153](docs/adr/0153-agent-api-and-mcp.md) An agent key and an MCP that drive tasks, in Co-pilot only
+- [ADR-154](docs/adr/0154-claude-acts-on-short-replies-and-reads-its-saved-output.md) Claude acts on short replies and reads its own saved output
+- [ADR-155](docs/adr/0155-prod-loc-cap-17000.md) The production line cap goes from 16500 to 17000
+- [ADR-156](docs/adr/0156-babysit-prs.md) Babysit PRs watches a task's own pull requests and starts fix turns until they are green
+- [ADR-157](docs/adr/0157-prod-loc-cap-17250.md) The production line cap goes from 17000 to 17250
+- [ADR-158](docs/adr/0158-factory.md) Factory takes a goal to merged pull requests behind gates the app checks; line cap 19500
+- [ADR-159](docs/adr/0159-workflow-cap-2.md) The workflow cap goes from 1 to 2
+- [ADR-160](docs/adr/0160-a-failed-turn-is-stopped-not-idle.md) A failed turn is stopped, not idle, and a gone worktree folder comes back
+- [ADR-161](docs/adr/0161-a-task-with-its-own-background-command-is-not-ended.md) A task whose own background command still runs is not ended after the follow-up window
+- [ADR-162](docs/adr/0162-a-worktree-is-kept-until-archived-and-pushed-and-no-turn-on-a-full-disk.md) A worktree is kept until its task is archived and its commits are pushed, and no turn starts on a full disk
+- [ADR-163](docs/adr/0163-autopilot-survives-restart.md) Autopilot and each task's mode survive a restart or crash
+- [ADR-164](docs/adr/0164-a-turn-says-whether-the-goal-was-reached.md) A turn ends with a GOAL line, saved as the task outcome
+- [ADR-165](docs/adr/0165-a-resumed-session-may-report-before-its-hook.md) A resumed session may report a lost background command before its prompt hook
+- [ADR-166](docs/adr/0166-per-turn-usage-and-token-ceilings.md) Usage is kept per turn, a task is warned and stopped at token ceilings, and a resumed Claude session is counted once
+- [ADR-167](docs/adr/0167-an-expired-approval-card-waits-for-the-person.md) A task whose approval card expired is waiting for you, and the next message asks that step again
+- [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card
+- [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000
+- [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one
+- [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
+- [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
+- [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access
+- [ADR-174](docs/adr/0174-a-model-turn-says-what-happened.md) The model gets the history its context allows, and a turn never ends without saying why
+- [ADR-175](docs/adr/0175-commands-and-file-tools-for-real-projects.md) Commands get a time limit you can see, more of the environment, and file tools that handle large and Windows files
+- [ADR-176](docs/adr/0176-reviews-and-strangers-comments.md) Babysit and Factory respect reviews, and a stranger's comment is data
+- [ADR-177](docs/adr/0177-factory-never-gets-stuck.md) A Factory run always has a next step that a person can choose
+- [ADR-178](docs/adr/0178-undo-says-what-it-did.md) Undo works per turn and per file, has a size limit, and says what it could not bring back
+- [ADR-179](docs/adr/0179-worktrees-follow-the-real-repository.md) A task's worktree starts from a fresh default branch and says what it cannot hold
+- [ADR-180](docs/adr/0180-the-mac-app-updates-itself.md) The installed Mac app offers an update and installs it after a click
+- [ADR-181](docs/adr/0181-what-an-adr-status-means.md) An ADR status says whether the decision is in force, and one rule governs budgets
 
 </details>
 
@@ -432,7 +432,7 @@ The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.m
 
 ## 🤝 Contributing
 
-Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget.mjs`. Caps rise only through a maintainer-gated change. Keep `bun test` green before you open a change.
+Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget.mjs`. A cap rises only with an ADR that the owner accepts, in a pull request of its own ([ADR-102](docs/adr/0102-budgets-in-budget-json.md)): CI reads the caps from the default branch. Keep `bun test` green before you open a change.
 
 Run `bun install --frozen-lockfile` and `bun run typecheck` to check the production TypeScript in `packages/core/src`, as CI does.
 `bun test` runs the application and test suite.

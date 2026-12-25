@@ -1,6 +1,6 @@
 # ADR-113: web_fetch is a carded W tool with pinned DNS and fixed deny ranges
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

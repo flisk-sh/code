@@ -11,7 +11,7 @@ import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
 import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
-import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
+import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail as mcpWatchDetail, pickWatch as mcpPickWatch, babysitBody as mcpBabysitBody, sendMessage as mcpSendMessage, newTask as mcpNewTask, whereItWorks as mcpWhere, usageLines as mcpUsage } from '../../bin/flisk-code-mcp'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -383,7 +383,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     expect((await a.open('empty.txt')).note).toBe('An empty file.')
     expect(await a.open('new.txt')).toEqual({ status: 200, path: 'new.txt', diff: '@@ -0,0 +1,2 @@\n+n1\n+n2\n\\ No newline at end of file' } as any)
     expect((await a.open('notes.txt')).diff).toBe('@@ -0,0 +1,1 @@\n+use [redacted] here')
-    const notes: Record<string, RegExp> = { 'run.sh': /file mode/, turned: /link/, link: /link/, swap: /folder/, 'big.js': /large/, 'long.js': /long/, 'blob.bin': /binary/, 'pem.txt': /private key/ }
+    const notes: Record<string, RegExp> = { 'run.sh': /file mode/, turned: /link/, link: /link/, swap: /folder/, 'big.js': /long/, 'long.js': /long/, 'blob.bin': /binary/, 'pem.txt': /private key/ }
     for (const [path, say] of Object.entries(notes)) {
       const got = await a.open(path)
       expect(got).toEqual({ status: 200, path, note: expect.stringMatching(say) } as any)
@@ -409,6 +409,44 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     const post = await fetch(`${a.p.url}/api/changes`, { method: 'POST', headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url }, body: '{}' })
     expect(post.status).toBe(405)
   }, 60_000) // every request runs git again, and a git start costs tens of milliseconds on macOS
+
+  test('new files are counted alike in Git and Changes, a rename is one row, and large files show a part (ADR-179)', async () => {
+    const repo = temp('git-large-')
+    const git = gitIn(repo)
+    git('init', '-q', '-b', 'main')
+    const row = (i: number) => `line ${i} of the lockfile\n`
+    put(repo, 'lock.txt', Array.from({ length: 20_000 }, (_, i) => row(i)).join(''))
+    put(repo, 'README.md', 'one\ntwo\nthree\nfour\nfive\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    git('checkout', '-qb', 'work')
+    git('mv', 'README.md', 'RENAMED.md')
+    put(repo, 'RENAMED.md', 'one\ntwo\nthree\nfour\nfive\nsix\n')
+    put(repo, 'lock.txt', Array.from({ length: 20_000 }, (_, i) => (i === 7 ? 'changed\n' : row(i))).join(''))
+    put(repo, 'big.txt', 'row\n'.repeat(300_000))
+    put(repo, 'big.bin', new Uint8Array(3_000_000))
+    const a = app(repo)
+    const body = await a.list()
+    expect(body.files.map((f: any) => [f.path, f.from, f.status, f.added, f.deleted])).toEqual([
+      ['RENAMED.md', 'README.md', 'renamed', 1, 0], ['lock.txt', undefined, 'modified', 1, 1], ['big.bin', undefined, 'untracked', null, null], ['big.txt', undefined, 'untracked', 300_000, 0],
+    ])
+    const panel = await (await fetch(`${a.p.url}/api/git`, { headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url } })).json() as any
+    expect(panel.totals).toEqual(body.totals)
+    expect(panel.commitDraft).toContain('- untracked big.txt (+300000 -0)')
+    expect(panel.commitDraft).toContain('- untracked big.bin\n')
+    expect(panel.files.find((f: any) => f.path === 'RENAMED.md')).toMatchObject({ from: 'README.md', status: 'renamed', added: 1, deleted: 0 })
+    expect((await a.open('RENAMED.md')).diff).toContain('rename from README.md')
+    const big = await a.open('big.txt')
+    expect(big.diff!.length).toBeLessThan(200_000)
+    expect(big.note).toBe('The first 100 KB of 1.2 MB. The other 1.1 MB are left out here: open the file in an editor to read them.')
+    expect((await a.open('big.bin')).note).toBe('A binary file of 3.0 MB.')
+    const text = async (path: string) => (await a.get(`?path=${path}&view=text`)).json() as Promise<any>
+    expect((await text('big.bin')).note).toBe('A binary file of 3.0 MB.')
+    expect(await text('lock.txt')).toMatchObject({ diff: expect.stringContaining('+changed'), note: expect.stringContaining('too large to show whole') })
+    // Without a base to compare with it says that committed work is missing (#398).
+    git('branch', '-m', 'main', 'default-x')
+    expect(await a.list()).toMatchObject({ base: 'HEAD', note: expect.stringContaining('already committed is not shown') })
+  }, 60_000)
 
   test('a conflicted file is listed once with its markers, and core.worktree is not followed', async () => {
     const repo = temp('git-conflict-')
@@ -441,7 +479,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
   test('only a repository root with a commit has changes, and the list is cut at 500', async () => {
     const repo = temp('git-changes-')
     const folder = app(repo)
-    expect(await folder.list()).toEqual({ ok: false, reason: expect.stringContaining('Open the repository root') })
+    expect(await folder.list()).toEqual({ ok: false, reason: 'not a git repository' })
     expect((await folder.open('a.txt')).status).toBe(404)
     gitIn(repo)('init', '-q', '-b', 'main')
     expect(await folder.list()).toEqual({ ok: false, reason: 'This repository has no commits yet.' })
@@ -450,6 +488,20 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     gitIn(repo)('add', '-A')
     gitIn(repo)('commit', '-qm', 'init')
     for (let i = 0; i < 501; i++) put(repo, `many/f${i}.txt`, 'x\n')
+    // A package of a monorepo as the project: its own files only, named from its folder (ADR-179, #400).
+    put(repo, 'sub/a.txt', 'a\nb\n')
+    put(repo, 'sub/new.txt', 'x\n')
+    put(repo, 'other/b.txt', 'x\n')
+    const sub = app(join(repo, 'sub'))
+    expect((await sub.list()).files).toEqual([expect.objectContaining({ path: 'a.txt', added: 1 }), expect.objectContaining({ path: 'new.txt', added: 1 })])
+    expect((await sub.open('a.txt')).diff).toContain('+b')
+    expect((await sub.open('new.txt')).diff).toContain('+x')
+    expect((await sub.open('../other/b.txt')).status).toBe(404)
+    const panel = await (await fetch(`${sub.p.url}/api/git`, { headers: { authorization: `Bearer ${sub.p.token}`, origin: sub.p.url } })).json() as any
+    expect(panel.files.map((f: any) => `${f.path} +${f.added} -${f.deleted}`)).toEqual(['a.txt +1 -0', 'new.txt +1 -0'])
+    rmSync(join(repo, 'other'), { recursive: true })
+    rmSync(join(repo, 'sub/new.txt'))
+    put(repo, 'sub/a.txt', 'a\n')
     // No origin: the local main is the base.
     const body = await folder.list()
     expect(body).toMatchObject({ ok: true, base: 'main', branch: 'main', truncated: true, totals: { files: 500, added: 500, deleted: 0 } })
@@ -672,6 +724,13 @@ test('a message or a mode change to a task of an ended Factory run is refused wi
   } finally { e.server.stop(true) }
 })
 
+test('a task made over MCP gets a worktree unless it asks for the folder, and the answer says where it works (ADR-179)', () => {
+  expect(mcpNewTask({ prompt: 'x' })).toMatchObject({ workIn: 'worktree', goal: { text: 'x' } })
+  expect(mcpNewTask({ prompt: 'x', workIn: 'folder' })).toMatchObject({ workIn: 'folder' })
+  expect(() => mcpNewTask({ prompt: 'x', workIn: 'cloud' })).toThrow('workIn must be')
+  expect(mcpWhere({ worktree: { path: '/w/x', branch: 'claude/x' } })).toBe('It works in /w/x on branch claude/x.')
+  expect(mcpWhere({ worktreeError: 'disk full' })).toContain('no worktree was made: disk full')
+})
 describe('the agent key (ADR-153)', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'fcr-api-'))
   const a = start(0, { keyPath, fetch: fakeFetch, dataDir, agentApi: true })
@@ -689,7 +748,7 @@ describe('the agent key (ADR-153)', () => {
     expect((await drive(`/api/tasks/${made.id}/messages`)).status).toBe(200)
     expect(((await (await drive(`/api/tasks/${made.id}`)).json()) as any).id).toBe(made.id)
     expect((await drive('/api/tasks/nope')).status).toBe(404)
-    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
+    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], ['/api/autopilot', 'DELETE'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
       expect([path, (await drive(path, method, method === 'GET' ? undefined : {})).status]).toEqual([path, 403])
     }
     // A page cannot use it: it would send an Origin.
@@ -704,29 +763,69 @@ describe('the agent key (ADR-153)', () => {
     expect((await ask(1, 'initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name).toBe('flisk-code')
     expect((await ask(2, 'tools/list')).result.tools.map((t: any) => t.name)).toEqual(['create_task', 'send_message', 'read_task', 'task_status', 'wait_task', 'list_tasks', 'stop_task', 'factory_propose', 'factory_status', 'babysit_add', 'babysit_list', 'babysit_status'])
     expect((await ask(3, 'tools/call', { name: 'list_tasks', arguments: {} })).result.content[0].text).toContain('model flisk-wolf-chat')
-    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; wait_task ends at its timeout.
+    // task_status is the summary as JSON; read_task cuts a message at 2000 chars unless full is true; 
     const made = await (await drive('/api/tasks', 'POST', { goal: { text: 'long', budget: { unit: 'steps', ceiling: 5 } } })).json() as any
     await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'x'.repeat(3000) })
-    let waited = ''
     const tool = async (id: number, name: string, args: object) => (await ask(id, 'tools/call', { name, arguments: { id: made.id, ...args } })).result.content[0].text as string
     expect(JSON.parse(await tool(4, 'task_status', {}))).toMatchObject({ id: made.id, working: false, waiting: false, dir: expect.any(String) })
     expect((await tool(5, 'read_task', {})).match(/x+/)![0]).toHaveLength(2000)
     expect((await tool(6, 'read_task', { full: true })).match(/x+/)![0]).toHaveLength(3000)
-    expect(await tool(7, 'wait_task', { timeoutSec: 0.2 })).toContain('timed out')
-    // A task that changes while wait_task waits (a new message, then working to idle) ends the wait before its timeout.
-    const t0 = Date.now()
-    ask(9, 'tools/call', { name: 'wait_task', arguments: { id: made.id, timeoutSec: 30 } }).then((r: any) => { waited = r.result.content[0].text })
-    await Bun.sleep(300)
-    await drive(`/api/tasks/${made.id}/messages`, 'POST', { content: 'again' })
-    for (let i = 0; i < 100 && !waited; i++) await Bun.sleep(100)
-    expect(waited).toContain('changed')
-    expect(Date.now() - t0).toBeLessThan(10_000)
+    // An idle task does not change by itself, so there is nothing to wait for (issue 369).
+    expect(await tool(7, 'wait_task', { timeoutSec: 30 })).toStartWith('not working: ')
     expect(await tool(10, 'task_status', { id: 'nope' })).toContain('no task nope')
     mcp.kill()
     await a.shutdown()
     expect(existsSync(join(dataDir, 'agent-api.json'))).toBe(false)
   })
 })
+
+test('the MCP names a refused prompt, bounds read_task, and does not wait for a task that waits for the person (issues 365, 368, 369)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fcr-mcp-'))
+  const long = Array.from({ length: 1500 }, (_, i) => ({ role: 'assistant', content: `${i} ${'x'.repeat(1900)}` }))
+  let task: Record<string, unknown> = { id: 't1', title: 'one', working: false, waiting: true, messages: 1 }
+  const fake = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => {
+    const url = new URL(req.url)
+    if (req.method === 'POST' && url.pathname === '/api/tasks') return Response.json({ id: 't1' })
+    if (req.method === 'POST') return Response.json({ error: 'Add a key first', code: 'no-key' }, { status: 409 })
+    if (!url.pathname.endsWith('/messages')) return Response.json(task)
+    const from = Number(url.searchParams.get('since'))
+    return Response.json({ from, total: long.length, messages: long.slice(from) })
+  } })
+  writeFileSync(join(dir, 'api.json'), JSON.stringify({ url: `http://127.0.0.1:${fake.port}`, token: 'x' }))
+  const mcp = Bun.spawn(['bun', join(import.meta.dir, '../../bin/flisk-code-mcp.ts')], { stdin: 'pipe', stdout: 'pipe', env: { ...process.env, FLISK_AGENT_API: join(dir, 'api.json') } })
+  const lines = (async function* () { let buf = ''; for await (const c of mcp.stdout) { buf += new TextDecoder().decode(c); let i; while ((i = buf.indexOf('\n')) >= 0) { yield JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1) } } })()
+  const tool = async (name: string, args: object) => { mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { id: 't1', ...args } } })}\n`); const { result } = (await lines.next()).value; return { text: result.content[0].text as string, isError: !!result.isError } }
+  try {
+    const made = await tool('create_task', { prompt: 'go' })
+    expect(made.isError).toBe(true)
+    expect(made.text).toMatch(/^Created task t1, but it has not started\. Not sent: .*no-key/)
+
+    const newest = (await tool('read_task', {})).text
+    expect(newest.length).toBeLessThan(61_000)
+    expect(newest).toContain('[1499] assistant: 1499 ')
+    expect(newest).toMatch(/Earlier messages 0\.\.\d+ are not shown: read them with since: 0\.$/)
+    const page = (await tool('read_task', { since: 10, limit: 2 })).text
+    expect(page.match(/^\[\d+\]/gm)).toEqual(['[10]', '[11]'])
+    expect(page).toEndWith('1488 more messages: go on with since: 12.')
+    expect((await tool('read_task', { limit: 1 })).text.match(/^\[\d+\]/gm)).toEqual(['[1499]'])
+    expect((await tool('read_task', { limit: 0 })).isError).toBe(true)
+
+    const t0 = Date.now()
+    expect((await tool('wait_task', { timeoutSec: 20 })).text).toStartWith('the person is needed: t1  waiting for your approval')
+    expect(Date.now() - t0).toBeLessThan(5000)
+    // A task that works is waited for: to its timeout, or until it changes.
+    task = { ...task, waiting: false, working: true }
+    expect((await tool('wait_task', { timeoutSec: 0.2 })).text).toStartWith('timed out')
+    const waiting = tool('wait_task', { timeoutSec: 30 })
+    await Bun.sleep(300)
+    task = { ...task, working: false }
+    expect((await waiting).text).toStartWith('changed: ')
+  } finally {
+    mcp.kill()
+    fake.stop(true)
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 20_000)
 
 // bin/flisk-code-mcp.ts: what list_tasks and read_task say about a task.
 test('list_tasks and read_task show the pull requests Flisk Code linked to a task, with their state', () => {

@@ -82,7 +82,7 @@ test('a redirect to the metadata address is denied after the first hop', async (
 })
 
 test('a redirect to another public host is re-resolved and re-pinned', async () => {
-  const resolve = scripted(['93.184.216.34'], ['203.0.113.7'])
+  const resolve = scripted(['93.184.216.34'], ['93.184.216.35'])
   const t = transport(
     { status: 301, location: '/next' },
     { status: 200, body: chunks('done') },
@@ -90,7 +90,7 @@ test('a redirect to another public host is re-resolved and re-pinned', async () 
   const r = await webFetchTool('https://a.example/start', { fetch: t.fetch, resolve })
   expect(r).toMatchObject({ ok: true, body: 'done', url: 'https://a.example/next' })
   expect(resolve.calls).toBe(2)
-  expect(t.seen.map((s) => s.ip)).toEqual(['93.184.216.34', '203.0.113.7'])
+  expect(t.seen.map((s) => s.ip)).toEqual(['93.184.216.34', '93.184.216.35'])
   if (!r.ok) return
   expect(r.hops.map((h) => h.status)).toEqual([301, 200])
 })

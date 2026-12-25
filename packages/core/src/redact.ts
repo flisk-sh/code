@@ -17,16 +17,20 @@ const SHAPES: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}/g, // JWT
   /AKIA[0-9A-Z]{16}/g,
   /fi-[A-Za-z0-9_-]{16,}/g,
+  /\brk_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe restricted key
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, // SendGrid
+  /\bglpat-[A-Za-z0-9_-]{16,}/g, // GitLab
+  /\bhf_[A-Za-z0-9]{20,}/g, // Hugging Face
   /\bsk[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g, // OpenAI, Anthropic and Stripe style secret keys
 ]
 
 // NAME=value and NAME: value pairs whose name says it holds a secret (_PASS, so DB_PASS matches and passage does not). The name stays, the value becomes the marker.
-const SECRET_ASSIGN = /(\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|_PASS|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)[A-Za-z0-9_]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{6,}/gi
+const SECRET_ASSIGN = /(\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|_PASS|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|ACCOUNT_?KEY)[A-Za-z0-9_]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{6,}/gi
 
 // The password in scheme://user:password@host.
 const URL_PASSWORD = /(:\/\/[^\s/:@"'\[\]]*:)[^\s/@"'\[\]]+(?=@)/g
 
-const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi
+const BEARER = /(Bearer\s+|Authorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9._~+/-]{8,}=*/gi
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

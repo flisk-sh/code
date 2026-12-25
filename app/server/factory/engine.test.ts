@@ -19,7 +19,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   mkdirSync(join(dir, '.git'))
   const w = {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
-    pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
+    guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
     threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
@@ -45,6 +45,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       }
       if (a[0] === 'diff' && w.cutFull && !a.includes('--name-status')) return { code: 0, out: '', err: '', cut: true }
       if (a[0] === 'diff') return ok(a.includes('--name-status') ? [...w.changed, ...(w.unlisted ? ['odd.test.ts'] : [])].map((f) => `M\0${f}\0`).join('') : w.changed.map((f) => `diff --git a/${f} b/${f}\n@@ -1 +1 @@\n${/\.test\./.test(f) ? w.minus : ''}${w.plus}+x`).join('\n'))
+      if (a[0] === 'show' && a[1]?.endsWith(':.flisk/protected')) return ok(w.guard)
       if (a[0] === 'patch-id') return ok(`patch-${w.head} 0`)
       if (a[0] === 'merge-base') return w.behind ? no() : ok()
       if (a[0] === 'config') return no()
@@ -68,6 +69,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
+    if (line.includes('contents/.flisk/protected')) return ok(w.guard)
     if (line.includes('rules/branches')) return ok('0')
     if (/commits\/m1$/.test(line)) return ok(JSON.stringify({ parents: [{ sha: 'p1' }] }))
     if (/commits\/p1$/.test(line)) return ok(JSON.stringify({ parents: w.grand ? [{ sha: 'p0' }] : [] }))
@@ -173,6 +175,15 @@ describe('factory runs (ADR-158)', () => {
     t.restart()
     expect((await t.call('/api/factory')).body.runs).toHaveLength(1)
     expect(readdirSync(home).filter((f) => f.includes('.corrupt-'))).toEqual([expect.stringContaining('00.json.corrupt-')])
+  })
+
+  test('a file the project named in .flisk/protected waits for the person, and the grant card says so (ADR-173)', async () => {
+    const t = world({ guard: 'src/\n' })
+    await t.started()
+    await t.tick(5)
+    expect(String(t.w.cards[0].args['what a run does'])).toContain('the paths in .flisk/protected (1)')
+    expect((await t.get()).items[0].why).toContain('on the list in .flisk/protected')
+    expect(merges(t.w.log)).toBe(0)
   })
 
   test('the plan card shows every item command in full and cuts only titles and files, with a marker', async () => {

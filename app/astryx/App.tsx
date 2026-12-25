@@ -1083,7 +1083,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   const picked = pick?.task === agent.activeId ? pick.path : ''
   const changed = agent.changes?.files ?? []
   const all = [...new Set([...changed.map((f) => f.path), ...(agent.git?.rows ?? []).map((r) => r.path)])].filter((p) => !p.endsWith('/'))
-  const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
+  const paths = all.filter((p) => p.toLowerCase().includes(filter.trim().toLowerCase()))
   const sel = picked ? matchPath(all, picked) : ''
   const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
   const stat = changed.find((f) => f.path === sel)
@@ -1109,6 +1109,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   return (
     <Pane>
       <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
+      {!paths.length && <Text type="supporting" color="secondary">No file name matches.</Text>}
       <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => setPick({ task: agent.activeId, path }), sel)} />
     </Pane>
   )

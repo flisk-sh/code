@@ -22,6 +22,16 @@ export function settingsModelOptions(provider: string, models: readonly string[]
   return ids.map((model) => (provider === 'flisk' ? modelOption(model, catalog) : model))
 }
 
+// Why a provider's model list is missing, from the status it answered with (none: it could not be reached).
+export function listProblem(provider: string, status?: number): string {
+  if (provider === 'flisk') return 'Could not load the list of models.'
+  if (status === 401 || status === 403) return `The provider refused the saved key (${status}). Paste a new key.`
+  if (status === 402) return 'The provider asks for payment (402): its account needs credit or a payment method. Check billing on the provider\'s site.'
+  if (status === 404) return 'There is no list of models at this address (404). Check the base URL.'
+  if (status) return `The provider could not send its list of models (${status}). Try again later.`
+  return 'Could not reach the provider to list its models. Check the base URL and your connection.'
+}
+
 // Company id -> the words a person may search it by. The first is the name shown.
 const COMPANIES: Record<string, string[]> = {
   flisk: ['Flisk'],

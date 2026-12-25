@@ -129,7 +129,7 @@ export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: an
             </HStack>
             <Text type="supporting" color="secondary">{[w.why, w.state === 'planned' && planText(w.plan, w.until)].filter(Boolean).join(' · ')}</Text>
           </VStack>
-          <HStack gap={2}>
+          <HStack gap={2} style={{ marginLeft: 'auto' }}>
             {onOpen && titleOf && <Button label={titleOf(w.task)} size="sm" variant="ghost" onClick={() => onOpen(w.task)} />}
             {w.state === 'planned' && <Button label="Start" size="sm" variant="primary" onClick={() => babysit.start(w)} />}
             <Button label="Remove" size="sm" variant="ghost" onClick={() => babysit.remove(w)} />

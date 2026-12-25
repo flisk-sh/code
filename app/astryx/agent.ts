@@ -149,6 +149,8 @@ export function useAgent() {
   // What the transcript holds and which task it belongs to, so a poll asks only for what came after.
   const heldRef = useRef({ id: null, messages: [] })
   heldRef.current = { id: shown, messages }
+  // Set after a pin: a poll asks only for the end of the transcript, so an older message would keep its old mark.
+  const wholeRef = useRef(false)
   const lostRef = useRef(false)
   lostRef.current = lost !== ''
   const setNotice = useCallback((text, task = activeRef.current) => setNotices((n) => ({ ...n, [task ?? '']: text })), [])
@@ -219,7 +221,9 @@ export function useAgent() {
         commit('shown', null, setShown)
         return
       }
-      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id, heldRef.current.id === id ? heldRef.current.messages : []), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
+      const have = heldRef.current.id === id && !wholeRef.current ? heldRef.current.messages : []
+      wholeRef.current = false
+      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id, have), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
       if (id !== activeRef.current) return
       // All in one render. A task that stops "working" before its reply is drawn shrinks the transcript and grows it
       // again before the scroll event arrives, which ChatLayout takes for the reader scrolling up.
@@ -567,7 +571,7 @@ export function useAgent() {
     }
   }, [refresh])
   const fork = useCallback((index) => mark(async (id) => select((await forkTask(fetchImpl, id, index)).id)), [mark, select])
-  const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); await refresh() }), [mark, refresh])
+  const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); wholeRef.current = true; await refresh() }), [mark, refresh])
   const fileDiff = useCallback((path) => (DEMO || !activeRef.current ? Promise.resolve('') : getDiff(fetchImpl, activeRef.current, path)), [])
   // Everything the branch changed, for the Changes tab. The demo page never asks the server.
   const branchChanges = useCallback(() => (DEMO ? Promise.resolve({ ok: false, reason: 'The demo has no repository to compare.' }) : getBranchChanges(fetchImpl, activeRef.current)), [])

@@ -138,6 +138,8 @@ export const Approval = memo(function Approval({ a, decide }) {
   const press = (e) => {
     const k = keyAction(e, asking)
     if (k) e.preventDefault()
+    // A held key repeats: the first press may only scroll to the end or open the note, and the repeats must not decide.
+    if (e.repeat) return
     if (k === 'back') { setAsking(false); box.current?.focus() } else if (k) (k === 'deny' ? deny : approve)()
   }
   // The text of the card never changes while it is on screen, so the second-by-second countdown does not redraw it.

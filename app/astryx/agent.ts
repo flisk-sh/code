@@ -377,6 +377,11 @@ export function useAgent() {
           setMade(made)
           autopilotState(fetchImpl).then((v) => v === 'on', () => false).then((on) => startOn(defaultRef.current, on))
           setNotice('', null)
+          // An Autopilot pick not confirmed yet was for this task, which started without it: it must not reach the next one.
+          if (confirmRef.current && !confirmRef.current.id) {
+            dropConfirm()
+            setNotice('Autopilot was not turned on.', made)
+          }
           return t
         }),
         select,
@@ -391,7 +396,7 @@ export function useAgent() {
       })
       })()
     },
-    [effort, newMode, setMode, startOn, refresh, select, postToTask, workIn, status.gitRepo],
+    [effort, newMode, setMode, startOn, dropConfirm, refresh, select, postToTask, workIn, status.gitRepo],
   )
 
   // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.

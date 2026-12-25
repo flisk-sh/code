@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
-import { sidebarClosed } from '../web/model.js'
+import { sidebarClosed, sidebarTight } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
@@ -528,6 +528,9 @@ test('sidebar closed keeps the title clear of the switcher', async () => {
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
   expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
   // closed: the title starts after x 247
+  // open but narrow: the title moves past the switcher, and a wide sidebar changes nothing
+  expect([48, 227, 254, 255, 400].map(sidebarTight)).toEqual([false, true, true, false, false])
+  expect(css).toMatch(/\.fl-native-tight body \.fl-main \.fl-topleft \{ padding-left: 24px; \}/)
   // it replaces the closed sidebar's 170px header padding (shell.css) instead of stacking a margin on it, and outranks that rule
   expect(css).toContain('body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }')
   expect(css).toMatch(/\.fl-native\.fl-native-closed body \.fl-main > :first-child \{ padding-left: 190px; \}/)

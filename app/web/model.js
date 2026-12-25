@@ -820,3 +820,5 @@ export const resetsLong = (sec) => {
 
 // A closed sidebar is still a 48px strip, so its right edge is about 55, not 0; the open one is at least 220 wide.
 export const sidebarClosed = (right) => right < 120
+// An open but narrow one ends under the native switcher, which reaches about x 247 with icons only.
+export const sidebarTight = (right) => !sidebarClosed(right) && right < 255

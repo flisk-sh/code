@@ -4240,6 +4240,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-question [role="group"] button, .fl-question [role="group"] button * { white-space: normal; text-overflow: clip; overflow: visible; height: auto; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 /* fl-native: in the Mac app with the sidebar closed the native Code | Browser switch covers about x 164 to 247, so the header's own 170px padding for the closed sidebar becomes 190px (the strip's 55px, this, and the title's own gap put it near x 258) (it replaces it, not stacks) and the title starts after it. The sidebar-open rules stay as they are. */
 .fl-native.fl-native-closed body .fl-main > :first-child { padding-left: 190px; }
+/* fl-native: an open sidebar at its narrowest ends about 20px before the switcher does, so the title moves past it. */
+.fl-native.fl-native-tight body .fl-main .fl-topleft { padding-left: 24px; }
 /* fl-native: a narrow sidebar shows no search field cut off at its edge. */
 .fl-native nav[aria-label="Side navigation"] { container-type: inline-size; }
 @container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }

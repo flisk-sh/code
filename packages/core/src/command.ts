@@ -211,3 +211,7 @@ export function runCommand(argv: string[], opts: RunOptions): Promise<RunResult>
     })
   })
 }
+
+/** An argument list as a shell reads it back. The page has the same function in app/web/model.js; a test holds them together. */
+export const argvLine = (argv: readonly unknown[]): string =>
+  argv.map(String).map((a, i) => (/^[\w@%+:,./=-]+$/.test(a) && !(i === 0 && a.includes('=')) ? a : `'${a.replaceAll("'", `'\\''`)}'`)).join(' ')

@@ -906,7 +906,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
     const at = draftKey(agent.activeId)
     const got = await addFiles(files, picked)
     // Added to what is attached by now: another paste may have ended first.
-    setFiles((all) => got.files.filter((f) => !files.includes(f)).reduce(putFile, all), at)
+    setFiles((all) => got.files.filter((f) => !files.includes(f)).reduce((kept, f) => putFile(kept, f), all), at)
     setRefused(got.refused, at)
   }
   // Why a file was refused ("at most 4 images") is said until the attachments change, and only in its own task.
@@ -949,7 +949,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
     if (lost === undefined) return
     const back = takeBack(lost.content, lost.images)
     setValue((v) => mergeDraft(v, back.text))
-    if (back.files.length) setFiles((all) => back.files.reduce(putFile, all))
+    if (back.files.length) setFiles((all) => back.files.reduce((kept, f) => putFile(kept, f), all))
     if (lost.unknown) toast({ body: 'Flisk Code stopped answering, so it is not known whether this message arrived. Look in the thread before you send it again.', type: 'error', uniqueID: 'unknown' })
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])

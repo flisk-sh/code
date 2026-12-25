@@ -24,7 +24,7 @@ const plain = (p: string) => p.replace(/\\/g, '/').toLowerCase()
 export const isSecretName = (p: string): boolean => SECRET.test(plain(p))
 
 // What runs code by itself (a hook, a CI run, a folder opened in an editor) or tells an agent what to do and may use.
-const RUNS = /^\.github\/|(?:^|\/)(?:\.(?:git|claude|husky|githooks|vscode|idea|zed|devcontainer|cursor|codex|gemini|windsurf|circleci|gitlab|buildkite|azure-pipelines|flisk)(?:\/|$)|(?:\.mcp\.json|\.gitmodules|\.gitlab-ci\.ya?ml|\.pre-commit-config\.ya?ml|\.?lefthook(?:-local)?\.(?:ya?ml|toml|json)|jenkinsfile[^/]*|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.ya?ml|\.travis\.ya?ml|\.drone\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml|appveyor\.ya?ml|\.cursorrules|\.windsurfrules)$)/
+const RUNS = /(?:^\.github\/)|(?:(?:^|\/)(?:\.(?:git|claude|husky|githooks|vscode|idea|zed|devcontainer|cursor|codex|gemini|windsurf|circleci|gitlab|buildkite|azure-pipelines|flisk)(?:\/|$)|(?:\.mcp\.json|\.gitmodules|\.gitlab-ci\.ya?ml|\.pre-commit-config\.ya?ml|\.?lefthook(?:-local)?\.(?:ya?ml|toml|json)|jenkinsfile[^/]*|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.ya?ml|\.travis\.ya?ml|\.drone\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml|appveyor\.ya?ml|\.cursorrules|\.windsurfrules)$))/
 
 /** Files the file tools never write, in any mode. The path is relative to the project. */
 export const isProtectedPath = (rel: string): boolean => RUNS.test(plain(rel).replace(/^(?:\.?\/)+/, ''))
@@ -36,7 +36,7 @@ const FACTORY: readonly [RegExp, string][] = [
   [/(?:^|\/)(?:(?:budget|guards)\/|scripts\/(?:check|pre-push)[^/]*)|baseline[^/]*\.json$|(?:^|\/)(?:tsconfig[^/]*\.json|bunfig\.toml|makefile|gel\.json|codeowners|(?:\.?ruff|clippy)\.toml|mypy\.ini|\.flake8|\.golangci\.[^/]+|\.rubocop[^/]*\.yml|\.?(?:eslint|biome|prettier|swiftlint)[^/]*)$/, 'a gate or its configuration'],
   [/(?:^|\/)(?:package\.json|bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|\.yarnrc(?:\.yml)?|\.nvmrc|\.node-version|\.tool-versions|\.python-version|\.ruby-version|rust-toolchain(?:\.toml)?|cargo\.(?:lock|toml)|package\.(?:resolved|swift)|go\.(?:mod|sum|work(?:\.sum)?)|requirements[^/]*\.(?:txt|in)|pyproject\.toml|setup\.(?:py|cfg)|poetry\.lock|pipfile(?:\.lock)?|uv\.lock|gemfile(?:\.lock)?|[^/]+\.gemspec|pom\.xml|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|composer\.(?:json|lock)|packages\.lock\.json|directory\.packages\.props|[^/]+\.(?:cs|fs|vb)proj)$/, 'a dependency or toolchain file'],
   [/\.(?:tf|tfvars)$|(?:^|\/)(?:dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml|procfile|app\.ya?ml|(?:docker-)?compose[^/]*\.ya?ml|nginx\.conf|vercel\.json|netlify\.toml|fly\.toml|serverless\.ya?ml|(?:values|chart)[^/]*\.ya?ml)$|(?:^|\/)(?:helm|charts?|k8s|kubernetes)\/|(?:^|\/)config\/(?:production|prod|staging)[^/]*$/, 'build or deploy configuration'],
-  [/\.(?:sql|prisma)$|(?:^|\/)schema\.[^/]+$/, 'a database schema'],
+  [/(?:\.(?:sql|prisma)|(?:^|\/)schema\.[^/]+)$/, 'a database schema'],
   [/(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$/, 'test fixtures or snapshots'],
 ]
 const ACCESS = new Set(['auth', 'authn', 'authz', 'authentication', 'authorization', 'login', 'oauth', 'oauth2', 'oidc', 'saml', 'sso', 'security', 'crypto', 'rbac', 'acl', 'iam', 'permission', 'permissions', 'session', 'sessions', 'password', 'passwords', 'secret', 'secrets', 'billing', 'payment', 'payments', 'migration', 'migrations', 'migrate', 'deploy', 'deployment'])

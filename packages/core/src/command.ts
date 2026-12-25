@@ -101,6 +101,26 @@ const SED_E_CMD = /(^|[\n;{}!\s\d$\/,])e/
 const isMakeCodeArg = (a: string) =>
   /^--(file|makefile|directory|eval)(=|$)/.test(a) || /^-[a-zA-Z]*[fC]/.test(a) || a.includes('$(')
 
+// Flags with which an ordinary program starts another one, matched on the arguments joined by NUL. This stops the obvious
+// ways only (ADR-173): build tools, package scripts and editors' files run code too. The approval card is the control.
+const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
+  [/^rg$/, /\0--(?:pre|hostname-bin)[=\0]/],
+  [/^fd(?:find)?$/, /\0(?:-[HIusipLga0l]*[xX]|--exec(?:-batch)?[=\0])/],
+  [/^(?:g|bsd)?tar$/, /\0(?:--(?:checkpoint-action|to-command|use-compress-program|info-script|new-volume-script|rsh-command)[=\0]|-[a-zA-Z]*I)/],
+  [/^(?:ssh|scp|sftp)$/, /(?:Proxy|Local|KnownHosts)Command/i],
+  [/^rsync$/, /\0(?:-[a-zA-Z]*e(?!\0?ssh[ \0])|--rsh[=\0](?!ssh[ \0])|--rsync-path[=\0])/],
+  [/^(?:npm|pnpm|yarn|bun)$/, /^\0(?:exec|dlx|x)\0/],
+  [/^git$/, /\0grep\0(?:.*\0)?(?:--open-files-in-pager|-O)/s],
+  [/^(?:n?vim?|view|ex)$/, /\0(?:-c|--cmd|-S|\+)/],
+  [/^emacs(?:client)?$/, /\0(?:-e|--?eval|--?execute|-l|--load|-f|--funcall|--script)/],
+  [/^(?:gdb|lldb)$/, /\0(?:-ex|-iex|--?eval-command|-o|--one-line|-x|--command|-s|--source)[=\0]/],
+  [/^(?:less|more)$/, /\0\+/],
+  [/^man$/, /\0(?:-[a-zA-Z]*[PH]|--(?:pager|html)[=\0])/],
+  [/^tcpdump$/, /\0-[a-zA-Z]*z/],
+  [/^(?:osascript|expect)$/, /\0-[ec]/],
+  [/^sqlite3$/, /\0\s*\.(?:shell|system)\b/],
+]
+
 // Pure check: no IO. The run_command contract from ADR-114 section 1-4.
 export function validateCommand(argv: unknown, root: string, cwd?: string): Verdict {
   if (!isAbsolute(root)) return deny('project root must be absolute')
@@ -121,6 +141,8 @@ export function validateCommand(argv: unknown, root: string, cwd?: string): Verd
   if (name === 'sed' && args.some(isSedScriptFlag)) return deny('sed -e and -f take scripts that can run commands')
   if (name === 'sed' && SED_E_CMD.test(args.find((a) => !a.startsWith('-')) ?? '')) return deny('sed e command runs a shell command')
   if (name === 'make' && args.some(isMakeCodeArg)) return deny('make -f, -C, --eval and $( run other makefiles or code')
+  const line = `\0${args.join('\0')}\0`
+  if (RUNS_ANOTHER.some(([program, flag]) => program.test(name) && flag.test(line))) return deny(`${name} with this option runs another program`)
   // git_read is read-only by intent: --output would make git write a file anywhere the process can reach.
   if (name === 'git' && args.some((a) => a === '--output' || a.startsWith('--output='))) return deny('git --output writes a file')
   return { ok: true }

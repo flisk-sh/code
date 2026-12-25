@@ -1,3 +1,4 @@
+import { heldAs, isProtectedPath, protectedGlobs } from './path-class'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -313,4 +314,25 @@ test('a link in a skill folder opens its target only when that is a skill folder
     // A sibling of a linked folder that is not itself a skill file stays closed when only the references link is followed.
     expect(codeOf(() => resolveInRoots(root, join(shared, 'sibling.md'), linkedRoots([skill], home).filter((r) => r !== shared)))).toBe('escape')
   }
+})
+
+test('one list says what a path is (ADR-173)', () => {
+  for (const p of ['credentials.json', 'secrets.yml', 'config/secrets.json', 'service-account.json', 'gcp-credentials.json', 'infra/terraform.tfstate', 'terraform.tfstate.backup', '.envrc', 'kubeconfig', 'token.txt', '.env-local', 'conf/Credentials-prod.json']) expect([p, isSecretPath(p)]).toEqual([p, true])
+  for (const p of ['src/credentials.ts', 'CredentialsForm.tsx', 'src/secrets.ts', 'docs/tokens.txt', 'environment.ts', 'src/key.ts']) expect([p, isSecretPath(p)]).toEqual([p, false])
+
+  const runs = ['.git/config', 'sub/.git/HEAD', '.github/workflows/check.yml', '.github\\workflows\\x.yml', '.claude/settings.json', 'sub/.mcp.json', '.husky/pre-commit', '.githooks/pre-push', '.pre-commit-config.yaml', 'lefthook.yml', '.vscode/tasks.json', '.devcontainer/devcontainer.json', '.idea/workspace.xml', '.gitlab-ci.yml', '.circleci/config.yml', 'Jenkinsfile', 'azure-pipelines.yml', '.gitmodules', '.cursor/rules/a.md', '.codex/config.toml', '.gemini/settings.json', '.zed/settings.json', '.flisk/protected']
+  for (const p of runs) expect([p, isProtectedPath(p), heldAs(p)]).toEqual([p, true, 'CI, hooks or agent settings'])
+  // People ask for these edits every day: they are written with a card, and wait for a click only in Factory.
+  for (const p of ['AGENTS.md', 'CLAUDE.md', 'package.json', 'Makefile', 'CODEOWNERS', '.gitattributes']) expect([p, isProtectedPath(p), heldAs(p) !== '']).toEqual([p, false, true])
+  for (const p of ['docs/github.md', 'templates/.github/ci.yml', '.gitignore', 'src/husky.ts']) expect([p, isProtectedPath(p)]).toEqual([p, false])
+
+  for (const p of ['vitest.config.ts', 'jest.config.js', 'playwright.config.ts', 'pytest.ini', 'tox.ini', '.coveragerc', 'codecov.yml', 'sonar-project.properties']) expect([p, heldAs(p)]).toEqual([p, 'test or coverage settings'])
+  for (const p of ['src/security/policy.ts', 'src/crypto/keys.ts', 'src/permissions.ts', 'src/rbac.ts', 'src/session.ts', 'src/oauth/callback.ts', 'src/db/migrate.ts', 'src/payment_service.ts', 'src/authLogin.ts', 'iam/policy.json', 'db/schema.sql', 'prisma/schema.prisma']) expect([p, heldAs(p) !== '']).toEqual([p, true])
+  for (const p of ['src/author.ts', 'src/authors/list.ts', 'src/sessional.ts', 'src/tokens.css', 'docs/schemas.md', '.env.example']) expect([p, heldAs(p)]).toEqual([p, ''])
+})
+
+test('a project adds its own names in .flisk/protected (ADR-173)', () => {
+  const own = protectedGlobs('# money\nsrc/pricing/\n*.rego  # policies\n/legal\n\n*\n')
+  for (const p of ['src/pricing/a.ts', 'src/pricing', 'policy/x.rego', 'x.rego', 'legal/terms.md']) expect([p, heldAs(p, own)]).toEqual([p, 'on the list in .flisk/protected'])
+  for (const p of ['src/pricing-page.ts', 'src/a.ts']) expect([p, heldAs(p, own)]).toEqual([p, ''])
 })

@@ -313,7 +313,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
 
     put(repo, 'app/[id]/page.tsx', 'two\n')
     put(repo, 'café.txt', 'two\n')
-    // git's own excludes drop a tracked name that starts with "credentials", secret or not.
+    // Code whose name starts with "credentials" is code, so it is listed.
     put(repo, 'CredentialsForm.tsx', 'two\n')
     put(repo, 'empty.txt', '')
     rmSync(join(repo, 'gone.txt'))
@@ -341,12 +341,13 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
 
     const a = app(repo)
     const body = await a.list()
-    // Left out and counted: .env, .pypirc, swap/.pypirc, CredentialsForm.tsx and the wider names.
-    expect(body).toMatchObject({ ok: true, base: 'origin/main', branch: 'work', truncated: false, hidden: 4 + wider.length })
+    // Left out and counted: .env, .pypirc, swap/.pypirc and the wider names.
+    expect(body).toMatchObject({ ok: true, base: 'origin/main', branch: 'work', truncated: false, hidden: 3 + wider.length })
     const files = Object.fromEntries(body.files.map((f: any) => [f.path, `${f.status} ${f.added} ${f.deleted}${f.binary ? ' binary' : ''}`]))
     expect(files).toEqual({
       'a.txt': 'modified 1 0',
       'app/[id]/page.tsx': 'modified 1 1',
+      'CredentialsForm.tsx': 'modified 1 1',
       'café.txt': 'modified 1 1',
       'empty.txt': 'untracked 0 0',
       'gone.txt': 'deleted 0 1',
@@ -363,7 +364,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
       'pem.txt': 'untracked 3 0',
     })
     const sum = (key: string) => body.files.reduce((n: number, f: any) => n + (f[key] ?? 0), 0)
-    expect(body.totals).toEqual({ files: 16, added: sum('added'), deleted: sum('deleted') })
+    expect(body.totals).toEqual({ files: 17, added: sum('added'), deleted: sum('deleted') })
 
     expect((await a.open('a.txt')).diff).toContain('@@ -1 +1,2 @@\n one\n+committed')
     expect((await a.open('app/[id]/page.tsx')).diff).toContain('-one\n+two')
@@ -379,7 +380,9 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     }
 
     // Only a listed path is opened, whatever git or the disk would give for the one asked for.
-    for (const path of [...wider, '.env', '.pypirc', 'swap/.pypirc', 'CredentialsForm.tsx', 'ignored.log', 'swap/', './a.txt', '../a.txt', join(repo, 'a.txt'), outside, '.git/config', 'a.*', '']) {
+    const kept = (path: string) => ({ path, note: 'Not shown: its name says it holds secrets.' })
+    for (const path of [...wider, '.env', '.pypirc', 'swap/.pypirc']) expect(await a.open(path)).toEqual({ status: 200, ...kept(path) } as any)
+    for (const path of ['ignored.log', 'swap/', './a.txt', '../a.txt', join(repo, 'a.txt'), outside, '.git/config', 'a.*', '']) {
       expect(await a.open(path)).toEqual({ status: 404, error: 'not in the change list' })
     }
 
@@ -389,7 +392,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     expect(await text('app/[id]/page.tsx')).toEqual({ path: 'app/[id]/page.tsx', text: 'two\n' })
     expect(await text('gone.txt')).toEqual({ path: 'gone.txt', note: 'This file is no longer there.' })
     expect(await text('turned')).toEqual({ path: 'turned', note: 'A link. It is not followed.' })
-    expect(await text('.pypirc')).toEqual({ error: 'not in the change list' })
+    expect(await text('.pypirc')).toEqual(kept('.pypirc'))
 
     expect((await a.get('', { origin: a.p.url })).status).toBe(403)
     expect((await a.get('', { authorization: `Bearer ${a.p.token}`, origin: 'http://evil.example' })).status).toBe(403)

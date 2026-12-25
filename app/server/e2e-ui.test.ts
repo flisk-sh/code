@@ -154,6 +154,15 @@ test('pruneCss drops rules whose classes no bundle text uses, and keeps everythi
   const r = pruneCss(css, 'className:"ua"')
   expect(r.css).toBe('@layer a{@property --x{syntax:"*";inherits:false}@media (x){.ua{color:red}}div{x:1}}@keyframes k{0%{a:1}}.gone,.ua{y:2}.gone .ua{z:3}')
   expect(r.dropped).toEqual(['.gone', '.gone'])
+  // The design tokens sit under ":root, .xHASH": losing them squashed every button and list row to its text height.
+  expect(pruneCss(':root, .gone{--size:2rem}', '').css).toBe(':root, .gone{--size:2rem}')
+})
+
+test('the bundled CSS sets the control heights and font weights its rules read', async () => {
+  for (const name of ['astryx', 'approvals']) {
+    const css = await Bun.file(join(import.meta.dir, '..', 'web', `${name}.css`)).text()
+    for (const token of ['--size-element-sm', '--size-element-md', '--font-weight-semibold']) expect(css).toMatch(new RegExp(`${token}:`))
+  }
 })
 
 test('the committed astryx.css and approvals.css hold the Astryx rules their bundle uses (rebuild with bun scripts/build-astryx.mjs)', async () => {

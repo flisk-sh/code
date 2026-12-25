@@ -547,6 +547,20 @@ describe('loadSkills', () => {
     expect(skill.prompt).not.toContain('allowed-tools')
   })
 
+  test('a SKILL.md that is a link to another file is never read or listed (issue 306)', () => {
+    const own = mkdtempSync(join(tmpdir(), 'skills-link-'))
+    writeFileSync(join(own, 'notes'), 'PRIVATE')
+    for (const name of ['bad', 'good']) mkdirSync(join(own, 'all', name), { recursive: true })
+    symlinkSync(join(own, 'notes'), join(own, 'all', 'bad', 'SKILL.md'))
+    symlinkSync(join(skillsRoot, 'real', 'SKILL.md'), join(own, 'all', 'good', 'SKILL.md'))
+    const why: string[] = []
+    expect(loadSkills('/bad go', join(own, 'all'), (_, w) => why.push(w))).toBeNull()
+    expect(why[0]).toContain('link to another file')
+    expect(loadSkills('/good go', join(own, 'all'))?.names).toEqual(['good'])
+    expect(listSkills(join(own, 'all')).map((x) => x.name)).toEqual(['good'])
+    rmSync(own, { recursive: true, force: true })
+  })
+
   test('a built-in /loop that is not a file says to use Scheduled, and a local loop skill wins', () => {
     const why: string[] = []
     expect(loadSkills('/loop 5m check', dir, (_, w) => why.push(w))).toBeNull()

@@ -165,7 +165,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   return (
     <Popover
       label="Choose model" placement="above" alignment="end" padding={0} hasCloseButton={false} isOpen={isOpen} onOpenChange={setOpen} hasAutoFocus={false}
-      width="min(468px, calc(100vw - 24px))"
+      width="min(540px, calc(100vw - 24px))"
       content={!isOpen ? null : (
         <div className="fl-mp-split" onKeyDownCapture={takeFirst}>
           <div className="fl-mp-rail" role="group" aria-label="Providers">

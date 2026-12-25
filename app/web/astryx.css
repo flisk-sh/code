@@ -3705,6 +3705,8 @@ body { background: var(--color-background-body); }
 /* Splitter between chat and panel: a 1px line, accent on hover */
 .fl-preview { height: 100%; container: fl-panel / inline-size; }
 .fl-main > .fl-preview { flex-shrink: 0; }
+/* Dragged wide next to a wide sidebar, the panel leaves the thread room to read. */
+@media (min-width: 900px) { .fl-main:not(.is-wide) > .fl-preview { max-width: calc(100% - 320px); } }
 .fl-preview.is-hidden, .fl-main.is-wide > .fl-chat, .fl-main.is-wide > .astryx-resize-handle { display: none; }
 .fl-main .astryx-resize-handle { background: var(--color-border); }
 .fl-main .astryx-resize-handle * { opacity: 0; }
@@ -3718,8 +3720,8 @@ nav[aria-label="Side navigation"] *, .astryx-mobile-nav * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
 nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 12px; }
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
-.fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-left: 17px; }
-.fl-task > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-task { width: 100%; max-width: 100%; min-height: 26px; padding-block: 4px; padding-inline: 8px; }
+.fl-task > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-task { user-select: none; }
 .fl-task-mark { display: inline-flex; color: var(--color-text-secondary); }
 .fl-task-mark.is-you { color: var(--color-text-warning); }
@@ -3752,8 +3754,6 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-lights [aria-label="Minimize"] { background: #febc2e; }
 .fl-lights [aria-label="Zoom"] { background: #28c840; }
 nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block: 5px; }
-.fl-task .astryx-status-dot { width: 5px; height: 5px; }
-.fl-task .fl-dot-off { visibility: hidden; }
 nav[aria-label="Side navigation"] button[aria-label$="tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; width: 28px; height: 28px; }
 .fl-main [role="log"] .astryx-chat-message-bubble { padding-left: 0; padding-right: 0; }
 .fl-main [role="log"] .astryx-badge { width: 11px; height: 11px; min-height: 0; padding: 0; border-radius: 2px; font-size: 7px; font-weight: 700; justify-content: center; }
@@ -3886,7 +3886,7 @@ body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] 
 /* Narrow windows: the mark already says the company, so the closed button drops that word. */
 .fl-mp-split { display: flex; min-width: 0; }
 .fl-mp-split > .fl-mp { flex: 1; }
-.fl-mp-rail { display: flex; flex-direction: column; gap: 2px; width: 136px; flex: none; padding: 6px; border-right: 1px solid var(--color-border); overflow-y: auto; max-height: min(400px, calc(100vh - 96px)); }
+.fl-mp-rail { display: flex; flex-direction: column; gap: 2px; width: 164px; flex: none; padding: 6px; border-right: 1px solid var(--color-border); overflow-y: auto; max-height: min(400px, calc(100vh - 96px)); }
 .fl-mp-rail button { display: flex; align-items: center; gap: 8px; flex: none; padding: 3px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--fl-menu-meta); text-align: left; cursor: pointer; white-space: nowrap; }
 .fl-mp-rail button:hover, .fl-mp-rail button[aria-pressed="true"] { background: var(--color-overlay-pressed); color: var(--color-text-primary); }
 .fl-mp-rail button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
@@ -4048,6 +4048,11 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-panelbar .astryx-tab-indicator { display: none; }
 .fl-tabwrap { position: relative; display: inline-flex; flex: none; align-items: center; padding-right: 22px; border: 1px solid transparent; border-radius: 8px; }
 .fl-tabwrap.is-on { flex: 1 1 104px; min-width: 56px; max-width: max-content; border-color: var(--color-border-emphasized); background: var(--color-background-surface); }
+/* Only the shown tab keeps room for its close button; on the others it replaces the tab's icon on hover, so the gaps stay even. */
+.fl-tabwrap:not(.is-on) { padding-right: 0; }
+.fl-tabwrap:not(.is-on) .astryx-tab { padding-inline: 8px; }
+.fl-tabwrap:not(.is-on) .fl-tabx { right: auto; left: 4px; }
+.fl-tabwrap:not(.is-on):is(:hover, :focus-within) .astryx-tab svg:first-of-type { opacity: 0; }
 .fl-tabwrap .astryx-tab { flex-shrink: 1; min-width: 0; padding-inline: 8px 2px; overflow: hidden; }
 .fl-tabwrap .astryx-tab > span:has(> .fl-tablabel) { flex-shrink: 1; min-width: 0; overflow: hidden; }
 .fl-tablabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4059,6 +4064,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
   .fl-tabwrap:not(.is-on) { padding-right: 0; }
   .fl-tabwrap:not(.is-on) .astryx-tab { padding-inline: 6px; }
   .fl-tabwrap:not(.is-on) .fl-tablabel, .fl-tabwrap:not(.is-on) .fl-tabx { display: none; }
+  .fl-tabwrap:not(.is-on):is(:hover, :focus-within) .astryx-tab svg:first-of-type { opacity: 1; }
   .fl-panelbar { padding-inline: 4px; }
   .fl-panelbuttons { gap: 0; }
   .fl-panelbuttons button { width: 24px !important; min-width: 0 !important; }
@@ -4107,7 +4113,12 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-term-actions .s20-command-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 /* Usage page (ADR-145) */
-.fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.fl-usage-table th:not(:first-child), .fl-usage-table td:not(:first-child) { width: 14%; }
+.fl-usage-table th:nth-child(4), .fl-usage-table td:nth-child(4) { width: 22%; }
+.fl-usage-table td:not(:first-child) { white-space: nowrap; }
+.fl-usage-table td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-usage-table td[colspan] { width: auto; white-space: normal; }
 .fl-usage-table th, .fl-usage-table td { text-align: right; padding: 4px 8px; }
 .fl-usage-table th:first-child, .fl-usage-table td:first-child { text-align: left; padding-left: 0; }
 .fl-usage-table th { font-weight: 500; opacity: 0.7; }
@@ -4132,6 +4143,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 
 /* The native approval card sits over the bottom of the thread: this gap lets the last rows scroll above it. */
 .s20-approval-room { height: calc(var(--fl-approval-room, 340px) + 16px); flex: none; }
+/* The card has a fixed place above the message box: a long draft scrolls inside two lines so it never grows under the card. */
+body:has(.s20-approval-room) .astryx-chat-composer [aria-label="Message input"] { max-height: 44px !important; }
 /* Waiting row: the title and hint wrap on their own lines; the raw command sits in its own scrolling mono block below. */
 .s20-waiting { flex: none; min-width: 0; position: relative; }
 .s20-waiting-row { flex: none; }
@@ -4273,3 +4286,16 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 nav[aria-label="Settings sections"] { width: 100% !important; padding-top: 0; }
 
 .fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
+
+/* "Plan goal" is never cut to "Pla…": it keeps its width and the groups beside it give way. */
+.fl-plan-goal { flex: none !important; }
+/* While a card waits, the native card sits over the rows of the queue: only its heading (with the count) stays, the rows come back with the decision. */
+body:has(.s20-approval-room) .fl-queue [role="list"] { display: none; }
+/* Form dialogs: the title lines up with the fields below it (the header had its own 16px on top of the dialog's). */
+.astryx-dialog .astryx-layout-header > div { padding-inline: 0; }
+.fl-dialog-body { padding-top: 12px; }
+
+/* Provider tabs in Settings: a narrow window scrolls them sideways instead of cutting every name to "Free wit...". */
+.astryx-segmented-control[aria-label="Provider"] { overflow-x: auto; max-width: 100%; }
+.astryx-segmented-control[aria-label="Provider"] button { flex: none; }
+.astryx-segmented-control[aria-label="Provider"] [data-astryx-segment-title] { overflow: visible; text-overflow: clip; white-space: nowrap; }

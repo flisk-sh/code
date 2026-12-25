@@ -16,6 +16,10 @@ export const TRUNK: ReadonlySet<string> = new Set(['main', 'master', 'HEAD', '']
 
 const marks = (text: string) => [...text.matchAll(OWN)].map((m) => ({ creates: /gh\s+pr\s+create$/.test(m[0]), branch: m[1], said: m[0].replace(/^(Ran |[;&|(\s]+|-l?c ['"]?)/, '').replace(/\s+/g, ' ') }))
 
+/** An argument list as a shell reads it back. The pages keep the same line in app/web/model.js: the built app embeds
+ * that file whole, so the server cannot import from it (`bun build --compile` stops). */
+export const argvLine = (argv: unknown[]): string => argv.map((a, i) => (/^[\w@%+:,./=-]+$/.test(String(a)) && !(i === 0 && String(a).includes('=')) ? String(a) : `'${String(a).replaceAll("'", `'\\''`)}'`)).join(' ')
+
 /** A command as its row shows it: one line of at most 200 characters, then any step above that the cut or the join hid. */
 export function commandLine(command: string): string {
   const shown = command.replace(/\s+/g, ' ').slice(0, 200)

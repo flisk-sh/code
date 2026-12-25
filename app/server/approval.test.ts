@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start } from './index'
 import { startTerminal } from './terminal'
+import { argvLine as serverArgvLine } from '../../packages/core/src/task-git'
 import { argvLine, commandOutput, keepEnds, pasteable, shellLines } from '../web/model.js'
 import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
 
@@ -432,7 +433,7 @@ describe('terminal origin', () => {
     expect(keepEnds('short', 4000)).toBe('short')
   })
 
-  test('an argument list is shown as a shell reads it back (issue 431)', () => {
+  test.each([['page', argvLine], ['server', serverArgvLine]])('an argument list is shown as a shell reads it back, %s (issue 431)', (_, argvLine) => {
     expect(argvLine(['sh', '-c', 'echo hi && rm -rf ./build'])).toBe("sh -c 'echo hi && rm -rf ./build'")
     expect(argvLine(['git', 'commit', '-m', "it's", '', '--a=b'])).toBe("git commit -m 'it'\\''s' '' --a=b")
     expect(argvLine(['A=b', 'x'])).toBe("'A=b' x")

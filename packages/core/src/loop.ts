@@ -3,7 +3,7 @@
 // Every tool call goes through decideCall (modes.ts). Deny becomes an error tool result;
 // card waits for approve(); only auto or an approved card reaches the executor.
 import { decideCall, afterResult, schemasFor, CLEAN, TOOLS, type TaintState, type ToolDef } from './modes'
-import { textChars, type Msg, type Reply, type ToolCall, type ToolSpec } from './provider'
+import { textChars, tooLong, type Msg, type Reply, type ToolCall, type ToolSpec } from './provider'
 
 export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[]; signal?: AbortSignal; onWait?: (ms: number) => void }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
@@ -21,6 +21,10 @@ export interface AgentOpts {
   denyPath?: (call: ToolCall) => boolean
   // Estimated tokens (chars/4) sent to the model per request. Default DEFAULT_TOKEN_BUDGET.
   tokenBudget?: number
+  /** Something was left out of a request. `refused`: the provider said the longer one did not fit. */
+  onLeftOut?: (budget: number, refused: boolean) => void
+  /** Asked as the last step, without tools, so a run that is out of steps still sums up what it found. */
+  lastStep?: string
   /** Aborted by the Stop button: no further model request or tool call is started. */
   signal?: AbortSignal
   /** Each message as the loop adds it, so steps can be shown as they happen. */
@@ -31,8 +35,18 @@ export interface AgentOpts {
 
 // flisk-inference refuses request bodies over 64 KB (HTTP 413). 12k estimated tokens is about 48 KB of text,
 // which leaves room for JSON escaping and the tool specs.
-export const DEFAULT_TOKEN_BUDGET = 12_000
-export const OMITTED_NOTE = '[earlier tool output omitted]'
+export const FLISK_TOKEN_BUDGET = 12_000
+export const DEFAULT_TOKEN_BUDGET = 48_000
+const MAX_TOKEN_BUDGET = 200_000
+const MIN_TOKEN_BUDGET = 2000
+
+/** How much history a request carries: 60% of the model's context when it is known. `most` (0: none) can only lower it. */
+export function tokenBudgetFor(context?: number, most = 0): number {
+  const fits = context ? Math.min(MAX_TOKEN_BUDGET, Math.floor(context * 0.6)) : DEFAULT_TOKEN_BUDGET
+  return Math.max(MIN_TOKEN_BUDGET, most > 0 ? Math.min(fits, most) : fits)
+}
+export const OMITTED_NOTE = '[earlier messages and tool output omitted]'
+const CUT_NOTE = '\n[the rest was cut to fit]'
 
 // An image part counts as 1000 tokens (about one 1024×1024 tile in current vision models): the base64 bytes are
 // not text, so counting their characters would drop the whole message the image came with.
@@ -45,7 +59,7 @@ export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number => {
 // Fits messages into an estimated token budget for one request. Leading system messages and the
 // first user message are always kept, and so is the last unit. A unit is one message, or an
 // assistant turn with its tool results, so a tool_call is never split from its result. Oldest
-// tool units are dropped first, then other oldest units. One OMITTED_NOTE marks the gap.
+// tool units are dropped first, then the oldest replies, and what the person wrote last. One OMITTED_NOTE marks the gap.
 export function fitToBudget(messages: Msg[], budget: number): Msg[] {
   const total = (ms: Msg[]) => ms.reduce((n, m) => n + estimateTokens(m), 0)
   if (total(messages) <= budget) return [...messages]
@@ -57,7 +71,7 @@ export function fitToBudget(messages: Msg[], budget: number): Msg[] {
   const headMsgs = messages.slice(0, keepHead)
 
   // Group the rest into units: an assistant turn with the tool messages that answer it, or one message.
-  const units: { msgs: Msg[]; isTool: boolean }[] = []
+  const units: { msgs: Msg[]; rank: number }[] = []
   for (let i = keepHead; i < messages.length; i++) {
     const m = messages[i] as Msg & { tool_calls?: { id: string }[] }
     if (m.role === 'assistant' && m.tool_calls?.length) {
@@ -66,21 +80,21 @@ export function fitToBudget(messages: Msg[], budget: number): Msg[] {
       while (i + 1 < messages.length && messages[i + 1].role === 'tool' && ids.has(messages[i + 1].tool_call_id ?? '')) {
         msgs.push(messages[++i])
       }
-      units.push({ msgs, isTool: true })
+      units.push({ msgs, rank: 0 })
     } else {
-      units.push({ msgs: [m], isTool: m.role === 'tool' })
+      units.push({ msgs: [m], rank: m.role === 'tool' ? 0 : m.role === 'user' ? 2 : 1 })
     }
   }
 
   const last = units.length - 1
-  // Drop order: oldest tool units, then the other oldest units. The last unit is never dropped.
-  const order = [...units.keys()].filter((i) => i !== last && units[i].isTool)
-    .concat([...units.keys()].filter((i) => i !== last && !units[i].isTool))
+  // The last unit is never dropped. The sort is stable, so within a rank the oldest goes first.
+  const order = [...units.keys()].filter((i) => i !== last).sort((a, b) => units[a].rank - units[b].rank)
   const dropped = new Set<number>()
-  const kept = () => [...headMsgs, ...units.filter((_, i) => !dropped.has(i)).flatMap((u) => u.msgs)]
+  let size = total(messages)
   for (const i of order) {
-    if (total(kept()) <= budget) break
+    if (size <= budget) break
     dropped.add(i)
+    size -= total(units[i].msgs)
   }
   const out: Msg[] = [...headMsgs]
   let noted = false
@@ -89,7 +103,7 @@ export function fitToBudget(messages: Msg[], budget: number): Msg[] {
     if (!noted) out.push({ role: 'user', content: OMITTED_NOTE })
     noted = true
   })
-  return total(out) <= budget ? out : shrinkLastToolOutputs(out, new Set(units[last].msgs), budget)
+  return total(out) <= budget ? out : shrinkLastToolOutputs(out, new Set(units[last]?.msgs), budget)
 }
 
 // The last unit alone is over budget (one huge tool result). Cut its tool output to fit the room left after
@@ -101,13 +115,13 @@ function shrinkLastToolOutputs(out: Msg[], tail: Set<Msg>, budget: number): Msg[
   const room = Math.max(0, budget - otherTokens)
   // Token estimate of a cut message is ceil(len/4), so each share is kept 4 chars under its exact allowance.
   const perTool = Math.max(0, Math.floor((room * 4) / Math.max(1, tools.length)) - 4)
-  return out.map((m) => (isTailTool(m) && typeof m.content === 'string' && m.content.length > perTool ? { ...m, content: m.content.slice(0, perTool) } : m))
+  return out.map((m) => (isTailTool(m) && typeof m.content === 'string' && m.content.length > perTool ? { ...m, content: (m.content.slice(0, Math.max(0, perTool - CUT_NOTE.length)) + CUT_NOTE).slice(0, perTool) } : m))
 }
 
 export interface AgentResult {
   text: string
-  /** cut: a reply hit the model's output limit. */
-  stopReason: 'done' | 'max_steps' | 'stopped' | 'cut'
+  /** cut: a reply hit the model's output limit. filtered: the provider's filter ended it. repeat: the same call kept giving the same result. */
+  stopReason: 'done' | 'max_steps' | 'stopped' | 'cut' | 'filtered' | 'repeat'
   steps: number
   messages: Msg[]
   taint: TaintState
@@ -124,12 +138,41 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
     o.onMessage?.(m)
   }
   const stopped = () => o.signal?.aborted === true
+  let budget = o.tokenBudget ?? DEFAULT_TOKEN_BUDGET
+  // A refusal for length is not billed, so a shorter request follows it, down to a size every model takes.
+  const ask = async (all: Msg[], specs: ToolSpec[]): Promise<Reply> => {
+    for (let refused = false; ; refused = true) {
+      const fitted = fitToBudget(all, budget)
+      if (refused || fitted.length < all.length || fitted.some((m, i) => m !== all[i])) o.onLeftOut?.(budget, refused)
+      try {
+        return await o.chat({ messages: fitted, tools: specs, ...(o.signal ? { signal: o.signal } : {}) })
+      } catch (e) {
+        const next = Math.floor(Math.min(budget, fitted.reduce((n, m) => n + estimateTokens(m), 0)) / 2)
+        if (!tooLong(e) || next < MIN_TOKEN_BUDGET || stopped()) throw e
+        budget = next
+      }
+    }
+  }
+  // The same call with the same result, over and over: the model is told, and then the turn stops (ADR-174).
+  let last = ''
+  let times = 0
+  const answer = (call: ToolCall, content: string) => {
+    const now = JSON.stringify([call.name, call.args, content])
+    times = now === last ? times + 1 : 1
+    last = now
+    add(toolMsg(call, times >= REPEATS_TOLD ? `${content}${REPEAT_NOTE} ${times} times in a row. Do something else, or answer with what you have.]` : content))
+  }
 
   for (let step = 1; step <= o.maxSteps; step++) {
     if (stopped()) return { text, stopReason: 'stopped', steps: step - 1, messages, taint }
     let reply: Reply | null
     try {
-      reply = await untilStopped(o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs, ...(o.signal ? { signal: o.signal } : {}) }), o.signal)
+      const sumUp = o.lastStep !== undefined && step === o.maxSteps && step > 1
+      reply = await untilStopped(sumUp ? ask([...messages, { role: 'user', content: o.lastStep! }], []) : ask(messages, specs), o.signal)
+      if (sumUp && reply) {
+        add({ role: 'assistant', content: reply.text })
+        return { text: reply.text, stopReason: 'max_steps', steps: step, messages, taint }
+      }
     } catch (e) {
       // A half-written tool call is never run (ADR-107), and what earlier steps did is kept.
       if (!(e as { truncated?: boolean }).truncated) throw e
@@ -139,7 +182,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
     text = reply.text
     const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
     add(assistant)
-    if (reply.toolCalls.length === 0) return { text, stopReason: reply.cut ? 'cut' : 'done', steps: step, messages, taint }
+    if (reply.toolCalls.length === 0) return { text, stopReason: reply.cut ? 'cut' : reply.filtered ? 'filtered' : 'done', steps: step, messages, taint }
 
     for (const call of reply.toolCalls) {
       // Every call gets a result, a stopped one too: the endpoint refuses a tool_call without one.
@@ -147,25 +190,33 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
         add(toolMsg(call, STOPPED))
         continue
       }
+      if (times >= REPEATS_MOST) {
+        add(toolMsg(call, 'denied: the turn stopped because the same call kept giving the same result'))
+        continue
+      }
+      if (call.bad) {
+        answer(call, 'denied: the model sent arguments that are not a valid JSON object, so nothing was run. Send the whole call again, in smaller pieces if it is long.')
+        continue
+      }
       // Deny list first (ADR-103 rules 3 and 5): a denied path never reaches the gate, so it never cards.
       const decision = onDenyList(call, tools, o.denyPath) ? 'deny' : decideCall(call.name, taint, tools)
       if (decision === 'deny') {
-        add(toolMsg(call, `denied: "${call.name}" is not allowed`))
+        answer(call, `denied: "${call.name}" is not allowed`)
         continue
       }
       if (decision === 'card') {
-        const answer = await approved(o.approve, call)
+        const said = await approved(o.approve, call)
         if (stopped()) {
           add(toolMsg(call, STOPPED))
           continue
         }
-        if (answer !== true) {
+        if (said !== true) {
           // A system note is Flisk Code's own reason: no card was shown, so it must not read as the person's answer.
-          if (answer !== false && answer.system) add(toolMsg(call, `declined: "${call.name}" was not run, and the person was not asked. ${answer.note}`))
-          else if (answer !== false && answer.expired) add(toolMsg(call, `declined: the approval card for "${call.name}" expired before anyone answered it, so it was not run`))
+          if (said !== false && said.system) answer(call, `declined: "${call.name}" was not run, and the person was not asked. ${said.note}`)
+          else if (said !== false && said.expired) answer(call, `declined: the approval card for "${call.name}" expired before anyone answered it, so it was not run`)
           else {
-            const said = answer === false ? ' (or the approval expired)' : `. They said what to do instead: ${answer.note}`
-            add(toolMsg(call, `declined: the user did not approve "${call.name}"${said}`))
+            const why = said === false ? ' (or the approval expired)' : `. They said what to do instead: ${said.note}`
+            answer(call, `declined: the user did not approve "${call.name}"${why}`)
           }
           continue
         }
@@ -178,12 +229,17 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
         content = `error: ${e instanceof Error ? e.message : String(e)}`
       }
       taint = afterResult(taint, call.name)
-      add(toolMsg(call, content))
+      answer(call, content)
     }
+    if (times >= REPEATS_MOST && !stopped()) return { text, stopReason: 'repeat', steps: step, messages, taint }
   }
   return { text, stopReason: stopped() ? 'stopped' : 'max_steps', steps: o.maxSteps, messages, taint }
 }
 
+/** Where the model's note about a repeated call starts, after the call's own result. */
+export const REPEAT_NOTE = '\n[This is the same call with the same result'
+const REPEATS_TOLD = 3
+const REPEATS_MOST = 5
 const STOPPED = 'declined: the person stopped the turn'
 
 // Null when Stop was pressed first. The request itself is left to end on its own and its reply is dropped.

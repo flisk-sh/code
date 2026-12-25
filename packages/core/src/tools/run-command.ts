@@ -1,9 +1,10 @@
 // run_command adapter (ADR-114, ADR-119). Wraps command.ts: argv only, shell:false, cwd fixed to the
 // project root, a timeout and an output cap. The approval card is the control; this adapter adds no authority.
-import { runCommand, validateCommand, TIMEOUT_NOTE, type RunResult } from '../command'
+import { headTail, runCommand, validateCommand, timeoutNote, type RunResult } from '../command'
 import { PathError, resolveInRoots } from '../paths'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
+export const MAX_TIMEOUT_SECONDS = 1800
 export const DEFAULT_OUTPUT_BYTES = 64 * 1024
 
 export interface RunCommandInput {
@@ -17,6 +18,8 @@ export interface RunCommandOptions {
   timeoutMs?: number
   maxOutputBytes?: number
   source?: Record<string, string | undefined>
+  /** More variable names the person allowed in Settings. */
+  allowEnv?: readonly string[]
   run?: typeof runCommand // injected in tests; defaults to the real spawn
   /** Folders a local skill the person loaded brought with it (ADR-140): a script there can be named by path. */
   readRoots?: readonly string[]
@@ -34,13 +37,6 @@ export type RunCommandResult =
       truncated: boolean
     }
   | { ok: false; reason: string }
-
-// Caps text at max UTF-8 bytes. A multibyte character cut at the edge becomes one replacement character.
-export function capText(text: string, max: number): { text: string; truncated: boolean } {
-  const buf = Buffer.from(text, 'utf8')
-  if (buf.length <= max) return { text, truncated: false }
-  return { text: buf.subarray(0, max).toString('utf8').replace(/�$/, ''), truncated: true }
-}
 
 // Arguments that name a path must resolve inside the project (or a loaded skill's own folder, ADR-140) and off
 // the secret deny list, as read_file requires. Flags are checked by their value (--opt=VALUE). Words that are not
@@ -70,17 +66,19 @@ export async function runCommandTool(input: RunCommandInput, opts: RunCommandOpt
   let timedOut = false
   if (opts.signal?.aborted) ctl.abort()
   else opts.signal?.addEventListener('abort', forward, { once: true })
+  const limit = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const timer = setTimeout(() => {
     timedOut = true
     ctl.abort()
-  }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  }, limit)
 
   try {
     const run = opts.run ?? runCommand
-    const r: RunResult = await run(input.argv, { root: opts.root, signal: ctl.signal, source: opts.source })
+    const r: RunResult = await run(input.argv, { root: opts.root, signal: ctl.signal, source: opts.source, allowEnv: opts.allowEnv })
     const cap = opts.maxOutputBytes ?? DEFAULT_OUTPUT_BYTES
-    const out = capText(r.stdout, cap)
-    const err = capText(timedOut ? (r.stderr ? `${r.stderr.replace(/\n?$/, "\n")}${TIMEOUT_NOTE}` : TIMEOUT_NOTE) : r.stderr, cap)
+    const out = headTail(r.stdout, cap, r.lost?.stdout)
+    const note = timeoutNote(Math.max(1, Math.round(limit / 1000)))
+    const err = headTail(timedOut ? (r.stderr ? `${r.stderr.replace(/\n?$/, "\n")}${note}` : note) : r.stderr, cap, r.lost?.stderr)
     return {
       ok: true,
       code: r.code,

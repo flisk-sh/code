@@ -14,6 +14,10 @@ const P = (...keys: string[]) => ({
   required: keys,
 })
 
+// The same with typed optional arguments.
+const O = (required: string[], more: Record<string, object>) => ({ ...P(...required), properties: { ...P(...required).properties, ...more } })
+const N = (description: string) => ({ type: 'integer', minimum: 1, description })
+
 // Class R is read-only (auto). Everything else is W; run_command is 'shell'.
 export const TOOLS: readonly ToolDef[] = [
   {
@@ -67,15 +71,14 @@ export const TOOLS: readonly ToolDef[] = [
     description: 'Run a JavaScript workflow script that fans out read-only agents with agent(prompt, {label}), parallel([thunks]), pipeline(items, ...stages), phase(title) and log(msg). The script is plain JavaScript (no import/export); it runs at most 100 agents, 5 at a time, for 10 minutes. Use for plans too big for one tool call, or when the order of work matters.',
     parameters: P('script'),
   },
-  { name: 'read_file', cls: 'read', description: 'Read a file under the project root.', parameters: P('path') },
+  { name: 'read_file', cls: 'read', description: 'Read a file under the project root. A long file comes in parts: go on from next_line.', parameters: O(['path'], { start_line: N('First line to read, from 1.'), lines: N('How many lines to read.') }) },
   { name: 'list_dir', cls: 'read', description: 'List a directory under the project root.', parameters: P('path') },
-  { name: 'search', cls: 'read', description: 'Search project files for a text pattern.', parameters: P('pattern') },
+  { name: 'search', cls: 'read', description: 'Search the files of the project line by line for plain text, or for a regular expression with regex: true. Files Git ignores are left out.', parameters: O(['pattern'], { path: { type: 'string', description: 'Only this folder or file.' }, regex: { type: 'boolean', description: 'The pattern is a JavaScript regular expression.' }, ignore_case: { type: 'boolean' } }) },
   { name: 'git_read', cls: 'read', description: 'Read-only git query (status, diff, log, show).', parameters: P('args') },
   { name: 'write_file', cls: 'write', description: 'Write a whole file under the project root.', parameters: P('path', 'content') },
   { name: 'edit_file', cls: 'write', description: 'Replace text in a file under the project root.', parameters: P('path', 'old', 'new') },
-  { name: 'run_command', cls: 'shell', description: 'Run an argv command in the project root.', parameters: P('argv') },
-  { name: 'git_write', cls: 'write', description: 'Git write (commit, branch, checkout).', parameters: P('args') },
-  { name: 'web_fetch', cls: 'write', description: 'Fetch a URL.', parameters: P('url') },
+  { name: 'run_command', cls: 'shell', description: 'Run an argv command in the project root. Use it for git commits too.', parameters: O(['argv'], { timeout_seconds: { ...N('How long it may run: 120 by default, at most 1800. The person sees it.'), maximum: 1800 } }) },
+  { name: 'web_fetch', cls: 'write', description: 'Fetch a URL. An HTML page comes back as its readable text. A long one comes in parts: go on from next_start.', parameters: O(['url'], { start: { type: 'integer', minimum: 0, description: 'The character to start from.' }, raw: { type: 'boolean', description: 'The source of the page instead of its text.' } }) },
   ...CONNECTOR_TOOLS,
 ]
 

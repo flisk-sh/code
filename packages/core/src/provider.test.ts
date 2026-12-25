@@ -47,7 +47,7 @@ test('keystore writes 0600, loads, rejects loose perms and bad format', () => {
 })
 test('sends redirect:error and a timeout signal; aborts a hung request', async () => {
   let init: any
-  const seen =(async (_u: any, i: any) => { init = i; return new Response('{"choices":[{"message":{}}]}', { status: 200 }) }) as unknown as typeof fetch
+  const seen =(async (_u: any, i: any) => { init = i; return new Response('{"choices":[{"message":{"content":"ok"}}]}', { status: 200 }) }) as unknown as typeof fetch
   await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: seen })
   expect(init.redirect).toBe('error')
   expect(init.signal).toBeInstanceOf(AbortSignal)
@@ -56,9 +56,9 @@ test('sends redirect:error and a timeout signal; aborts a hung request', async (
 })
 test('max_tokens has a floor of 1', async () => {
   const seen: any = {}
-  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: 0, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: 0, fetch: fake(200, { choices: [{ message: { content: 'ok' } }] }, seen) })
   expect(seen.body.max_tokens).toBe(1)
-  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: -5, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: -5, fetch: fake(200, { choices: [{ message: { content: 'ok' } }] }, seen) })
   expect(seen.body.max_tokens).toBe(1)
 })
 test('rejects tool calls when finish_reason is length, keeps text-only truncation', async () => {
@@ -68,10 +68,35 @@ test('rejects tool calls when finish_reason is length, keeps text-only truncatio
   expect(r.text).toBe('partial')
   expect(r.toolCalls).toEqual([])
 })
-test('rejects non-object tool args', async () => {
-  for (const a of ['[1,2]', '"str"', '3', 'null']) {
-    await expect(chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: fake(200, { choices: [{ message: { tool_calls: [{ id: '1', function: { name: 'a', arguments: a } }] } }] }) })).rejects.toThrow('not an object')
-  }
+test('tool args that are not a JSON object make a bad call, never an empty one', async () => {
+  const of = async (a: string) => (await chat({ ...base, fetch: fake(200, { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: '1', function: { name: 'a', arguments: a } }] } }] }) })).toolCalls[0]
+  for (const a of ['[1,2]', '"str"', '3', 'null', '{"path": "a.txt", "content": "unterminated']) expect(await of(a)).toEqual({ id: '1', name: 'a', args: {}, bad: true })
+  expect(await of('')).toEqual({ id: '1', name: 'a', args: {} }) // a tool without arguments
+})
+test('an empty or filtered reply is a failure with its own sentence', async () => {
+  const fail = async (choice: object) => explainInference(await chat({ ...base, fetch: fake(200, { choices: [choice] }) }).catch((e) => e))
+  expect(await fail({ finish_reason: 'stop', message: { content: '' } })).toContain('empty reply')
+  expect(await fail({ finish_reason: 'content_filter', message: { content: null } })).toContain('content filter')
+  expect(await chat({ ...base, fetch: fake(200, { choices: [{ finish_reason: 'content_filter', message: { content: 'half' } }] }) })).toMatchObject({ text: 'half', filtered: true })
+})
+test('the sentence follows the status and known error codes, never the body', async () => {
+  const says = async (status: number, body: unknown = {}) => explainInference(await chat({ ...base, fetch: fake(status, body) }).catch((e) => e))
+  expect(await says(402)).toContain('no credit left (402)')
+  expect(await says(413)).toContain('too large')
+  expect(await says(404)).toContain('does not know this model')
+  expect(await says(400, { error: { code: 'context_length_exceeded', message: 'SECRET 8192' } })).toMatch(/^This thread is longer than the model can read \(400\)/)
+  expect(await says(400, { error: { code: 'constructor', message: 'SECRET' } })).toBe('The model provider refused the request (400). Check the model name, or start a new task if the thread is long.')
+  expect(await says(200, { error: { type: 'insufficient_quota' } })).toContain('no credit left')
+  const s = sequence([429, { error: { code: 'insufficient_quota' } }])
+  expect(explainInference(await chat({ ...base, fetch: s.f }).catch((e) => e))).toContain('no credit left (429)')
+  expect(s.calls.n).toBe(1) // waiting does not bring credit
+})
+test('a request that timed out after it was sent is not sent again', async () => {
+  let n = 0
+  const hung = (async (_u: any, i: any) => (n++, new Promise((_, rej) => i.signal.addEventListener('abort', () => rej(new Error('aborted')))))) as unknown as typeof fetch
+  const e = await chat({ ...base, timeoutMs: 5, fetch: hung }).catch((err) => err)
+  expect(n).toBe(1)
+  expect(explainInference(e)).toContain('was not sent again')
 })
 test('a reply that omits its model is not reported as the requested model', async () => {
   const r = await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'flisk-wolf-chat', messages: [], fetch: fake(200, { choices: [{ message: { content: 'hi' } }] }) })
@@ -88,7 +113,7 @@ test('caps are 8192 and the default is 1024', async () => {
   expect(MAX_TOKENS_CAP).toBe(8192)
   expect(DEFAULT_MAX_TOKENS).toBe(1024)
   const seen: any = {}
-  await chat({ ...base, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  await chat({ ...base, fetch: fake(200, { choices: [{ message: { content: 'ok' } }] }, seen) })
   expect(seen.body.max_tokens).toBe(1024)
 })
 test('retries 429 and 5xx with jittered exponential backoff, then succeeds', async () => {

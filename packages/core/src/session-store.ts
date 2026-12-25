@@ -34,9 +34,9 @@ export function checkMessages(v: unknown): Message[] | null {
   const out: Message[] = []
   for (const item of v) {
     if (typeof item !== 'object' || item === null) return null
-    const { role, content, detail, call, spawn, parent, done, at, endedAt, batch, pinned, pics } = item as Record<string, unknown>
+    const { role, content, detail, call, spawn, parent, done, at, endedAt, batch, pinned, notice, pics } = item as Record<string, unknown>
     if (typeof role !== 'string' || !ROLES.has(role) || typeof content !== 'string') return null
-    out.push({ role: role as Message['role'], content, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof call === 'string' ? { call } : {}), ...(typeof spawn === 'string' ? { spawn } : {}), ...(typeof parent === 'string' ? { parent } : {}), ...(done === 'ok' || done === 'error' ? { done } : {}), ...(typeof at === 'number' ? { at } : {}), ...(typeof endedAt === 'number' ? { endedAt } : {}), ...(typeof batch === 'string' ? { batch } : {}), ...(pinned === true ? { pinned } : {}), ...(Array.isArray(pics) && pics.length ? { pics: picsOf(pics) } : {}) })
+    out.push({ role: role as Message['role'], content, ...(typeof detail === 'string' ? { detail } : {}), ...(notice === true ? { notice } : {}), ...(typeof call === 'string' ? { call } : {}), ...(typeof spawn === 'string' ? { spawn } : {}), ...(typeof parent === 'string' ? { parent } : {}), ...(done === 'ok' || done === 'error' ? { done } : {}), ...(typeof at === 'number' ? { at } : {}), ...(typeof endedAt === 'number' ? { endedAt } : {}), ...(typeof batch === 'string' ? { batch } : {}), ...(pinned === true ? { pinned } : {}), ...(Array.isArray(pics) && pics.length ? { pics: picsOf(pics) } : {}) })
   }
   return out
 }

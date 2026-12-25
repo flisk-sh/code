@@ -16,10 +16,11 @@ export const textOf = (c: Msg['content']): string => (typeof c === 'string' ? c 
 /** The character cost of a message for the token estimate: image parts are pixels, not text, so each counts as one. */
 export const textChars = (m: Msg): number => textOf(m.content).length
 export interface ToolSpec { name: string; description: string; parameters: object }
-export interface ToolCall { id: string; name: string; args: unknown }
+/** `bad`: the model's arguments could not be read. The call is answered with an error and never run or shown on a card. */
+export interface ToolCall { id: string; name: string; args: unknown; bad?: true }
 /** Tokens the provider reported for one call. Absent when it reported none: never estimated. */
 export interface Usage { input: number; output: number; cached?: number }
-export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean; usage?: Usage }
+export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean; filtered?: boolean; usage?: Usage }
 
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null)
 
@@ -53,17 +54,36 @@ const RATE_LIMIT_BACKOFF_MS = 1000
 
 export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol' | 'upstream'
 
+/** What exactly was wrong, when the status or a known error code says it. */
+export type InferenceReason = 'credit' | 'size' | 'context' | 'model' | 'key' | 'timeout' | 'empty' | 'filtered'
+
 // Messages never include the key or the response body (a body may echo the key).
 export class InferenceError extends Error {
   kind: InferenceErrorKind
   status?: number
-  constructor(kind: InferenceErrorKind, message: string, status?: number) {
+  reason?: InferenceReason
+  constructor(kind: InferenceErrorKind, message: string, status?: number, reason?: InferenceReason) {
     super(message)
     this.name = 'InferenceError'
     this.kind = kind
     this.status = status
+    this.reason = reason
   }
 }
+
+// The only words of a provider's error body that are used: its code, when it is one of these (ADR-174).
+const CODES: Record<string, InferenceReason> = {
+  context_length_exceeded: 'context', context_window_exceeded: 'context',
+  insufficient_quota: 'credit', quota_exceeded: 'credit', billing_hard_limit_reached: 'credit', billing_not_active: 'credit', insufficient_credits: 'credit',
+  model_not_found: 'model', model_not_available: 'model', invalid_model: 'model', model_decommissioned: 'model',
+  request_too_large: 'size', payload_too_large: 'size',
+  invalid_api_key: 'key', api_key_revoked: 'key',
+}
+const STATUS_REASON: Record<number, InferenceReason> = { 402: 'credit', 404: 'model', 413: 'size' }
+const codeIn = (body: any): InferenceReason | undefined => [body?.error?.code, body?.error?.type].map((c) => (typeof c === 'string' && Object.hasOwn(CODES, c) ? CODES[c] : undefined)).find(Boolean)
+
+/** The request did not fit the model: a shorter one may. */
+export const tooLong = (e: unknown): boolean => ['size', 'context'].includes((e as InferenceError | null)?.reason ?? '')
 
 export interface ChatOpts {
   baseUrl: string; key: string; model: string; messages: Msg[]; tools?: ToolSpec[]
@@ -78,8 +98,18 @@ export interface ChatOpts {
 }
 
 /** One sentence that names the cause of a failed model request. Never holds the key or the response body. */
-export function explainInference(e: { kind?: unknown; status?: unknown }): string {
+export function explainInference(e: { kind?: unknown; status?: unknown; reason?: unknown }): string {
   const s = typeof e.status === 'number' ? ` (${e.status})` : ''
+  switch (e.reason) {
+    case 'credit': return `The account behind this key has no credit left${s}. Check billing at the provider, or pick another model: this task moves to it.`
+    case 'size': return `The request was too large for the model provider${s}. Start a new task, or attach less.`
+    case 'context': return `This thread is longer than the model can read${s}. Start a new task, or pick a model with a larger context: this task moves to it.`
+    case 'model': return `The model provider does not know this model or address${s}. Pick another model, and this task moves to it, or check the base URL in Settings.`
+    case 'key': return `The model provider rejected the API key${s}. Check the key in Settings.`
+    case 'timeout': return 'The model did not finish its answer in time. The request was not sent again, because the provider may already have charged for it.'
+    case 'empty': return 'The model sent an empty reply. Send again, or pick another model.'
+    case 'filtered': return 'The provider blocked the reply with its content filter. Say it in other words, or pick another model.'
+  }
   switch (e.kind) {
     case 'auth': return `The model provider rejected the API key${s}. Check the key in Settings.`
     case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again, or pick another model: this task moves to it.`
@@ -95,12 +125,15 @@ export function explainInference(e: { kind?: unknown; status?: unknown }): strin
 const RETRYABLE = new Set<InferenceErrorKind>(['network', 'rate-limit', 'server'])
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-function statusError(status: number): InferenceError {
+async function statusError(res: Response): Promise<InferenceError> {
+  const { status } = res
   const msg = `inference ${status}`
-  if (status === 401 || status === 403) return new InferenceError('auth', msg, status)
-  if (status === 429) return new InferenceError('rate-limit', msg, status)
+  const reason = codeIn(await res.json().catch(() => undefined)) ?? STATUS_REASON[status]
+  if (status === 401 || status === 403) return new InferenceError('auth', msg, status, reason)
+  // No credit is not a rate limit: waiting does not help.
+  if (status === 429 && reason !== 'credit') return new InferenceError('rate-limit', msg, status)
   if (status >= 500) return new InferenceError('server', msg, status)
-  return new InferenceError('client', msg, status)
+  return new InferenceError('client', msg, status, reason)
 }
 
 /** Retry-After as milliseconds: delta-seconds or an HTTP date. Undefined when absent or past. Capped. */
@@ -156,20 +189,22 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
         signal: ctl.signal,
       })
       if (res.ok) return { ...sent, res }
+      err = await statusError(res)
       sent.disarm()
-      err = statusError(res.status)
       retryAfter = retryAfterMs(res.headers.get('retry-after'))
     } catch {
       sent.disarm()
       if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
-      err = new InferenceError('network', timedOut ? 'inference request timed out' : 'inference network error')
+      // It was sent and may be billed, so it is not sent again by itself.
+      if (timedOut) throw new InferenceError('network', 'inference request timed out', undefined, 'timeout')
+      err = new InferenceError('network', 'inference network error')
     }
     const limit = err.kind === 'rate-limit' ? Math.max(attempts, RATE_LIMIT_ATTEMPTS) : attempts
     if (n >= limit || !RETRYABLE.has(err.kind)) throw err
     const backoff = (err.kind === 'rate-limit' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS) * 2 ** (n - 1) * (0.5 + random() / 2)
     if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
     const wait = retryAfter === undefined ? backoff : Math.max(backoff, retryAfter)
-    if (err.kind === 'rate-limit') o.onWait?.(wait, err.kind)
+    o.onWait?.(wait, err.kind)
     await sleep(wait)
   }
 }
@@ -180,25 +215,31 @@ export async function chat(o: ChatOpts): Promise<Reply> {
   try {
     j = await sent.res.json()
   } catch {
-    if (sent.timedOut()) throw new InferenceError('network', 'inference request timed out')
+    if (sent.timedOut()) throw new InferenceError('network', 'inference request timed out', undefined, 'timeout')
     throw new InferenceError('protocol', 'inference reply not JSON')
   } finally {
     sent.disarm()
   }
   // A 200 can still carry an error object or no choice: that is a failure, never an empty answer.
-  if (j?.error) throw new InferenceError('upstream', 'inference reply carried an error')
+  if (j?.error) throw new InferenceError('upstream', 'inference reply carried an error', undefined, codeIn(j))
   if (!Array.isArray(j?.choices) || typeof j.choices[0] !== 'object' || j.choices[0] === null) throw new InferenceError('protocol', 'inference reply has no choices')
   const choice = j.choices[0]
   const m = choice.message ?? {}
   const toolCalls: ToolCall[] = (m.tool_calls ?? []).map((c: any) => {
-    let args: unknown = {}
-    try { args = JSON.parse(c.function?.arguments ?? '{}') } catch { args = {} }
-    if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new InferenceError('protocol', 'inference tool args not an object')
-    return { id: String(c.id ?? ''), name: String(c.function?.name ?? ''), args }
+    const call = { id: String(c.id ?? ''), name: String(c.function?.name ?? '') }
+    try {
+      const args: unknown = JSON.parse(c.function?.arguments || '{}')
+      if (args !== null && typeof args === 'object' && !Array.isArray(args)) return { ...call, args }
+    } catch { /* answered as a bad call below */ }
+    return { ...call, args: {}, bad: true as const }
   })
+  const text = typeof m.content === 'string' ? m.content : ''
+  const filtered = choice.finish_reason === 'content_filter'
+  if (filtered && (text.trim() === '' || toolCalls.length > 0)) throw new InferenceError('protocol', 'inference reply filtered', undefined, 'filtered')
   // A truncated reply may hold a half-written tool call: reject it, never run it (ADR-107).
   if (choice.finish_reason === 'length' && toolCalls.length > 0) throw Object.assign(new InferenceError('protocol', 'inference reply truncated; tool calls rejected'), { truncated: true })
-  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '', ...(choice.finish_reason === 'length' ? { cut: true } : {}), ...(parseUsage(j.usage) ? { usage: parseUsage(j.usage) } : {}) }
+  if (text.trim() === '' && toolCalls.length === 0 && choice.finish_reason !== 'length') throw new InferenceError('protocol', 'inference reply was empty', undefined, 'empty')
+  return { text, toolCalls, ...(filtered ? { filtered } : {}), model: typeof j.model === 'string' ? j.model : '', ...(choice.finish_reason === 'length' ? { cut: true } : {}), ...(parseUsage(j.usage) ? { usage: parseUsage(j.usage) } : {}) }
 }
 
 // Streams text deltas from server-sent events. Tool calls are not streamed; use chat() when tools are needed.

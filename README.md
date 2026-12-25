@@ -254,7 +254,7 @@ Run the launcher from your project. flisk-code listens on a free loopback port a
 
 The composer has two modes. The default is **Co-pilot**. Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`.
 
-| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`) | Shell (`run_command`) |
+| Mode | Reads | Writes (`write_file`, `edit_file`) | Shell (`run_command`) |
 | --- | --- | --- | --- |
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |

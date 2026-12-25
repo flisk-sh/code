@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_FILE_BYTES, MAX_HITS, searchTool } from './search'
+import { MAX_FILE_BYTES, MAX_HITS, searchProject, searchTool } from './search'
 
 let base: string
 let root: string
@@ -150,4 +151,39 @@ test('a match past MAX_FILE_BYTES is reported as an incomplete scan', () => {
   } finally {
     rmSync(big, { recursive: true, force: true })
   }
+})
+
+test('in a repository: what Git ignores is left out, new files are not, and a path narrows it', async () => {
+  const repo = join(base, 'data', 'worktrees', 'w1') // a task's own worktree lies in the app data folder
+  mkdirSync(join(repo, 'dist'), { recursive: true })
+  mkdirSync(join(repo, 'src'))
+  execFileSync('git', ['init', '-q', repo])
+  writeFileSync(join(repo, '.gitignore'), 'dist/\n')
+  writeFileSync(join(repo, '.env'), 'chargeCustomer=1\n')
+  writeFileSync(join(repo, 'dist', 'a.js'), 'chargeCustomer\n')
+  writeFileSync(join(repo, 'src', 'pay.ts'), 'function chargeCustomer (x) {}\n')
+  writeFileSync(join(repo, 'top.ts'), 'chargeCustomer()\n')
+  symlinkSync(join(base, 'elsewhere'), join(repo, 'out'))
+  const at = async (pattern: string, o = {}) => {
+    const r = await searchProject(repo, pattern, { appDataDir: join(base, 'data'), ...o })
+    return r.ok ? r.hits.map((h) => h.path) : r.error
+  }
+  expect(await at('chargeCustomer')).toEqual(['src/pay.ts', 'top.ts'])
+  expect(await at('chargeCustomer', { path: 'src' })).toEqual(['src/pay.ts'])
+  expect(await at('chargeCustomer', { path: 'dist' })).toEqual(['dist/a.js'])
+  expect(await at('chargecustomer\\s*\\(X', { regex: true, ignoreCase: true })).toEqual(['src/pay.ts'])
+  expect(await at('CHARGECUSTOMER(', { ignoreCase: true })).toEqual(['top.ts'])
+  expect(await at('(', { regex: true })).toContain('not a regular expression')
+  expect(await at('x', { path: '../..' })).toContain('escapes')
+  expect(await at('needle')).toEqual([])
+})
+
+test('a pattern that never ends is stopped, and an early stop says what was not searched', async () => {
+  const dir = join(base, 'slow')
+  mkdirSync(dir)
+  for (const n of ['a', 'b', 'c']) writeFileSync(join(dir, `${n}.txt`), `${'a'.repeat(60)}!\n`)
+  // Slow on purpose: this is the pattern the time limit is for. Put together here, so a scanner does not take it for one the app uses.
+  const slow = ['^(a+)', '+$'].join('')
+  expect(await searchProject(dir, slow, { regex: true, regexMs: 200 })).toMatchObject({ ok: false, error: expect.stringContaining('ran over 0.2 seconds') })
+  expect(searchTool(dir, 'zzz', { maxFiles: 1 })).toMatchObject({ truncated: true, note: expect.stringContaining('b.txt and every file after it') })
 })

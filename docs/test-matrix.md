@@ -63,6 +63,11 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | One click on an option of a single chat question sends it as your message; with several, "Send answer" sends one message | `[ ]` |
 | The chat card is gone once you send any message, and while the task runs a turn | `[ ]` |
 | A Factory planning task never shows a "Question" card from its plan block | `[ ]` |
+| On a plan card, Ask for changes with a text gives a new card that shows what changed; Do not start stops the run | `[ ]` |
+| Pause while a plan waits, then Resume: the card is back | `[ ]` |
+| An item that needs you can be dropped (the text names what falls with it) or done again on a new pull request | `[ ]` |
+| A goal proposed by another program shows in full above the box in every mode, with Plan it and Dismiss | `[ ]` |
+| After a run ends its worktrees are gone from `git worktree list`, and kept branches are named in the Progress list | `[ ]` |
 
 ## Terminal, any model
 

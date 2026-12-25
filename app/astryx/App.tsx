@@ -1664,6 +1664,10 @@ function ProfilePanel({ status, setStatus }) {
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={3}>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
@@ -1730,7 +1734,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
       {/* The dialog is at most 75% of the window high and clips what is longer: the panel scrolls under the header (90px with the padding). */}
-      <HStack gap={0} style={{ minHeight: 'min(420px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
+      <HStack gap={0} style={{ height: 'min(520px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
         <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'clip', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Profile" isHeaderHidden>

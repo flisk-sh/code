@@ -451,7 +451,10 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-term-actions .s20-command-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 /* Usage page (ADR-145) */
-.fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.fl-usage-table th:not(:first-child), .fl-usage-table td:not(:first-child) { width: 16%; white-space: nowrap; }
+.fl-usage-table td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-usage-table td[colspan] { width: auto; white-space: normal; }
 .fl-usage-table th, .fl-usage-table td { text-align: right; padding: 4px 8px; }
 .fl-usage-table th:first-child, .fl-usage-table td:first-child { text-align: left; padding-left: 0; }
 .fl-usage-table th { font-weight: 500; opacity: 0.7; }
@@ -616,3 +619,7 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 @container (max-width: 250px) { .fl-native nav[aria-label="Side navigation"] [aria-label="Search tasks"], .fl-native nav[aria-label="Side navigation"] input[placeholder="Search tasks"] { display: none; } }
 
 .fl-wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-overflow: clip; }
+
+/* Form dialogs: the title lines up with the fields below it (the header had its own 16px on top of the dialog's). */
+.astryx-dialog .astryx-layout-header > div { padding-inline: 0; }
+.fl-dialog-body { padding-top: 12px; }

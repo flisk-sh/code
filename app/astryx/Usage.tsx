@@ -104,7 +104,7 @@ function Account({ acct, limit, onRemoved }) {
           <tbody>
             {acct.rows.map((r) => (
               <tr key={r.model}>
-                <td>{r.model}</td>
+                <td title={r.model}>{r.model}</td>
                 {cells(r).map((c, i) => <td key={i}>{c}</td>)}
               </tr>
             ))}

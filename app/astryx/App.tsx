@@ -1480,13 +1480,20 @@ function ProfilePanel({ status, setStatus }) {
   const [preNote, setPreNote] = useState('')
   const text = pre ?? status?.prePrompt ?? ''
   // The token ceilings of a task (ADR-166), shown and typed in millions.
+  // Saved on Enter or on leaving the field, never while typing: the "1" of "100" would stop a running task.
   const [draft, setDraft] = useState({})
-  const saveCeiling = async (key, value) => {
-    setDraft((d) => ({ ...d, [key]: value }))
+  const [ceilingNote, setCeilingNote] = useState({})
+  const saveCeiling = async (key) => {
+    const value = draft[key]
+    if (value === undefined) return
+    const say = (note) => setCeilingNote((n) => ({ ...n, [key]: note }))
     const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
-    if (!Number.isSafeInteger(tokens) || tokens < 0) return
+    if (!Number.isSafeInteger(tokens) || tokens < 0) return say('Not saved. Type a number, like 25 or 0.5.')
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
-    if (r?.ok) setStatus((s) => ({ ...s, [key]: tokens }))
+    if (!r?.ok) return say('Not saved. Try again.')
+    setStatus((s) => ({ ...s, [key]: tokens }))
+    setDraft((d) => (d[key] === value ? { ...d, [key]: undefined } : d))
+    say('Saved')
   }
   const autoStart = status?.factoryAutoStart !== false
   const changeAutoStart = async (value) => {
@@ -1573,7 +1580,10 @@ function ProfilePanel({ status, setStatus }) {
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
-            <TextInput key={key} label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => saveCeiling(key, v)} />
+            <VStack key={key} gap={1} onBlur={() => saveCeiling(key)}>
+              <TextInput label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => { setDraft((d) => ({ ...d, [key]: v })); setCeilingNote((n) => ({ ...n, [key]: '' })) }} onEnter={() => saveCeiling(key)} />
+              {ceilingNote[key] && <Text type="supporting" color="secondary">{ceilingNote[key]}</Text>}
+            </VStack>
           ))}
         </VStack>
       </Card>

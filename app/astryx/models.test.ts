@@ -9,7 +9,7 @@ import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
 import { FIND_ROOTS, matchOffsets, taskMatches } from './match'
 import { chipMode, openUrls, planText, stateLabel, unwatched } from './watches'
-import { buildRows, companyOf, liveMessage, modelCommand, modelOption, providerFor, searchRows, settingsModelOptions, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
+import { buildRows, companyOf, listProblem, liveMessage, modelCommand, modelOption, providerFor, searchRows, settingsModelOptions, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
   { id: 'flisk', label: 'Flisk inference' },
@@ -533,6 +533,17 @@ test('settings scroll under their header, a provider with no model does not take
   expect(app).toContain("padding: 16, overflowY: 'auto' }}>\n          <Heading level={2}>{panel")
   expect(app).toContain('...(ready ? { active: tab } : {})')
   expect(app).toContain('onPress: () => { setPage(null); openPanel(id) }')
+})
+
+test('a missing model list says why, and a sign-in asks before it replaces a pasted key', async () => {
+  expect(listProblem('nexus', 401)).toContain('refused the saved key')
+  expect(listProblem('nexus', 402)).toContain('billing')
+  expect(listProblem('nexus', 404)).toContain('base URL')
+  expect(listProblem('nexus', 500)).not.toContain('key')
+  expect(listProblem('nexus')).toContain('Could not reach')
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app).toContain('!current.hasKey || current.signedIn ? signIn() : confirm.show(')
+  expect(app).toContain('onClick={askSignIn}')
 })
 
 test('sidebar closed keeps the title clear of the switcher', async () => {

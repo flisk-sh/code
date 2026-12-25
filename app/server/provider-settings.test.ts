@@ -254,6 +254,10 @@ describe('listModels', () => {
     const models = await listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)
     expect(models).toEqual(['kimi-k3', 'glm-5p3'])
   })
+  test('a refusal carries the status, so the page can say why', async () => {
+    const fakeFetch = (async () => new Response('{}', { status: 402 })) as unknown as typeof fetch
+    await expect(listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)).rejects.toMatchObject({ status: 402 })
+  })
 })
 
 test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-166)', () => {

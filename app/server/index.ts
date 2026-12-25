@@ -445,7 +445,7 @@ export function start(port = 0, deps: Deps = {}) {
             return json({ models: await listModels(settings.providers[preset.id].baseUrl, key, deps.fetch) })
           } catch (e) {
             console.error('[models] failed for', preset.id, e)
-            return json({ error: redact((e as Error).message, key) }, 502)
+            return json({ error: redact((e as Error).message, key), status: (e as { status?: number }).status }, 502)
           }
         }
         if (pathname === '/api/chat' && req.method === 'POST') {

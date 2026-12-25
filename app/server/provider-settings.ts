@@ -185,7 +185,7 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
   })
-  if (!res.ok) throw new Error(`provider answered ${res.status}`)
+  if (!res.ok) throw Object.assign(new Error(`provider answered ${res.status}`), { status: res.status })
   const body = (await res.json()) as { data?: Array<{ id?: unknown; supports_chat?: unknown; type?: unknown }> }
   return (body.data ?? []).filter(isChatModel).map((m) => String(m.id)).slice(0, 500)
 }

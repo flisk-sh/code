@@ -119,7 +119,7 @@ import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
-import { liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
+import { listProblem, liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
 import { composerKey, followUps, withSuggestion } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
@@ -1402,6 +1402,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     setLogin(r.body)
     window.open(r.body.url, '_blank', 'noopener')
   }
+  // A key that was pasted cannot be read back, so the person says yes before a sign-in takes its place.
+  const askSignIn = () => (!current.hasKey || current.signedIn ? signIn() : confirm.show({
+    title: 'Replace the saved key?',
+    description: 'When you finish signing in, the key from your Flisk account takes the place of the saved one. Flisk Code cannot bring the old key back.',
+    actionLabel: 'Sign in',
+    onAction: () => { confirm.hide(); void signIn() },
+  }))
   const stopSignIn = () => {
     setLogin(null)
     call(keyFetch, '/api/flisk-login', { method: 'DELETE' }).catch(() => {})
@@ -1441,7 +1448,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       .catch(() => null)
       .then((r) => {
         const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
-        setListFailed((f) => ({ ...f, [tab]: !list }))
+        setListFailed((f) => ({ ...f, [tab]: list ? '' : listProblem(tab, r?.body?.status) }))
         if (list && flisk) setCatalog(list)
         else if (list) setModels((m) => ({ ...m, [tab]: list }))
         setLoadingModels((now) => (now === tab ? '' : now))
@@ -1526,7 +1533,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
                 <Text type="label" weight="semibold">Flisk account</Text>
                 <Text type="supporting" color="secondary">{login ? 'Tick "Flisk AI" on the page in your browser, then press Allow.' : current.signedIn ? 'Signed in.' : 'Free. No key to copy.'}</Text>
               </VStack>
-              {login ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={signIn} />}
+              {login ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askSignIn} />}
             </HStack>
             {login && <Text role="status">The page must show the code <strong>{login.code}</strong>. <a href={login.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
             <Divider />
@@ -1555,7 +1562,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </HStack>
         </VStack>
       </Card>
-      {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
+      {listFailed[tab] && loadingModels !== tab && <Text color="secondary">{listFailed[tab]}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
         {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={askRemoveKey} />}

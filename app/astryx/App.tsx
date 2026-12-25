@@ -1834,7 +1834,7 @@ export function App() {
 
   return (
     <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
-      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
+      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Announcer agent={agent} />

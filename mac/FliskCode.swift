@@ -368,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     host.addSubview(pill, positioned: .above, relativeTo: web)
     NSLayoutConstraint.activate([pill.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: switcherX), pill.topAnchor.constraint(equalTo: host.topAnchor, constant: 12)])
     switcher = pill
+    fitSwitcher(sidebarRight: 0)  // icons only until the page says how much room there is
   }
 
   /// The page reports where the sidebar ends. If the pill does not fit before it: shortcut hints go first, then labels (icons only).

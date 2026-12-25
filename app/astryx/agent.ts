@@ -33,8 +33,10 @@ if (nativeSidebar) {
   document.documentElement.classList.add('fl-native')
   let sent = -1
   let queued = false
+  let late: ReturnType<typeof setTimeout> | undefined
   const report = () => {
     queued = false
+    clearTimeout(late)
     const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
@@ -42,14 +44,22 @@ if (nativeSidebar) {
     document.documentElement.classList.toggle('fl-native-tight', sidebarTight(right))
     if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
   }
-  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(report) } }
+  // WebKit runs no animation frame while the window is behind another one, so a timer reports there.
+  const soon = () => {
+    if (queued) return
+    queued = true
+    requestAnimationFrame(() => { if (queued) report() })
+    late = setTimeout(report, 200)
+  }
   const resizes = new ResizeObserver(soon)
   resizes.observe(document.documentElement)
   // A resize or a toggle moves the sidebar without moving the page: watch its own box and the page's markup.
   new MutationObserver(() => {
     const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
     if (side) resizes.observe(side)
-    soon()
+    // The sidebar's first appearance is reported before it is painted, so the title never starts under the switch.
+    if (side && sent <= 0) report()
+    else soon()
   }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-collapsed', 'aria-expanded'] })
   window.addEventListener('resize', soon)
   window.addEventListener('load', soon)

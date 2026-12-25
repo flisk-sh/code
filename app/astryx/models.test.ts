@@ -533,6 +533,9 @@ test('sidebar closed keeps the title clear of the switcher', async () => {
   // the page is marked only when the native sidebar handler exists
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
   expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
+  // behind another window no animation frame runs: a timer reports too, and the app starts with icons only
+  expect(page).toContain('late = setTimeout(report, 200)')
+  expect(await read('../../mac/FliskCode.swift')).toMatch(/switcher = pill\n\s*fitSwitcher\(sidebarRight: 0\)/)
   // closed: the title starts after x 247
   // open but narrow: the title moves past the switcher, and a wide sidebar changes nothing
   expect([48, 227, 254, 255, 400].map(sidebarTight)).toEqual([false, true, true, false, false])

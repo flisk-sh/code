@@ -17,7 +17,7 @@ import { agentState, attention, duration, endedOf, commandFailure, groupLine, ma
 
 const SHORT = 8
 const link = (label, onClick, key) => <Button key={key} label={label} variant="ghost" size="sm" onClick={onClick} />
-// Small icon + label button: the command's own actions (Copy, Run in terminal tab, Paste into terminal).
+// Small icon + label button: the command's own actions (Copy, Show in terminal tab, Paste into terminal).
 const s20Action = (label, icon, onClick) => <Button key={label} label={label} variant="ghost" size="sm" className="s20-command-btn" icon={<Icon icon={icon} size="sm" />} onClick={onClick}>{label}</Button>
 const Line = ({ verb, text, call }) => (
   <span className="fl-line">
@@ -118,7 +118,7 @@ function Box({ call, live, folder, onOpen, onPaste, diffOf }) {
     return (
       <Terminal command={call.target} about={call.about} output={call.data} folder={folder} state={call.running ? (live ? 'Running' : 'No result') : endedOf(call.data) === 'timed-out' ? 'Timed out' : endedOf(call.data) === 'interrupted' ? 'Interrupted' : call.status === 'error' ? 'Failed' : 'Done'}>
         {s20Action(isCopied ? 'Copied' : 'Copy', isCopied ? CheckIcon : ClipboardDocumentIcon, () => copy(call.target))}
-        {onPaste && s20Action('Run in terminal tab', CommandLineIcon, () => onOpen('terminal', call.key))}
+        {onPaste && s20Action('Show in terminal tab', CommandLineIcon, () => onOpen('terminal', call.key))}
         {onPaste && pasteable(call.target) && s20Action('Paste into terminal', CommandLineIcon, () => onPaste(call.target))}
       </Terminal>
     )

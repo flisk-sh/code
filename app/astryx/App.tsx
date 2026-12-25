@@ -1114,7 +1114,7 @@ function FilesView({ agent, pick, setPick, filter, setFilter }) {
   )
 }
 
-// `focus` is the command "Open in Terminal" was pressed on: scroll to it and mark it.
+// `focus` is the command "Show in terminal tab" was pressed on: scroll to it and mark it.
 function TerminalView({ agent, focus, onReveal }) {
   const [tab, setTab] = useState('terminal')
   const marked = useRef(null)

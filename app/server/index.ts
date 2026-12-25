@@ -203,6 +203,7 @@ export function start(port = 0, deps: Deps = {}) {
     chatFor,
     prePrompt: () => prePromptOf(settings),
     ceilings: () => tokenCeilings(settings),
+    allowEnv: () => settings.allowEnv ?? [],
     tokenBudget: (pin) => {
       const id = pin?.provider ?? settings.active
       const p = settings.providers[id]
@@ -404,7 +405,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { try { return loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -447,7 +448,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true, ...(preset.id === 'flisk' && !(await fliskLogin.signOut()) ? { stillConnected: true } : {}) })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

@@ -1634,6 +1634,17 @@ function ProfilePanel({ status, setStatus }) {
     setStatus((s) => ({ ...s, defaultMode: value }))
     setDefaultNote('Saved. New tasks start on it after the app is opened again.')
   }
+  const [envNames, setEnvNames] = useState(null)
+  const [envNote, setEnvNote] = useState('')
+  const saveEnv = async () => {
+    if (envNames === null) return
+    const allowEnv = envNames.split(/[\s,]+/).filter(Boolean)
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ allowEnv }) }).catch(() => null)
+    if (!r?.ok) return setEnvNote(r?.body?.error ? `Not saved: ${r.body.error}.` : 'Not saved. Try again.')
+    setStatus((s) => ({ ...s, allowEnv }))
+    setEnvNames(null)
+    setEnvNote('Saved')
+  }
   const savePre = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ prePrompt: value }) }).catch(() => null)
     if (!r?.ok) return setPreNote('Not saved')
@@ -1702,6 +1713,12 @@ function ProfilePanel({ status, setStatus }) {
               {ceilingNote[key] && <Text type="supporting" color="secondary">{ceilingNote[key]}</Text>}
             </VStack>
           ))}
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={1} onBlur={saveEnv}>
+          <TextInput label="More variables for commands" description="Names only, like NODE_ENV. Commands already get PATH, HOME, proxy and certificate variables, JAVA_HOME and CI. A name that looks like a secret is refused." value={envNames ?? (status?.allowEnv ?? []).join(' ')} isDisabled={!status} onChange={(v) => { setEnvNames(v); setEnvNote('') }} onEnter={saveEnv} />
+          {envNote && <Text type="supporting" color="secondary">{envNote}</Text>}
         </VStack>
       </Card>
       <Card variant="muted" padding={3}>

@@ -69,9 +69,14 @@ test('new_string is inserted literally, so $& and $1 are not expanded', () => {
   expect(read('lit.txt')).toBe('$& $1 $$')
 })
 
-test('multi-line and CRLF text must match exactly', () => {
+test('a file with Windows line ends is matched with plain ones and keeps its own', () => {
+  put('win.txt', 'class A {\r\n  int x = 1;\r\n}\r\n')
+  expect(editFile(ctx, { key: 'e6:w1', path: 'win.txt', old_string: '{\n  int x = 1;', new_string: '{\n  int x = 1;\n  int y = 2;' }).ok).toBe(true)
+  expect(read('win.txt')).toBe('class A {\r\n  int x = 1;\r\n  int y = 2;\r\n}\r\n')
+  put('mixed.txt', 'a\r\nb\nc\n')
+  expect(editFile(ctx, { key: 'e6:m1', path: 'mixed.txt', old_string: 'b\nc', new_string: 'b\nd' }).ok).toBe(true)
+  expect(read('mixed.txt')).toBe('a\r\nb\nd\n')
   put('crlf.txt', 'one\r\ntwo\r\n')
-  expect(editFile(ctx, { key: 'e6:c1', path: 'crlf.txt', old_string: 'one\ntwo', new_string: 'x' }).ok).toBe(false)
   const res = editFile(ctx, { key: 'e6:c2', path: 'crlf.txt', old_string: 'one\r\ntwo', new_string: 'uno\r\ntwo' })
   expect(res.ok).toBe(true)
   expect(read('crlf.txt')).toBe('uno\r\ntwo\r\n')

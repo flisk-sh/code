@@ -248,6 +248,9 @@ test('matchOffsets finds every match, ignoring case, without overlap', () => {
   expect(matchOffsets('Foo foo FOO', 'foo')).toEqual([0, 4, 8])
   expect(matchOffsets('aaaa', 'aa')).toEqual([0, 2])
   expect(matchOffsets('abc', '')).toEqual([])
+  // İ is two units in lower case: an offset past the end of the text threw and took the whole page down.
+  expect(matchOffsets('İİ abc istanbul İstanbul', 'abc')).toEqual([3])
+  expect(matchOffsets('istanbul İstanbul', 'İstanbul')).toEqual([0, 9])
 })
 test('liveMessage: errors and waiting approvals are urgent, a running turn is polite', () => {
   expect(liveMessage({ running: true, title: 'Fix' })).toEqual({ text: 'Working on Fix', urgent: false })

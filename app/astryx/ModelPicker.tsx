@@ -150,6 +150,13 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
     />
   )
 
+  // The palette highlights nothing after typing, so Enter would do nothing: it takes the first match.
+  const takeFirst = (e) => {
+    const box = search.current
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.target !== box || !box.value.trim() || box.getAttribute('aria-activedescendant')) return
+    e.preventDefault()
+    e.currentTarget.querySelector('[role="option"]')?.click()
+  }
   const pick = (id) => { setRail(id); search.current?.focus() }
   const railButton = (id, name, mark) => (
     <button key={id} type="button" aria-pressed={rail === id} title={name} onClick={() => pick(id)}>{mark}<span className="fl-mp-rail-name">{name}</span></button>
@@ -160,7 +167,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
       label="Choose model" placement="above" alignment="end" padding={0} hasCloseButton={false} isOpen={isOpen} onOpenChange={setOpen} hasAutoFocus={false}
       width="min(468px, calc(100vw - 24px))"
       content={!isOpen ? null : (
-        <div className="fl-mp-split">
+        <div className="fl-mp-split" onKeyDownCapture={takeFirst}>
           <div className="fl-mp-rail" role="group" aria-label="Providers">
             {railButton('all', 'All', <span className="fl-mark"><Squares2X2Icon width="16" height="16" /></span>)}
             {rails.map((r) => railButton(r.provider, r.providerName, <Mark company={r.kind === 'local' ? r.company : companyOf('', r.provider)} kind={r.kind} />))}

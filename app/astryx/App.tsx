@@ -1380,6 +1380,10 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [tab, setTab] = useState(providers.find((p) => p.id === status?.active)?.id ?? providers[0]?.id ?? 'flisk')
   const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
+  // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
+  const [sameAccount, setSameAccount] = useState(false)
+  // Not window.confirm: the Mac app's web view shows none and answers no.
+  const confirm = useImperativeAlertDialog()
   const [models, setModels] = useState({})
   const [catalog, setCatalog] = useState(null)
   const [loadingModels, setLoadingModels] = useState('') // the provider whose list is on its way
@@ -1392,6 +1396,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   useEffect(() => {
     setKeyValue('')
+    setSameAccount(false)
     setMessage('')
     const flisk = tab === 'flisk'
     if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
@@ -1413,9 +1418,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     setMessage('')
     try {
       if (keyValue.trim() !== '') {
-        // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
-        const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
-        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
+        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount: !!current?.hasKey && sameAccount }) })
         if (!r?.ok) { setMessage(r?.status === 400 ? 'That does not look like a valid key. Check for missing or extra characters.' : 'Could not save the key. Try again.'); return }
         setKeyValue('')
         // The key is in even when the settings below are refused.
@@ -1434,8 +1437,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
+  const askRemoveKey = () => confirm.show({
+    title: `Remove the saved ${current.label} key?`,
+    description: 'Tasks already running on it will stop being able to call it.',
+    actionLabel: 'Remove',
+    onAction: () => { confirm.hide(); void removeKey() },
+  })
   const removeKey = async () => {
-    if (!window.confirm(`Remove the saved ${current.label} key? Tasks already running on it will stop being able to call it.`)) return
     const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
     setModels((m) => ({ ...m, [tab]: undefined }))
@@ -1474,6 +1482,15 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
           </HStack>
+          {current?.hasKey && keyValue.trim() !== '' && (
+            <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+              <VStack gap={0}>
+                <Text type="label" weight="semibold">Same account</Text>
+                <Text type="supporting" color="secondary">On keeps its token usage together. Off counts the new key as a different account.</Text>
+              </VStack>
+              <Switch label="Same account" isLabelHidden value={sameAccount} onChange={setSameAccount} />
+            </HStack>
+          )}
           </>}
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
@@ -1485,10 +1502,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
-        {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={removeKey} />}
+        {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={askRemoveKey} />}
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>
+      {confirm.element}
     </VStack>
   )
 }
@@ -1590,10 +1608,10 @@ function ProfilePanel({ status, setStatus }) {
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
+          <Switch label="Update itself" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>

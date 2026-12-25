@@ -4,6 +4,7 @@
 // Claude Code itself reported them, with the time it did.
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
+import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Card } from '@astryxdesign/core/Card'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
@@ -70,6 +71,15 @@ function Limit({ name, w }) {
 }
 
 function Account({ acct, limit, onRemoved }) {
+  // Not window.confirm or alert: the Mac app's web view shows neither.
+  const confirm = useImperativeAlertDialog()
+  const [failed, setFailed] = useState('')
+  const remove = async () => {
+    confirm.hide()
+    const r = await fetchImpl(`/api/usage/account?id=${encodeURIComponent(acct.id)}`, { method: 'DELETE' }).catch(() => null)
+    setFailed(r?.ok ? '' : (await r?.json().catch(() => null))?.error ?? 'Could not remove it.')
+    onRemoved()
+  }
   const sum = acct.rows.reduce((s, r) => ({ ...s, input: s.input + r.input, output: s.output + r.output }), { input: 0, output: 0 })
   // An account whose every call reported nothing shows that, not a misleading "0 in / 0 out".
   const none = acct.rows.length > 0 && acct.rows.every((r) => r.turns > 0 && r.unreported === r.turns)
@@ -83,14 +93,11 @@ function Account({ acct, limit, onRemoved }) {
           </VStack>
           <HStack gap={2} vAlign="center">
             <Text color="secondary">{none ? 'not reported' : acct.rows.length === 0 ? 'no tokens in this period' : `${fmtTokens(sum.input)} in / ${fmtTokens(sum.output)} out`}</Text>
-            {acct.id.startsWith('key-') && !DEMO && <Button label="Remove" variant="ghost" onClick={async () => {
-              if (!window.confirm(`Remove ${acct.label} and its usage history? This cannot be undone.`)) return
-              const r = await fetchImpl(`/api/usage/account?id=${encodeURIComponent(acct.id)}`, { method: 'DELETE' }).catch(() => null)
-              if (!r?.ok) window.alert((await r?.json().catch(() => null))?.error ?? 'Could not remove it.')
-              onRemoved()
-            }} />}
+            {acct.id.startsWith('key-') && !DEMO && <Button label="Remove" variant="ghost" onClick={() => confirm.show({ title: `Remove ${acct.label} and its usage history?`, description: 'This cannot be undone.', actionLabel: 'Remove', onAction: remove })} />}
           </HStack>
         </HStack>
+        {failed && <Banner status="error" title={failed} />}
+        {confirm.element}
         {acct.rows.length > 0 && <table className="fl-usage-table">
           <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Turns</th></tr></thead>
           <tbody>

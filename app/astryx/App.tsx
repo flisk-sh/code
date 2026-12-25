@@ -138,7 +138,7 @@ import { agentState, attention, localLink, matchPath, langOf, plural, ranCommand
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WorkLine, WorkSay } from './Live'
-import { topbarItems } from './topbar'
+import { branchLabel, folderLabel, topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
 import { Actions, BranchGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
@@ -1202,7 +1202,7 @@ function EnvironmentPopover({ agent }) {
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
     ...(agent.active?.worktree ? [{ icon: FolderIcon, label: `Worktree: ${agent.active.worktree.name}` }] : []),
-    { icon: BranchGlyph, label: agent.active?.worktree ? agent.active.worktree.branch : agent.active?.madeBranch ? agent.active.madeBranch : agent.branch ? `checkout: ${agent.branch}` : 'No branch' },
+    { icon: BranchGlyph, label: branchLabel(agent) ?? 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
@@ -1909,7 +1909,7 @@ export function App() {
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: agent.active?.worktree?.name ?? (agent.demo ? 'gomoku-ai' : agent.status.project), branch: agent.active?.worktree?.branch ?? agent.branch }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
           endContent={

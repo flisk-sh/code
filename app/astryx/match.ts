@@ -1,8 +1,11 @@
+// Lower case at the same length, so an offset in it is an offset in the text. Only İ grows (to two) in toLowerCase.
+const fold = (s: string) => s.replaceAll('İ', 'i').toLowerCase()
+
 // Where `q` starts in `text`, ignoring case; matches do not overlap.
 export function matchOffsets(text: string, q: string): number[] {
   const out: number[] = []
-  const hay = text.toLowerCase()
-  const needle = q.toLowerCase()
+  const hay = fold(text)
+  const needle = fold(q)
   if (!needle) return out
   for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) out.push(i)
   return out
@@ -15,15 +18,14 @@ export const FIND_ROOTS = '[data-call], .fl-changes'
 // a closed file) is skipped: a match nobody can see would count and scroll to nothing.
 export function findRanges(root: Node, q: string): Range[] {
   const out: Range[] = []
-  const needle = q.toLowerCase()
-  if (!needle) return out
+  if (!q) return out
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (n.parentElement?.checkVisibility?.() === false) continue
-    for (const i of matchOffsets(n.nodeValue ?? '', needle)) {
+    for (const i of matchOffsets(n.nodeValue ?? '', q)) {
       const r = new Range()
       r.setStart(n, i)
-      r.setEnd(n, i + needle.length)
+      r.setEnd(n, i + q.length)
       out.push(r)
     }
   }

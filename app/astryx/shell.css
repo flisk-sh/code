@@ -511,8 +511,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .wt-chip.is-gone, .wt-branch.is-gone { cursor: default; opacity: 0.7; }
 .wt-branch { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chips shrink (with an ellipsis, full text in the tooltip) before the branch is folded into the ... menu. */
-.fl-topleft > .wt-chip, .fl-topleft > .wt-branch { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
-.fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .wt-branch .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-topleft > .wt-chip, .fl-topleft > .s20-branch-chip { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
+.fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .s20-branch-chip .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The project's own name is short and says where you are: the long title gives way to it, not the other way round. */
 .fl-topleft > .astryx-badge { flex: none; max-width: 160px; }
 .wt-workin { white-space: nowrap; }

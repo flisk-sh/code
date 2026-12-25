@@ -476,6 +476,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 
 /* The native approval card sits over the bottom of the thread: this gap lets the last rows scroll above it. */
 .s20-approval-room { height: calc(var(--fl-approval-room, 340px) + 16px); flex: none; }
+/* The card has a fixed place above the message box: a long draft scrolls inside two lines so it never grows under the card. */
+body:has(.s20-approval-room) .astryx-chat-composer [aria-label="Message input"] { max-height: 44px !important; }
 /* Waiting row: the title and hint wrap on their own lines; the raw command sits in its own scrolling mono block below. */
 .s20-waiting { flex: none; min-width: 0; position: relative; }
 .s20-waiting-row { flex: none; }

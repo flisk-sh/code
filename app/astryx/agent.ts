@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
+import { autopilotState, call, createTask, describeTurnError, FAILED_TURN, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, followUps, goalCard, parallelRuns, sidebarClosed, sidebarTasks, sidebarTight, transcriptRows, undoCard, wasInterrupted } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -625,7 +625,7 @@ export function useAgent() {
   const grouped = useMemo(() => groupSteps(flat), [flat])
   // A failed turn stays in the thread until the next send, not only in the composer line.
   const threadNotice = notices[activeId ?? ''] || ''
-  const rows = useMemo(() => (threadNotice && here && !DEMO ? [...grouped, { role: 'notice', key: 'turn-error', text: threadNotice }] : grouped), [grouped, threadNotice, here])
+  const rows = useMemo(() => (threadNotice && threadNotice !== FAILED_TURN && here && !DEMO ? [...grouped, { role: 'notice', key: 'turn-error', text: threadNotice }] : grouped), [grouped, threadNotice, here])
   // A lost server leaves the old task list behind, so nothing in it counts as running.
   const working = !DEMO && lost === '' && active?.working === true
   const sending = flying.includes(activeId)

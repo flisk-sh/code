@@ -1306,13 +1306,35 @@ describe('what a restart and a resend keep', () => {
     rmSync(dataDir, { recursive: true, force: true })
   })
 
+  test('a long thread says once that something is left out, and a subagent out of steps says so', async () => {
+    const dataDir = dir()
+    const long = 'y'.repeat(9000)
+    const child: Msg[][] = []
+    const chat: ChatFn = async (req) => {
+      const at = req.messages.findIndex((m) => m.content === 'You are one of several agents working at the same time. Only what you answer is returned to the agent that asked.' || String(m.content).startsWith('You are one of several'))
+      if (at >= 0) {
+        child.push(req.messages)
+        return req.tools.length ? { text: '', model: 'm', toolCalls: [{ id: `l${child.length}`, name: 'list_dir', args: { path: `d${child.length}` } }] } : says('half done')
+      }
+      return req.messages.at(-1)?.content === 'go' ? { text: long, model: 'm', toolCalls: [{ id: 'f', name: 'subagents', args: { tasks: [{ label: 'audit', prompt: `${'p'.repeat(5000)} do not touch payments` }] } }] } : says(long)
+    }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1, tokenBudget: () => 3000 }, 't-long', 'ask')
+    for (const content of ['go', 'more', 'again']) { agent.append({ role: 'user', content }); await agent.run() }
+    expect(agent.messages.filter((m) => m.notice).map((m) => m.content)).toEqual([expect.stringContaining('left out')])
+    expect(child).toHaveLength(6)
+    expect(String(child[0]![1]!.content)).toEndWith('do not touch payments')
+    const got = (agent as unknown as { history: Msg[] }).history.find((m) => m.role === 'tool')
+    expect(JSON.parse(String(got!.content)).agents).toEqual([{ label: 'audit', finished: false, answer: 'This agent ran out of steps (6) and did not finish.\n\nhalf done' }])
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
   test('a rate-limit wait is one row, updated, that the model never sees', async () => {
     const dataDir = dir()
     const chat: ChatFn = async (req) => { req.onWait?.(1000); req.onWait?.(40_000); return says('ok') }
     const agent = new TaskAgent({ chat, root: taintRoot, dataDir, approvals, pollMs: 1 }, 't-wait', 'ask')
     agent.append({ role: 'user', content: 'go' })
     await agent.run()
-    expect(agent.messages.filter((m) => m.role === 'tool').map((m) => m.content)).toEqual(['Rate limited by the provider, trying again in 40 s'])
+    expect(agent.messages.filter((m) => m.role === 'tool')).toMatchObject([{ content: 'Rate limited by the provider. Waited 41 s.', notice: true, waitUntil: undefined }])
     expect(JSON.stringify((agent as unknown as { history: Msg[] }).history)).not.toContain('Rate limited')
     rmSync(dataDir, { recursive: true, force: true })
   })

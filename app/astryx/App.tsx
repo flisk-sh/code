@@ -138,7 +138,7 @@ import { mergeDraft } from '../web/task-start.js'
 import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
-import { useOfferParallel, WorkLine, WorkSay } from './Live'
+import { useOfferParallel, WaitLine, WorkLine, WorkSay } from './Live'
 import { branchLabel, folderLabel, topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
@@ -625,7 +625,7 @@ function Thread({ agent, onOpen, onPaste }) {
   }
   // `foot` is the row of actions under a reply; the person's own message always carries one, shown on hover.
   const show = (row, { running = false, foot, latest = false } = {}) => {
-    if (row.role === 'notice') return <ChatSystemMessage key={row.key}>{row.text}</ChatSystemMessage>
+    if (row.role === 'notice') return <ChatSystemMessage key={row.key}>{busy && row.waitUntil && row === agent.rows.at(-1) ? <WaitLine row={row} /> : row.text}</ChatSystemMessage>
     if (row.role === 'assistant' && /^Interrupted: /.test(row.text)) {
       // A closed-app notice is a system line, not the assistant's words; once the task runs again it no longer holds.
       const latest = all.at(-1)?.answer.includes(row)
@@ -643,6 +643,7 @@ function Thread({ agent, onOpen, onPaste }) {
       <ChatMessage key={row.key} sender="assistant" className={foot ? (latest ? 's20-message-has-row is-latest' : 's20-message-has-row') : undefined} data-call={row.key} metadata={foot ?? (row.pinned ? actions(row, row.text) : undefined)}>
         <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
           <Markdown density="compact">{row.text}</Markdown>
+          {!busy && row === agent.rows.at(-1) && /^This turn failed\. /.test(row.text) && <HStack><Button label="Try again" variant="secondary" size="sm" onClick={() => void agent.send('Try again', [])} /></HStack>}
           {onPaste && shellLines(row.text).map((line, i) => (
             <HStack key={i}><Button label={`Paste into terminal: ${line.length > 48 ? `${line.slice(0, 48)}…` : line}`} variant="secondary" size="sm" icon={<Icon icon={TermIcon} size="sm" />} onClick={() => onPaste(line)} /></HStack>
           ))}
@@ -1584,6 +1585,12 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   )
 }
 
+// The token limits of the profile, in the unit each is typed in.
+const CEILINGS = {
+  tokenWarn: { label: 'Warn at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
+  tokenStop: { label: 'Stop at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
+  historyTokens: { label: 'History per request (thousand tokens)', about: 'The most of a thread that is sent to the model each time. 0 sends what the model can take.', unit: 1000 },
+}
 function ProfilePanel({ status, setStatus }) {
   // Shown at once, and put back with a note when the server did not take it.
   const [failed, setFailed] = useState('')
@@ -1609,7 +1616,7 @@ function ProfilePanel({ status, setStatus }) {
     const value = draft[key]
     if (value === undefined) return
     const say = (note) => setCeilingNote((n) => ({ ...n, [key]: note }))
-    const tokens = value.trim() ? Math.round(Number(value) * 1_000_000) : -1
+    const tokens = value.trim() ? Math.round(Number(value) * CEILINGS[key].unit) : -1
     if (!Number.isSafeInteger(tokens) || tokens < 0) return say('Not saved. Type a number, like 25 or 0.5.')
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ [key]: tokens }) }).catch(() => null)
     if (!r?.ok) return say('Not saved. Try again.')
@@ -1689,9 +1696,9 @@ function ProfilePanel({ status, setStatus }) {
       </Card>
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
-          {[['tokenWarn', 'Warn at (million tokens)'], ['tokenStop', 'Stop at (million tokens)']].map(([key, label]) => (
+          {Object.entries(CEILINGS).map(([key, { label, about, unit }]) => (
             <VStack key={key} gap={1} onBlur={() => saveCeiling(key)}>
-              <TextInput label={label} description="Per task, cache reads included. 0 turns it off." value={draft[key] ?? (status ? String((status[key] ?? 0) / 1_000_000) : '')} isDisabled={!status} onChange={(v) => { setDraft((d) => ({ ...d, [key]: v })); setCeilingNote((n) => ({ ...n, [key]: '' })) }} onEnter={() => saveCeiling(key)} />
+              <TextInput label={label} description={about} value={draft[key] ?? (status ? String((status[key] ?? 0) / unit) : '')} isDisabled={!status} onChange={(v) => { setDraft((d) => ({ ...d, [key]: v })); setCeilingNote((n) => ({ ...n, [key]: '' })) }} onEnter={() => saveCeiling(key)} />
               {ceilingNote[key] && <Text type="supporting" color="secondary">{ceilingNote[key]}</Text>}
             </VStack>
           ))}

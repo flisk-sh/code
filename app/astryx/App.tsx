@@ -1323,6 +1323,9 @@ export function Details({ agent, factory, onOpen }) {
   )
 }
 
+// The longest name the server takes (MAX_TITLE_CHARS in routes-agent.ts).
+const TITLE_LIMIT = 200
+
 function RenameDialog({ agent, task, onClose }) {
   const [text, setText] = useState('')
   useEffect(() => setText(task?.title ?? ''), [task?.id])
@@ -1335,7 +1338,7 @@ function RenameDialog({ agent, task, onClose }) {
     <Dialog isOpen={task !== null} onOpenChange={onClose} purpose="form" width={520}>
       <DialogHeader title="Rename task" onOpenChange={onClose} hasDivider />
       <VStack gap={3} className="fl-dialog-body">
-        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus />
+        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus maxLength={TITLE_LIMIT} />
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={onClose} />
           <Button label="Rename" variant="primary" isDisabled={text.trim() === ''} onClick={save} />

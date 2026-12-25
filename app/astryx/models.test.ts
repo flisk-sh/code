@@ -553,7 +553,10 @@ describe('the default mode for new tasks', () => {
     expect(app.match(/defaultMode: value/g)).toHaveLength(2)
     expect(app).toContain('Default mode for new tasks')
     expect(app).toContain('Auto-Factory starts its own plans')
-    expect(app).toContain('factoryAutoStart: value')
+    expect(app).toContain("change('factoryAutoStart', v, autoStart)")
+    // A token limit is saved on Enter or on leaving the field: a half-typed "100" would stop a running task at 1M.
+    expect(app).toContain('onBlur={() => saveCeiling(key)}')
+    expect(app).not.toContain('onChange={(v) => saveCeiling')
     const pick = app.slice(app.indexOf('const pickMode = (v) =>'), app.indexOf('const soon ='))
     expect(pick).not.toContain('/api/settings')
   })

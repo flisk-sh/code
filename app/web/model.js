@@ -96,6 +96,8 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         waiting: t.waiting === true,
         archived: t.archived === true,
         pinned: t.pinned === true,
+        // A Factory run made this task and owns it (#273).
+        factory: /^\[factory:[^\]]+\]/.test(String(t.goal?.text ?? t.title ?? '')),
         pr: prSummary(t.pullRequests),
         updatedAt,
         time: relativeTime(updatedAt, now),

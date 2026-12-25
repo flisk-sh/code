@@ -641,6 +641,8 @@ describe('loadSkills', () => {
   test('the default pre-prompt asks for the GOAL line, in one short sentence (ADR-164)', () => {
     expect(DEFAULT_PRE_PROMPT).toContain('GOAL: done|not done|needs owner')
     expect(DEFAULT_PRE_PROMPT.length).toBeLessThan(2600)
+    // Every task of every team gets it: no examples from the maker's own work (#373).
+    expect(DEFAULT_PRE_PROMPT).not.toMatch(/citable|toolradar|flisk\.si|kitchen|RMA/i)
   })
 
   test('a task outcome is saved with the thread and comes back after a restart (ADR-164)', () => {

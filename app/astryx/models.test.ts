@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
-import { readableTitle } from '../web/model.js'
+import { readableTitle, sidebarTasks } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { putFile, takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
@@ -587,6 +587,9 @@ test('every popover opens above or below its button', async () => {
 test("a Factory's mark is not part of the title", () => {
   expect(readableTitle('[factory:1645d433:plan] Plan the checkout')).toBe('Plan the checkout')
   expect(readableTitle('Fix [factory:x] parsing')).toBe('Fix [factory:x] parsing')
+  // The task list marks what a run made; a person's own task that only names the mark is not one (#273).
+  const list = sidebarTasks([{ id: 1, title: 'My name for it', goal: { text: '[factory:1645d433:item-1] Build' } }, { id: 2, title: 'Fix [factory:x] parsing' }] as never)
+  expect(list.map((t) => t.factory)).toEqual([true, false])
 })
 
 // The saved default mode for new tasks.

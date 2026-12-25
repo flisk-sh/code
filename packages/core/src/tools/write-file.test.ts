@@ -147,3 +147,9 @@ test('refuses writes to .git and .github, and writes nothing there', () => {
   const nested = writeFile(ctx, { key: 'tg:c3', path: 'sub/.git/HEAD', content: 'ref: x\n' })
   expect(nested.ok).toBe(false)
 })
+
+test('a file with Windows line ends keeps them when it is written again', () => {
+  writeFileSync(join(root, 'win.txt'), 'a\r\nb\r\n')
+  expect(writeFile(ctx, { key: 'w:crlf', path: 'win.txt', content: 'a\nc\n' })).toMatchObject({ ok: true, bytes: 6 })
+  expect(readFileSync(join(root, 'win.txt'), 'utf8')).toBe('a\r\nc\r\n')
+})

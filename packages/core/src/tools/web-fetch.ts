@@ -4,9 +4,12 @@
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
 import { isIP } from 'node:net'
+import { htmlText, isHtml } from '../html-text'
 import { MAX_REDIRECTS, pinTarget, systemResolver, type Resolver } from '../net'
 
-export const DEFAULT_MAX_BYTES = 512 * 1024
+export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
+// What one answer holds of the page: more would push the rest of the thread out of the request.
+export const PAGE_CHARS = 60_000
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308])
 
 export interface FetchRequest {
@@ -33,6 +36,10 @@ export interface WebFetchOptions {
   fetch: FetchFn
   resolve?: Resolver
   maxBytes?: number
+  /** The character of the text to start from. */
+  start?: number
+  /** The source of an HTML page instead of its text. */
+  raw?: boolean
 }
 
 export type WebFetchResult =
@@ -44,6 +51,8 @@ export type WebFetchResult =
       body: string
       bytes: number
       truncated: boolean
+      /** Where to go on when the text is longer than one answer. */
+      next_start?: number
       hops: Hop[]
     }
   | { ok: false; reason: string; hops: Hop[] }
@@ -121,14 +130,18 @@ export async function webFetchTool(raw: string, opts: WebFetchOptions): Promise<
     } catch (e) {
       return { ok: false, reason: `fetch failed: ${msg(e)}`, hops }
     }
+    const text = !opts.raw && isHtml(res.contentType, body.text) ? htmlText(body.text) : body.text
+    const start = opts.start ?? 0
+    const end = start + PAGE_CHARS
     return {
       ok: true,
       url: pinned.url.href,
       status: res.status,
       contentType: res.contentType ?? null,
-      body: body.text,
+      body: text.slice(start, end),
       bytes: body.bytes,
-      truncated: body.truncated,
+      truncated: body.truncated || end < text.length,
+      ...(end < text.length ? { next_start: end } : {}),
       hops,
     }
   }

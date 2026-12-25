@@ -10,7 +10,7 @@ Every request is cut to about 12,000 estimated tokens, whatever the model can ta
 
 ## Decision
 
-1. The history budget is 60% of the model's context window when the catalog knows it, else 48,000 tokens, and never above 200,000. One setting can lower it.
+1. The history budget is 60% of the model's context window when the catalog knows it, else 48,000 tokens, and never above 200,000. One setting (`historyTokens`) can lower it. Free Flisk models keep 12,000: flisk-inference refuses a body over 64 KB. When a provider says a request was too long, it is sent again at half the size, and the task remembers that size.
 2. What is dropped goes in this order: old tool output, then old replies. The person's own messages go last. The thread shows one line when something was left out.
 3. A reply with no text and no tool call, a filtered reply, and arguments that do not parse are errors with their own sentence. A bad call goes back to the model as a tool error and never reaches a card.
 4. The error sentence follows the status and a short list of known error codes. The provider's own text is still never shown.

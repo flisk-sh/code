@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -650,6 +650,14 @@ describe('changed-files open state', () => {
     expect(m.size).toBe(0)
     expect(readOpen('t1', { getItem: () => '{bad' })).toEqual({})
   })
+})
+
+test('a wait for the provider is one line that counts down, not a tool step', () => {
+  const rows = transcriptRows([{ role: 'user', content: 'go', at: 1000 }, { role: 'tool', notice: true, content: 'Rate limited by the provider, trying again', waitUntil: 61_000, at: 1000 }])
+  expect(rows.at(-1)).toMatchObject({ role: 'notice', waitUntil: 61_000 })
+  expect(liveLine(rows, 1000)).toEqual({ text: 'Rate limited by the provider, trying again', source: 'wait' })
+  expect([waitText(rows.at(-1), 1000), waitText(rows.at(-1), 62_000)]).toEqual(['Rate limited by the provider, trying again in 1m 0s', 'Rate limited by the provider, trying again now'])
+  expect(liveWork(rows).activeAt).toBe(61_000) // no "Quiet" while it waits
 })
 
 test('the live line follows the model: a command description, a phrase from the call, what it said, else Thinking', () => {

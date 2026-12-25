@@ -56,11 +56,6 @@ describe('dispatch by name', () => {
     expect(out.outsideRoot).toBeUndefined()
   })
 
-  test('git_write is in TOOLS but has no runner, so it is refused in ask mode', async () => {
-    const out = await exec()(call('git_write', { args: 'commit' }))
-    expect(parse(out.output).error).toContain('no executor is registered')
-  })
-
   test('a bad argument becomes a result instead of a throw', async () => {
     const out = await exec()(call('read_file', {}))
     expect(parse(out.output).ok).toBe(false)

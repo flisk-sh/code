@@ -2,8 +2,8 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { RunResult } from '../command'
-import { capText, runCommandTool } from './run-command'
+import { headTail, type RunResult } from '../command'
+import { runCommandTool } from './run-command'
 
 // Trivial local scripts only. Inline flags (-e, -c) are denied by command.ts, so the scripts live in a temp dir.
 const root = mkdtempSync(join(tmpdir(), 'run-command-test-'))
@@ -26,7 +26,7 @@ test('caps output and reports truncation', async () => {
   const r = await runCommandTool({ argv: [node, s] }, { root, maxOutputBytes: 100 })
   expect(r.ok).toBe(true)
   if (!r.ok) return
-  expect(Buffer.byteLength(r.stdout)).toBe(100)
+  expect(r.stdout).toBe(`${'x'.repeat(25)}\n[... 4900 bytes left out here ...]\n${'x'.repeat(75)}`)
   expect(r.truncated).toBe(true)
 })
 
@@ -38,7 +38,7 @@ test('kills a command that outlives the timeout', async () => {
   if (!r.ok) return
   expect(r.timedOut).toBe(true)
   expect(r.cancelled).toBe(true)
-  expect(r.stderr).toContain('time limit')
+  expect(r.stderr).toContain('still running at its limit of 1 seconds')
   expect(Date.now() - started).toBeLessThan(10_000)
 })
 
@@ -77,12 +77,22 @@ test('passes argv, root and output through an injected runner', async () => {
   }
   const r = await runCommandTool({ argv: ['git', 'status'] }, { root, run, maxOutputBytes: 4 })
   expect(seen).toEqual([{ argv: ['git', 'status'], root }])
-  expect(r).toMatchObject({ ok: true, code: 0, stdout: 'abcd', stderr: 'err', truncated: true })
+  expect(r).toMatchObject({ ok: true, code: 0, stdout: 'a\n[... 2 bytes left out here ...]\ndef', stderr: 'err', truncated: true })
 })
 
-test('capText keeps whole characters at the cut', () => {
-  expect(capText('héllo', 2)).toEqual({ text: 'h', truncated: true })
-  expect(capText('abc', 10)).toEqual({ text: 'abc', truncated: false })
+test('long output keeps the failure at its end, also past what is held in memory', async () => {
+  const s = script('noisy.js', "for (let i = 0; i < 60000; i++) process.stdout.write('ok passing line number ' + i + '\\n'); process.stdout.write('FAIL payments.test')")
+  const r = await runCommandTool({ argv: [node, s] }, { root })
+  if (!r.ok) throw new Error(r.reason)
+  expect(r.stdout).toStartWith('ok passing line number 0\n')
+  expect(r.stdout).toEndWith('FAIL payments.test')
+  const left = Number(/\[\.\.\. (\d+) bytes left out/.exec(r.stdout)![1])
+  expect(left + 64 * 1024).toBeGreaterThan(1_600_000) // what the memory limit dropped is counted too
+})
+
+test('headTail keeps whole characters at the cuts', () => {
+  expect(headTail('hé' + 'x'.repeat(20) + 'é', 9).text).toBe('h\n[... 16 bytes left out here ...]\nxxxxxé')
+  expect(headTail('abc', 10)).toEqual({ text: 'abc', truncated: false })
 })
 
 test('a script in a loaded skill folder can be named; outside folders still cannot (ADR-140)', async () => {

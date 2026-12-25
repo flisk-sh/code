@@ -49,7 +49,8 @@ test('caps the size and reports truncated', () => {
   const r = readFileTool(root, 'big.txt', { maxBytes: 100 })
   expect(r.ok).toBe(true)
   if (r.ok) {
-    expect(r.text.length).toBe(100)
+    expect(r.text).toStartWith('x'.repeat(100))
+    expect(r.text).toContain('the rest of it was left out')
     expect(r.truncated).toBe(true)
     expect(r.bytes).toBe(1000)
   }
@@ -64,7 +65,7 @@ test('default cap is 256 KiB', () => {
   writeFileSync(join(root, 'huge.txt'), 'y'.repeat(256 * 1024 + 5))
   const r = readFileTool(root, 'huge.txt')
   expect(r.ok && r.truncated).toBe(true)
-  if (r.ok) expect(r.text.length).toBe(256 * 1024)
+  if (r.ok) expect(r.text.length).toBeLessThan(256 * 1024 + 100)
 })
 
 test('redacts known key shapes in the returned text', () => {
@@ -126,4 +127,17 @@ test('empty path and bad maxBytes are invalid', () => {
   expect(readFileTool(root, '')).toMatchObject({ ok: false, code: 'invalid' })
   expect(readFileTool(root, 'src/a.ts', { maxBytes: -1 })).toMatchObject({ ok: false, code: 'invalid' })
   expect(readFileTool(root, 'src/a.ts', { maxBytes: Number.NaN })).toMatchObject({ ok: false, code: 'invalid' })
+})
+
+test('a long file is read in parts, and a key is masked wherever the part starts', () => {
+  const key = ['-----BEGIN PRIVATE KEY-----', ...Array.from({ length: 5 }, () => 'QUJD'.repeat(16)), '-----END PRIVATE KEY-----']
+  writeFileSync(join(root, 'long.sql'), [...key, ...Array.from({ length: 20_000 }, (_, i) => `insert ${i};`), 'last'].join('\n'))
+  const first = readFileTool(root, 'long.sql')
+  if (!first.ok) throw new Error(first.error)
+  expect(first).toMatchObject({ truncated: true, start_line: 1 })
+  const rest = readFileTool(root, 'long.sql', { startLine: first.next_line })
+  expect(rest).toMatchObject({ truncated: false, end_line: 20_008 })
+  if (rest.ok) expect(rest.text).toEndWith('\nlast')
+  expect(readFileTool(root, 'long.sql', { startLine: 3, lines: 6 })).toMatchObject({ text: '\n\n\n\n\ninsert 0;\n', next_line: 9 })
+  expect(readFileTool(root, 'long.sql', { startLine: 30_000 })).toMatchObject({ ok: false, error: 'the file has 20008 lines' })
 })

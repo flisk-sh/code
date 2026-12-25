@@ -444,12 +444,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         looped?.undo()
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
-      const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
+      const e = err as { name?: string; status?: unknown; kind?: unknown; reason?: unknown; hint?: unknown }
       if (task.failure?.startsWith('disk almost full') && e.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'disk-full' }, 502)
       if (task.failure === 'disk full') return json({ error: 'The disk is full, so the turn could not run. Free some space, then send your message again.', code: 'disk-full' }, 502)
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
       if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true, ...(STOP_KINDS[task.session.meta?.().lastStop ?? ''] ?? {}) } }, 502)
-      const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined
+      const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? ''), ...(e.reason ? { reason: String(e.reason) } : {}) } : undefined
       return json({ error: e?.name === 'InferenceError' ? explainInference(e) : 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     } finally {
       task.turns--

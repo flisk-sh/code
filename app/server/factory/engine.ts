@@ -11,7 +11,8 @@ import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { bin } from '../../../packages/core/src/bin'
 import { redact } from '../../../packages/core/src/redact'
 import { imageKindOfBase64 } from '../../../packages/core/src/image-kind'
-import { brokenCheck, GEL_PROOF, SILENT_CHECK_MS, noRatchet, TEST_SKIP, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
+import { checkNodes, MAX_THREADS, quoted, readPages, reviewsOf, shown, threadsOf, unread as unreadPages, type Reviews } from '../pull-request-read'
+import { asksChanges, brokenCheck, GEL_PROOF, NEEDS_REVIEW, SILENT_CHECK_MS, noRatchet, TEST_SKIP, LIMITS, mergeGate, overLimit, planFrom, prBody, promote, rateIssues, refusedCall, reply, type Change, type CheckName, type Check, type GateFacts, type Issue, type Plan, type PlanItem, type Predicate, type Ratchet, type Result, type Verdict, type Thread, type Answer } from './gates'
 
 
 /** How the planning turn must talk when it cannot plan. Each sentence answers a bad reply a person got: a guess dressed as a finding, and an ask for a path nobody could give. */
@@ -44,7 +45,13 @@ export interface Item extends PlanItem {
   threads?: Thread[]; answers?: Record<string, Answer>
   /** Threads the app resolved: one that is open again was reopened by somebody. */
   resolved?: string[]
-  /** When an item that waits for the person was last looked at. */
+  /** A person asked for changes in a review: the item waits until that review is answered on GitHub. */
+  changesAsked?: boolean
+  /** GitHub refused the merge for a missing review: the reviews it had, and when. */
+  refused?: { reviews: string; at: number }
+  /** It waits for a reviewer, which can take days: that is not a run without progress. */
+  waitsReview?: boolean
+  /** When an item that waits for the person or a reviewer was last looked at. */
   lookedAt?: number
   /** GitHub last said the pull request conflicts with its base. Kept through other failures and a resume, until GitHub says it can merge. */
   conflict?: boolean
@@ -150,25 +157,11 @@ const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n)}… 
 const tail = (s: string) => redact(s.trim().slice(-1500), [])
 const hashPlan = (r: Run) => createHash('sha256').update(JSON.stringify([r.goal, r.mode, r.predicates, r.optional, r.items.filter((i) => !i.rule && !i.fix).map((i) => [i.id, i.files, i.predicates])])).digest('hex')
 
-const PR_QUERY = `query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){state headRefOid isDraft mergeable mergeCommit{oid}
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{databaseId name startedAt status conclusion checkSuite{app{slug}}} ... on StatusContext{context state}}}}}}}
-reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line originalLine comments(first:20){pageInfo{hasNextPage} nodes{authorAssociation author{__typename login} body}}}}}}}`
+/** How often a pull request that waits for a person or a reviewer is read. */
+const LOOK_MS = 3 * 60_000
+/** How long a merge GitHub refused for a missing review waits when no review came in. */
+const REFUSED_MS = 30 * 60_000
 const RESOLVE = 'mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}'
-/** Review text is written by others: it cannot close its own tag. */
-const quoted = (s: string, max: number) => s.slice(0, max).replace(/<(?=\/?thread)/gi, '‹')
-/** Characters of review text one turn is given, shared between its threads and then between a thread's comments. */
-const SHOWN = 10_000
-/** A thread as a task reads it. `whole` is false when any of it was cut off: the app then resolves nothing by itself. */
-function shown(t: Thread, n: number, of: number): { block: string; whole: boolean } {
-  const share = Math.floor(SHOWN / of / Math.max(t.comments.length, 1))
-  return {
-    block: `<thread n="${n}" path="${quoted(t.path, 200).replace(/["\r\n<>]/g, ' ')}" line="${t.line ?? '?'}">\n${t.comments.map((c) => `${c.author}: ${quoted(c.body, share)}`).join('\n')}\n</thread>`,
-    whole: t.comments.every((c) => c.body.length <= share),
-  }
-}
-/** More open threads than one turn can be given whole go to the person. */
-const MAX_THREADS = 10
-
 /** When process `pid` started, as text, or '' when the system does not say. A recycled pid has another start time. */
 export function startedAt(pid: number, stat: (pid: number) => string = (n) => readFileSync(`/proc/${n}/stat`, 'utf8')): string {
   try {
@@ -184,23 +177,15 @@ export function startedAt(pid: number, stat: (pid: number) => string = (n) => re
 /** The command line of process `pid`, or '' when the system does not say. */
 export const commandOf = (pid: number): string => String(spawnSync(bin('ps'), ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '')
 
-export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; mergeSha?: string }
+export interface PrView { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: (Check & { /** The check run's id, which a rerun of that job takes. */ id?: number; startedAt?: string })[]; threads: Thread[]; reviews: Reviews; mergeSha?: string }
 export function parsePr(data: any): PrView | null {
   const p = data?.data?.repository?.pullRequest
   if (!p) return null
-  const roll = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts
   return {
-    state: p.state, head: p.headRefOid, draft: !!p.isDraft, mergeable: p.mergeable, mergeSha: p.mergeCommit?.oid,
-    more: !!(roll?.pageInfo?.hasNextPage || p.reviewThreads?.pageInfo?.hasNextPage),
-    checks: (roll?.nodes ?? []).map((c: any) => (c.context ? { name: c.context, state: c.state } : { name: c.name, id: c.databaseId, startedAt: c.startedAt, app: c.checkSuite?.app?.slug, status: c.status, conclusion: c.conclusion })),
-    threads: (p.reviewThreads?.nodes ?? []).map((t: any): Thread => {
-      const all = (t.comments?.nodes ?? []) as any[]
-      const comments = all.map((c) => ({ author: String(c.author?.login ?? 'someone'), body: String(c.body ?? '') }))
-      return { id: t.id, key: `${t.id}:${createHash('sha256').update(JSON.stringify(comments)).digest('hex').slice(0, 12)}`, isResolved: !!t.isResolved, path: String(t.path ?? ''), line: t.line ?? t.originalLine ?? null, comments,
-        bot: all.length > 0 && !t.comments.pageInfo?.hasNextPage && all.every((c) => c.author?.__typename === 'Bot'),
-        // Anyone may comment on a public repository, and a task runs commands without a card.
-        trusted: all.length > 0 && all.every((c) => c.author?.__typename === 'Bot' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.authorAssociation)) }
-    }),
+    state: p.state, head: p.headRefOid, draft: !!p.isDraft, mergeable: p.mergeable, mergeSha: p.mergeCommit?.oid, more: unreadPages(p),
+    checks: checkNodes(p).map((c: any) => (c.context ? { name: c.context, state: c.state } : { name: c.name, id: c.databaseId, startedAt: c.startedAt, app: c.checkSuite?.app?.slug, status: c.status, conclusion: c.conclusion })),
+    threads: threadsOf(p),
+    reviews: reviewsOf(p),
   }
 }
 
@@ -332,7 +317,7 @@ export function createFactory(deps: FactoryDeps) {
 
   const view = async (r: Run, n: number): Promise<PrView | null> => {
     const [o, repo] = r.repo.split('/')
-    return parsePr(await gh(r, ['api', 'graphql', '-f', `query=${PR_QUERY}`, '-f', `o=${o}`, '-f', `n=${repo}`, '-F', `p=${n}`], 'reading the pull request'))
+    return parsePr(await readPages((args) => gh(r, args, 'reading the pull request'), o!, repo!, n))
   }
 
   async function check(r: Run, p: Predicate, cwd: string): Promise<{ result: Result; out: string }> {
@@ -828,7 +813,18 @@ export function createFactory(deps: FactoryDeps) {
     return got.code === 0 ? protectedGlobs(got.out) : []
   }
 
+  function reviewWait(r: Run, i: Item): void {
+    if (i.waitsReview) return
+    i.waitsReview = true
+    i.lookedAt = now()
+    tell(r, `${i.title} is ${NEEDS_REVIEW} on PR #${i.pr}`)
+  }
+
   async function watchPr(r: Run, i: Item): Promise<void> {
+    if (i.waitsReview) {
+      if (now() - (i.lookedAt ?? 0) < LOOK_MS) return
+      i.lookedAt = now()
+    }
     const pr = await view(r, i.pr!)
     if (!pr) return
     // Seen as not a draft: someone took the draft off, so a later draft is theirs, not Factory's.
@@ -866,7 +862,13 @@ export function createFactory(deps: FactoryDeps) {
       journal(r, 'check run again', stale.map((c) => c.name).join(', '), i)
       return
     }
-    const gate = mergeGate(facts)
+    let gate = mergeGate(facts)
+    // GitHub wanted a review the pull request does not show as required: try again when a review came in, or in half an hour.
+    const reviews = JSON.stringify([pr.reviews.decision, pr.reviews.approvals])
+    if (gate.do === 'merge' && i.refused?.reviews === reviews && now() - i.refused.at < REFUSED_MS) gate = { do: 'review', why: NEEDS_REVIEW }
+    if (gate.do === 'review') gate.why = `${gate.why} on PR #${i.pr}`
+    if (gate.do === 'review') reviewWait(r, i)
+    else delete i.waitsReview
     if (i.why !== gate.why) journal(r, `gate: ${gate.do}`, gate.why, i)
     i.why = gate.why
     if (gate.do === 'merged') return merged(r, i, pr.mergeSha)
@@ -906,6 +908,10 @@ export function createFactory(deps: FactoryDeps) {
     }
     // No click settles a check that never reports or a closed pull request.
     if (gate.do === 'stuck') return toPerson(r, i, gate.why)
+    if (gate.do === 'changes') {
+      i.changesAsked = true
+      return toPerson(r, i, `${gate.why}. Factory never merges over that: settle the review on GitHub.${pr.reviews.asks.map((x) => `\n${x.author}: ${redact(x.body.trim().slice(0, 600), []) || '(no text)'}`).join('')}`)
+    }
     if (gate.do === 'person') return askMerge(r, i, patchId, gate.why, changed)
     if (gate.do !== 'merge') return
     progress(r)
@@ -918,7 +924,15 @@ export function createFactory(deps: FactoryDeps) {
     // Asked is not merged: only what GitHub says counts.
     const after = await view(r, i.pr!)
     if (after?.state === 'MERGED') return merged(r, i, after.mergeSha)
-    await toPerson(r, i, `GitHub did not merge it: ${tail(sent.err || sent.out).slice(-300)}`)
+    const said = tail(sent.err || sent.out).slice(-300)
+    if (/approving review|review (?:is |from )?.{0,40}required|requires? .{0,40}review/i.test(said)) {
+      i.refused = { reviews, at: now() }
+      journal(r, 'waiting for review', said, i)
+      i.why = `${NEEDS_REVIEW} on PR #${i.pr}`
+      reviewWait(r, i)
+      return
+    }
+    await toPerson(r, i, `GitHub did not merge it: ${said}`)
   }
 
   /** The answer to the item's card about `about`; opens one when there is none, and then says 'pending'. */
@@ -967,22 +981,24 @@ export function createFactory(deps: FactoryDeps) {
 
   /**
    * An item that waits for the person and has a pull request is read again: a merge closes it, and resolving every thread
-   * it had sends it back through the gate. True when one was picked up.
+   * and every review that asks for changes sends it back through the gate. True when one was picked up.
    */
   async function pickUp(r: Run): Promise<boolean> {
     let picked = false
     // A merged item has nothing left to pick up: its red default branch is the person's to settle.
     for (const i of r.items.filter((x) => x.state === 'person' && x.pr && !x.mergedAt)) {
-      if (now() - (i.lookedAt ?? 0) < 3 * 60_000) continue
+      if (now() - (i.lookedAt ?? 0) < LOOK_MS) continue
       i.lookedAt = now()
       // One unreadable pull request must not hold up the rest of the run.
       const pr = await view(r, i.pr!).catch(() => null)
       if (pr?.state === 'MERGED') merged(r, i, pr.mergeSha)
-      else if (pr?.state === 'OPEN' && i.threads?.length && !pr.more && pr.threads.every((t) => t.isResolved) && pr.head === i.head && (await git(r, i.dir!, ['rev-parse', 'HEAD'])).out.trim() === i.head) {
+      else if (pr?.state === 'OPEN' && (i.threads?.length || i.changesAsked) && !pr.more && !asksChanges(pr.reviews) && pr.threads.every((t) => t.isResolved) && pr.head === i.head && (await git(r, i.dir!, ['rev-parse', 'HEAD'])).out.trim() === i.head) {
         Object.assign(i, { state: 'checking', attempts: 0, turns: 0, failures: [], threads: [], pushedAt: now() })
+        const why = i.changesAsked ? 'nobody asks for changes any more' : 'its review threads are resolved'
         delete i.answers
         delete i.verdict
-        journal(r, 'picked up', 'its review threads are resolved', i)
+        delete i.changesAsked
+        journal(r, 'picked up', why, i)
       } else continue
       picked = true
     }
@@ -1199,7 +1215,9 @@ export function createFactory(deps: FactoryDeps) {
       else if (status !== 'pending') openCard(r)
       return
     }
-    r.quietMs += delta
+    // Only a reviewer can move it on: that is waiting, not a stall.
+    const busy = r.items.filter((i) => !['done', 'person'].includes(i.state) && !(i.state === 'ready' && i.deps.length))
+    if (!busy.length || !busy.every((i) => i.waitsReview)) r.quietMs += delta
     r.awakeMs = awake(r) + delta
     // The grant is awake time too: a gap while the app was closed does not spend it.
     if (r.grant && gap > delta) r.grant.until += gap - delta

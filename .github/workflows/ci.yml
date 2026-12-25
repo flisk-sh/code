@@ -31,7 +31,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = repository_dispatch ]; then
             echo mac=false >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|\.github/workflows/)'; then
+          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|website/public/site/install\.sh|\.github/workflows/)'; then
             echo mac=true >> "$GITHUB_OUTPUT"
           else
             echo mac=false >> "$GITHUB_OUTPUT"
@@ -91,6 +91,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Ratchet: the native shell must still compile.
       - run: xcrun swiftc -typecheck mac/FliskCode.swift
+      # The one-line install, with the real release: twice, so the second run replaces the first. Then macOS checks the app's seal.
+      - run: |
+          sh website/public/site/install.sh
+          sh website/public/site/install.sh
+          ls -d "$HOME/.Trash/Flisk Code "*.app
+          codesign --verify --deep --strict "/Applications/Flisk Code.app"
+          "/Applications/Flisk Code.app/Contents/Resources/flisk-code" version
+        env:
+          FLISK_CODE_NO_OPEN: "1"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         # Pinned: a newer Bun builds different bundles, so the rebuild check below fails on every change.
         with:

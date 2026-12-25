@@ -124,6 +124,7 @@ import { composerKey, followUps, withSuggestion } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
+import { AppUpdate, updateText, useAppUpdate } from './AppUpdate'
 import { SetAside } from './SetAside'
 import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
@@ -1662,6 +1663,9 @@ function ProfilePanel({ status, setStatus, onChanged }) {
   const autoStart = status?.factoryAutoStart !== false
   const factoryMode = status?.factoryMode === 'co' ? 'co' : 'auto'
   const autoUpdate = status?.autoUpdate !== false
+  const app = useAppUpdate()
+  const [checking, setChecking] = useState(false)
+  const release = updateText(app.update, { asked: true })
   const [defaultNote, setDefaultNote] = useState('')
   const saveDefault = async (value) => {
     const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ defaultMode: value }) }).catch(() => null)
@@ -1739,8 +1743,15 @@ function ProfilePanel({ status, setStatus, onChanged }) {
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
+            {release && <Text type="supporting" color={release.error ? 'error' : 'secondary'} role="status">{release.title}{release.text ? `. ${release.text}` : ''}</Text>}
+            {app.update && !app.update.step && (
+              <HStack gap={2}>
+                <Button label="Check for updates" variant="secondary" size="sm" isLoading={checking} onClick={async () => { setChecking(true); await app.check(); setChecking(false) }} />
+                {release?.button && <Button label={release.button} variant="primary" size="sm" onClick={app.install} />}
+              </HStack>
+            )}
           </VStack>
           <Switch label="Update itself" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
@@ -2121,7 +2132,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><SetAside status={agent.status} onPicked={agent.refreshStatus} /><AutopilotKept status={agent.status} onChanged={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><ProposedGoal factory={factory} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><AppUpdate /><SetAside status={agent.status} onPicked={agent.refreshStatus} /><AutopilotKept status={agent.status} onChanged={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><ProposedGoal factory={factory} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

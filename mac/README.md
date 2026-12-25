@@ -7,6 +7,10 @@ cannot reach it.
 
 **Install**: `curl -fsSL https://code.flisk.si/site/install.sh | sh`. The script holds the version and the checksum of the release it installs.
 
+**Updates** (ADR-180): once a day, and on Settings > Check for updates, the installed app reads the version and checksum in that
+script (it does not run it). It offers a newer release over the message box. After a click it downloads the zip, checks it, waits
+until nothing is working, moves the old copy to the Trash and starts the new one. The "Update itself" switch turns the daily request off.
+
 **A new release**: raise `version` in the root `package.json`. On main, CI builds the zip, starts it once and puts it into a draft
 release `v<version>`. Check it, write the notes and publish it. Then put the two lines the build printed (version and sha256) into
 `website/public/site/install.sh`.

@@ -84,6 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let p = Process()
     if let bundled = Bundle.main.url(forResource: "flisk-code", withExtension: nil) {
       p.executableURL = bundled; p.arguments = args
+      // The finished app can offer a newer release (ADR-180): the server needs to know what is installed, and where.
+      env["FLISK_APP_BUNDLE"] = Bundle.main.bundlePath
+      env["FLISK_APP_VERSION"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     } else {
       p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
       p.arguments = ["bun", "bin/flisk-code.ts"] + args
@@ -133,6 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     } else if line == "relaunch: update" {
       // The server rebuilt from a newer main and nothing is working. Never drops waiting messages: the server asks again on its next check.
       if !unsent { startServer() }
+    } else if line == "relaunch: install" {
+      if !unsent { installUpdate() }
     } else if line.hasPrefix("approvals: ") {
       let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
       if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true; watchApprovals(u) }
@@ -140,6 +145,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       let link = line.dropFirst("terminal: ".count).split(separator: " ").first.map(String.init) ?? ""
       if let u = URL(string: link), u.host == "127.0.0.1", let port = u.port, let secret = u.fragment, secret.allSatisfy(\.isHexDigit) { connectTerminal(port: port, secret: secret) }
     }
+  }
+
+  /// Puts the release that the server downloaded and checked in the place of this app, then starts it (ADR-180). The new
+  /// copy is next to this one before this one goes to the Trash, so a full disk or a refused write changes nothing.
+  func installUpdate() {
+    let fm = FileManager.default, here = Bundle.main.bundleURL
+    let new = URL(fileURLWithPath: NSHomeDirectory() + "/.flisk-code/update/Flisk Code.app")
+    guard Bundle.main.url(forResource: "flisk-code", withExtension: nil) != nil, fm.fileExists(atPath: new.path) else { return }
+    generation += 1; stopServer()
+    let side = here.deletingLastPathComponent().appendingPathComponent(".Flisk Code.new.app")
+    do {
+      try? fm.removeItem(at: side)
+      try fm.copyItem(at: new, to: side)
+      var trashed: NSURL?
+      try fm.trashItem(at: here, resultingItemURL: &trashed)
+      do { try fm.moveItem(at: side, to: here) } catch {
+        if let old = trashed as URL? { try? fm.moveItem(at: old, to: here) }
+        throw error
+      }
+    } catch {
+      try? fm.removeItem(at: side)
+      try? fm.removeItem(at: new)
+      let alert = NSAlert()
+      alert.messageText = "The update was not installed"
+      alert.informativeText = "\(error.localizedDescription) This version keeps working."
+      alert.runModal()
+      startServer()
+      return
+    }
+    try? fm.removeItem(at: new.deletingLastPathComponent())
+    let next = Process()
+    next.executableURL = URL(fileURLWithPath: "/bin/sh")
+    next.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec open \"$2\"", "sh", String(ProcessInfo.processInfo.processIdentifier), here.path]
+    try? next.run()
+    NSApp.terminate(nil)
   }
 
   /** Hands the terminal's secret to its own origin only, so the panel connects without a pasted link. */

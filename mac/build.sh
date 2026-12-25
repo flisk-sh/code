@@ -70,5 +70,8 @@ if $release; then
   rm -f "$out/Flisk-Code-macOS.zip"
   (cd "$out" && ditto -c -k --keepParent "Flisk Code.app" "Flisk-Code-macOS.zip")
   echo "Zipped: $out/Flisk-Code-macOS.zip"
+  echo "For website/public/site/install.sh, once this zip is the published release:"
+  echo "version=$version"
+  echo "sha256=$(shasum -a 256 "$out/Flisk-Code-macOS.zip" | cut -d' ' -f1)"
 fi
 echo "Built: $app"

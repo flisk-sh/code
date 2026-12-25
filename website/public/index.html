@@ -120,9 +120,10 @@
 <div class="ways">
 <div>
 <h3>Mac app</h3>
-<p>For macOS 13 and later. Download it, move it to Applications, then run this once. Apple has not notarized it, so macOS blocks it otherwise.</p>
+<p>For macOS 13 and later. Paste this in Terminal. It downloads the app, checks it, puts it in Applications and opens it. <a href="/site/install.sh">Read the script</a>.</p>
+<div class="command"><code>curl -fsSL https://code.flisk.si/site/install.sh | sh</code><button type="button" data-copy>Copy</button></div>
+<p>Or <a href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">download the zip</a>. Apple has not notarized the app, so move it to Applications, then run this once:</p>
 <div class="command"><code>xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"</code><button type="button" data-copy>Copy</button></div>
-<p class="actions"><a class="button" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a></p>
 </div>
 <div>
 <h3>From source</h3>

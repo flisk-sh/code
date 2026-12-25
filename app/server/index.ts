@@ -30,7 +30,7 @@ import { startTerminal } from './terminal'
 import { agentApi } from './agent-api'
 import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
-import { createSelfUpdate } from './self-update'
+import { createAppUpdate, createSelfUpdate, shouldUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
 import { AGENT_NOTE, CLAUDE_MODELS, contextOf, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
@@ -322,19 +322,20 @@ export function start(port = 0, deps: Deps = {}) {
   })
   // Self-update: with nothing working, rebuild from a newer main and ask the Mac app (which reads this line) to relaunch.
   const selfRoot = join(import.meta.dir, '..', '..')
-  const selfUpdate = createSelfUpdate({
-    exec,
-    repo: selfRoot,
-    enabled: () => settings.autoUpdate !== false,
-    runs: async () => (((await ask('GET', '/api/factory', undefined)).body as { runs?: { state: string }[] }).runs ?? []),
-    working: async () => (((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { canStop?: boolean }[] }).tasks ?? []).some((t) => t.canStop),
-    announce: (line) => console.log(line),
-  })
+  const runs = async () => (((await ask('GET', '/api/factory', undefined)).body as { runs?: { state: string }[] }).runs ?? [])
+  const working = async () => (((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { canStop?: boolean }[] }).tasks ?? []).some((t) => t.canStop)
+  const update = { exec, enabled: () => settings.autoUpdate !== false, announce: (line: string) => console.log(line) }
+  const selfUpdate = createSelfUpdate({ ...update, repo: selfRoot, runs, working })
+  // The finished Mac app says where it is and which version it has. A checkout does not: it rebuilds from main instead.
+  const [bundle, version] = [process.env.FLISK_APP_BUNDLE, process.env.FLISK_APP_VERSION]
+  const appUpdate = bundle && version && deps.keepThreads
+    ? createAppUpdate({ ...update, bundle, current: version, folder: join(dataDir, 'update'), idle: async () => shouldUpdate({ enabled: true, newer: true, runs: await runs(), working: await working() }) })
+    : null
   let updateTicks = 0
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
-    onTick: () => { void babysit.tick(); void factory.tick(); if (deps.keepThreads && updateTicks++ % 10 === 0) void selfUpdate.tick().catch(() => {}) },
+    onTick: () => { void babysit.tick(); void factory.tick(); void appUpdate?.tick().catch(() => {}); if (deps.keepThreads && updateTicks++ % 10 === 0) void selfUpdate.tick().catch(() => {}) },
     projectRoot: deps.projectRoot ?? process.cwd(),
     waiting: async () => new Set((((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { id: string; waiting?: boolean }[] }).tasks ?? []).filter((t) => t.waiting).map((t) => t.id)),
     fire: async (r) => {
@@ -422,8 +423,8 @@ export function start(port = 0, deps: Deps = {}) {
           let keyProblem = ''
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
-          const hasKey = (() => { if (presetOf(a.id)?.agent) return true; try { return loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          const hasKey = (() => { try { return presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -464,6 +465,13 @@ export function start(port = 0, deps: Deps = {}) {
           if (!preset || preset.agent) return json({ error: 'unknown provider' }, 400)
           rmSync(keyPathFor(preset.keyFile), { force: true })
           return json({ ok: true, ...(preset.id === 'flisk' && !(await fliskLogin.signOut()) ? { stillConnected: true } : {}) })
+        }
+        if (pathname === '/api/app-update' && req.method === 'GET') return json({ update: appUpdate?.view() ?? null })
+        if (pathname === '/api/app-update' && req.method === 'POST') {
+          const { action } = ((await jsonObject(req)) ?? {}) as { action?: unknown }
+          if (!appUpdate) return json({ error: 'this copy of Flisk Code is not the installed Mac app' }, 409)
+          if (action !== 'check' && action !== 'install') return json({ error: 'action must be check or install' }, 400)
+          return json({ update: action === 'check' ? await appUpdate.check() : appUpdate.install() })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null

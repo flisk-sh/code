@@ -655,3 +655,19 @@ test('a message that did not get through comes back with its images attached, no
   expect(back.text).toBe('look at this\n\nAttached file: n.txt\n```\nhi\n```')
   expect(takeBack('plain')).toEqual({ text: 'plain', files: [] })
 })
+
+test('the update offer shows once per version over the composer, and always in Settings (ADR-180)', async () => {
+  const { updateText } = await import('./AppUpdate')
+  const u = { current: '0.4.0', latest: '0.5.0' }
+  expect(updateText(null)).toBe(null)
+  expect(updateText({ current: '0.4.0' })).toBe(null)
+  expect(updateText({ current: '0.4.0' }, { asked: true })?.title).toBe('Flisk Code 0.4.0 is the newest version')
+  expect(updateText(u)?.button).toBe('Update to 0.5.0')
+  expect(updateText(u, { put: '0.5.0' })).toBe(null)
+  expect(updateText(u, { put: '0.5.0', asked: true })?.button).toBe('Update to 0.5.0')
+  expect(updateText({ ...u, step: 'waiting' }, { put: '0.5.0' })?.title).toBe('Flisk Code 0.5.0 is ready')
+  expect(updateText({ ...u, problem: 'No.' })).toMatchObject({ error: true, button: 'Try again' })
+  // A failed daily check is not worth a banner; in Settings it is said.
+  expect(updateText({ current: '0.4.0', problem: 'No.' })).toBe(null)
+  expect(updateText({ current: '0.4.0', problem: 'No.' }, { asked: true })?.title).toBe('No.')
+})

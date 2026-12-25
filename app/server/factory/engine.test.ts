@@ -21,11 +21,11 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
-    threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    reviews: [] as object[], decision: null as string | null, mergeSays: '', threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
-  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ databaseId: 99, startedAt: new Date(w.clock - w.started).toISOString(), name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
+  const prData = (state: string, head: string, check = w.check) => JSON.stringify({ data: { repository: { pullRequest: { state, headRefOid: head, isDraft: w.draft, mergeable: w.mergeable, mergeCommit: { oid: 'm1' }, reviewDecision: w.decision, latestOpinionatedReviews: { nodes: w.reviews }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: {}, nodes: [{ databaseId: 99, startedAt: new Date(w.clock - w.started).toISOString(), name: 'test', status: check === 'IN_PROGRESS' ? check : 'COMPLETED', conclusion: check === 'IN_PROGRESS' ? null : check, checkSuite: { app: { slug: 'gha' } } }, ...(w.gel ? [{ name: 'gel / GEL guards', status: 'COMPLETED', conclusion: w.gel, checkSuite: { app: { slug: 'gha' } } }] : [])] } } } }] }, reviewThreads: { pageInfo: {}, nodes: state === 'MERGED' && head === 'old' ? [] : w.threads } } } } })
   const run = async (argv: string[]): Promise<Ran> => {
     if (argv[0] === 'check') return (argv[1] === 'goal' ? (++w.goalCalls > 1 || w.early) && w.goalPasses && (!w.lock || w.installed) : w.itemPasses) ? ok() : no()
     if (argv[0] === 'bun') { w.installs.push(argv); w.installed = w.installOk; return w.installOk ? ok() : { code: 1, out: '', err: 'lockfile had changes' } }
@@ -66,7 +66,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     if (line.startsWith('pr create')) { w.draft = a.includes('--draft'); w.log.push('pr create'); w.bodies.push(a[a.indexOf('--body') + 1]!); w.pr = { state: 'OPEN', head: w.head }; return ok('https://github.com/o/r/pull/7') }
     if (line.startsWith('pr close')) { w.log.push(line); w.pr!.state = 'CLOSED'; return ok() }
     if (line.startsWith('pr comment')) { w.log.push(line); w.bodies.push(a[a.indexOf('--body') + 1]!); return ok() }
-    if (line.startsWith('pr merge')) { w.log.push(line); w.pr!.state = 'MERGED'; return ok() }
+    if (line.startsWith('pr merge')) { w.log.push(line); if (w.mergeSays) return { code: 1, out: '', err: w.mergeSays }; w.pr!.state = 'MERGED'; return ok() }
     if (line.includes('resolveReviewThread')) { const id = a.at(-1)!.slice(2); w.log.push(`resolve ${id}`); w.threads.find((x) => x.id === id).isResolved = true; return ok('{}') }
     if (line.startsWith('api graphql')) return ok(a.includes('p=1') ? prData('MERGED', 'old', 'SUCCESS') : prData(w.pr!.state, w.pr!.head))
     if (line.includes('contents/.flisk/protected')) return ok(w.guard)
@@ -1372,6 +1372,57 @@ describe('factory runs (ADR-158)', () => {
       expect(asks()[1]!.match(/<thread n=/g)).toHaveLength(says.length ? 1 : 2)
     })
   }
+
+  const asks = (login = 'ann', authorAssociation = 'MEMBER') => ({ id: 'R1', state: 'CHANGES_REQUESTED', body: 'this deletes customer data', authorAssociation, author: { __typename: 'User', login } })
+  test('a request for changes with only a review body is never merged over, and the run goes on when it is withdrawn (#322)', async () => {
+    const t = await opened()
+    t.w.reviews = [asks()]
+    t.w.check = 'SUCCESS'
+    await t.tick(10)
+    const run = await t.get()
+    expect(run.items[0].state).toBe('person')
+    expect(run.items[0].why).toContain('ann asked for changes')
+    expect(run.items[0].why).toContain('this deletes customer data')
+    // Resume does not merge over it either.
+    await t.call(`/api/factory/${run.id}`, { do: 'resume' })
+    await t.tick(4)
+    expect(t.w.log.some((l) => l.startsWith('pr merge'))).toBe(false)
+    expect(t.w.prompts.some((p) => p.includes('customer data'))).toBe(false)
+    t.w.reviews = [{ ...asks(), state: 'APPROVED' }]
+    t.w.clock += 4 * 60_000
+    await t.tick(10)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+  })
+
+  test('a required review is waited for, days long, and the approval merges without a click (#323)', async () => {
+    const t = await opened()
+    t.w.decision = 'REVIEW_REQUIRED'
+    t.w.check = 'SUCCESS'
+    await t.tick(10)
+    expect((await t.get()).items[0]).toMatchObject({ state: 'checking', why: 'waiting for an approving review on PR #7' })
+    // Minutes of awake time, more than a stall allows.
+    for (let n = 0; n < 1500; n++) { t.w.clock += 60_000; await t.tick() }
+    expect((await t.get()).state).toBe('running')
+    expect(t.w.log.some((l) => l.startsWith('pr merge'))).toBe(false)
+    t.w.decision = 'APPROVED'
+    await t.tick(12)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+  })
+
+  test('a merge GitHub refuses for a missing review is tried again when a review comes in, not before (#323)', async () => {
+    const t = await opened()
+    t.w.mergeSays = 'At least 1 approving review is required by reviewers with write access.'
+    t.w.check = 'SUCCESS'
+    await t.tick(30)
+    expect((await t.get()).items[0]).toMatchObject({ state: 'checking', why: 'waiting for an approving review on PR #7' })
+    expect((await t.get()).state).toBe('running')
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(1)
+    t.w.mergeSays = ''
+    t.w.reviews = [{ ...asks(), state: 'APPROVED' }]
+    await t.tick(12)
+    expect(t.w.log.filter((l) => l.startsWith('pr merge'))).toHaveLength(2)
+    expect((await t.get()).items[0].why).toContain('merged')
+  })
 
   test('more open threads than one turn can hold go to the person', async () => {
     const t = await opened()

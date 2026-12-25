@@ -49,10 +49,10 @@ import { IconButton } from '@astryxdesign/core/IconButton'
 import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog'
 import {
   ArrowLeftIcon,
-  ArrowRightIcon,
   ArchiveBoxIcon,
   Bars3Icon,
   HandRaisedIcon,
+  MinusCircleIcon,
   BoltIcon, AdjustmentsHorizontalIcon,
   ViewColumnsIcon,
   CommandLineIcon,
@@ -135,14 +135,14 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, unmarked } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WaitLine, WorkLine, WorkSay } from './Live'
 import { branchLabel, folderLabel, topbarItems } from './topbar'
 import { useTopbarFit } from './TopbarFit'
 import { BranchChip, FolderChip, WorkIn } from './WorkIn'
-import { Actions, BranchGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
+import { Actions, BranchGlyph, PinGlyph, Pinned, PrGlyph, s20MessageNote, useReadAloud } from './Actions'
 import { keepsWorktree, pullRequestLinks } from '../web/tasks-list.js'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
@@ -196,12 +196,11 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
       label={task.title}
       href="#"
       isSelected={task.active}
-      icon={task.waiting ? <StatusDot variant="warning" label="Waiting for you" /> : task.working ? <Spinner size="sm" label="Running" isLabelHidden /> : task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{!task.waiting && task.outcome && <span title={task.stateLabel}><Text type="supporting" color={task.outcome === 'Goal done' ? 'secondary' : 'primary'}>{task.outcome}</Text></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.working && !task.waiting && <Spinner size="sm" label="Running" isLabelHidden />}{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
@@ -261,7 +260,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
     <SideNav
       handleRef={handleRef}
       collapsible
-      resizable={{ defaultWidth: 220, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-6' }}
+      resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 520, autoSaveId: 'flisk-rail-7' }}
       header={
         <HStack gap={1} vAlign="center" className="fl-sidehead">
           <HStack gap={2} vAlign="center" className="fl-lights">
@@ -270,8 +269,6 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
             <StatusDot variant="success" label="Zoom" />
           </HStack>
           <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => (isMobile ? toggleMobileNav() : handleRef?.current?.getCollapseState()?.toggle())} />
-          <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
-          <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
         </HStack>
       }
       footer={
@@ -290,15 +287,17 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
         <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
         {planning && !archived && !query.trim() && <><SideNavItem label={planning.label} icon={ClockIcon} href="#" isSelected onClick={(e) => e.preventDefault()} /><Text type="supporting" color="secondary" className="fl-time">{planning.detail}</Text></>}
         {groups.length === 0 && !asking && !planning && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
-        {groups.map(([name, items]) => (
-          <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
-            <VStack gap={0.5}>
+        {groups.map(([name, items]) => {
+          const rows = (
+            <VStack key={name} gap={0.5}>
               {items.map((t) => (
                 <TaskItem key={t.id} task={t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
               ))}
             </VStack>
-          </SideNavItem>
-        ))}
+          )
+          // One project, the open one: its name is at the bottom of the sidebar already, so no folder row over the tasks.
+          return groups.length === 1 && name === agent.status.project ? rows : <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>{rows}</SideNavItem>
+        })}
       </SideNavSection>
     </SideNav>
   )
@@ -354,7 +353,7 @@ const PLUS_GROUPS = [
 function PlusMenu({ onAttach, extra = [] }) {
   const [open, setOpen] = useState(false)
   return (
-    <Popover placement="top" alignment="start" width={240} label="Add" isOpen={open} onOpenChange={setOpen} content={
+    <Popover placement="above" alignment="start" width={240} label="Add" isOpen={open} onOpenChange={setOpen} content={
       <VStack gap={0} className="fl-plus-menu">
         {PLUS_GROUPS.map((g, gi) => (
           <VStack gap={0} key={gi}>
@@ -401,7 +400,7 @@ function ModePicker({ value, onChange, days, onDays }) {
   }
   return (
     <span className="fl-mode-wrap">
-    <Popover placement="top" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
+    <Popover placement="above" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
       <VStack gap={0} className="fl-mode-menu" ref={menu} role="menu" aria-label="Mode" onKeyDown={onKeyDown}>
         {MODES.map((m) => (
           <button key={m.value} type="button" role="menuitemradio" aria-checked={m.value === mode.value} tabIndex={m.value === mode.value ? 0 : -1} className={`fl-mode-row fl-mode-${m.value}`} onClick={() => { setOpen(false); onChange(m.value) }}>
@@ -437,7 +436,7 @@ function EffortPicker({ value, onChange }) {
   })
   return (
     <HStack gap={1} vAlign="center" className="fl-effort">
-      <Popover placement="top" alignment="start" width={220} label="Effort" isOpen={open} onOpenChange={setOpen} content={
+      <Popover placement="above" alignment="start" width={220} label="Effort" isOpen={open} onOpenChange={setOpen} content={
         <VStack gap={0} className="fl-effort-menu">
           <Text color="secondary" className="fl-effort-title">Effort</Text>
           {EFFORTS.map((e) => (
@@ -744,7 +743,7 @@ function Queue({ agent }) {
   return (
     <VStack gap={1} hAlign="stretch" className="fl-queue">
       <HStack gap={2} vAlign="center" hAlign="between">
-        <Text type="supporting" color="secondary">{!held ? 'Queued. Sends when this turn ends.' : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
+        <Text type="supporting" color="secondary">{!held ? `Queued (${items.length}). Sends when this turn ends.` : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
         {held && !agent.occupied && !agent.lost && <Button label="Send next" variant="secondary" size="sm" onClick={() => agent.sendQueued(agent.activeId)} />}
       </HStack>
       <VStack gap={0} hAlign="stretch" role="list" aria-label="Queued messages">
@@ -1032,7 +1031,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
-          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan proposed goal" title={factory.proposed.goal} variant="ghost" size="sm" onClick={factory.planProposed} />}
+          {factory.chosen && factory.chosen !== 'chat' && factory.proposed && <Button label="Plan goal" title={`Plan the proposed goal: ${factory.proposed.goal}`} variant="ghost" size="sm" className="fl-plan-goal" onClick={factory.planProposed} />}
           <Tooltip content="Prettify prompt"><Button label="Prettify prompt" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" aria-keyshortcuts="Control+P" aria-busy={prettify.busy} isDisabled={prettify.busy || agent.demo || agent.lost} icon={prettify.busy ? <Spinner size="sm" label="Improving" isLabelHidden /> : <Icon icon={SparklesIcon} size="sm" />} onClick={prettify.run} /></Tooltip>
           {prettify.canUndo && <Button label="Undo prettify" variant="ghost" size="sm" onClick={prettify.undo} />}
           {waitsOnAutopilot(agent.confirming, factory.mode) && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
@@ -1230,7 +1229,7 @@ function EnvironmentPopover({ agent }) {
   const used = u && u.input + u.output > 0 ? u : null
   return (
     <>
-      <Popover placement="bottom" alignment="end" width={340} label="Environment" content={
+      <Popover placement="below" alignment="end" width={340} label="Environment" content={
         <VStack gap={3} className="fl-env">
           <Text type="label" weight="semibold">Environment</Text>
           <VStack gap={1}>
@@ -1280,7 +1279,8 @@ function DocumentView({ doc }) {
           <IconButton label="Copy" variant="ghost" size="sm" icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
         </HStack>
       </HStack>
-      <Markdown>{doc.markdown}</Markdown>
+      {/* The header above already says the title, so the copy's own first heading is not drawn twice. */}
+      <Markdown>{doc.markdown.replace(/^# [^\n]*\n+/, '')}</Markdown>
     </Pane>
   )
 }
@@ -1340,7 +1340,7 @@ export function Details({ agent, factory, onOpen }) {
           <Divider />
           <VStack gap={1} className="fl-card">
             <HStack><Text as="h2" type="supporting" color="secondary" className="fl-h">Goal</Text><Spacer /><Text type="supporting" color="secondary">{agent.lost && goal?.tone === 'busy' ? '' : goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</Text></HStack>
-            {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={goal.text} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
+            {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={unmarked(goal.text)} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
             {goal?.followUps.length > 0 && <ul className="fl-asks" aria-label="Also asked">{goal.followUps.length > 3 && <li className="fl-time">+{goal.followUps.length - 3} earlier</li>}{goal.followUps.slice(-3).map((a, n) => <li key={n}>{a}</li>)}</ul>}
           </VStack>
           <Divider />
@@ -1682,6 +1682,10 @@ function ProfilePanel({ status, setStatus }) {
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
           <Text type="supporting" color="secondary">{defaultNote || 'The mode a new task starts in. The mode menu changes it for one task only.'}</Text>
+        </VStack>
+      </Card>
+      <Card variant="muted" padding={3}>
+        <VStack gap={3}>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={1}>
               <Text type="label" weight="semibold">Auto-Factory starts its own plans</Text>
@@ -1754,7 +1758,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
       {/* The dialog is at most 75% of the window high and clips what is longer: the panel scrolls under the header (90px with the padding). */}
-      <HStack gap={0} style={{ minHeight: 'min(420px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
+      <HStack gap={0} style={{ height: 'min(520px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
         <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'clip', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Profile" isHeaderHidden>
@@ -2045,21 +2049,21 @@ export function App() {
           dividers={['bottom']}
           startContent={
             <HStack gap={2} vAlign="center" className="fl-topleft">
-              <Text as="h1" type="label" weight="semibold" className="fl-title" title={agent.active?.title || undefined}>{agent.active ? readableTitle(agent.active.title) || 'Untitled task' : 'No task selected'}</Text>
-              <DropdownMenu
+              <Text as="h1" type="label" weight="semibold" className="fl-title" title={unmarked(agent.active?.title) || undefined}>{agent.active ? readableTitle(agent.active.title) || 'Untitled task' : 'No task selected'}</Text>
+              {agent.active && <DropdownMenu
                 button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
                 items={[
-                  { label: 'Rename', isDisabled: !agent.active || agent.demo, onClick: () => setRenaming(agent.active) },
-                  { label: 'Convert to Scheduled', isDisabled: !agent.active || agent.demo, onClick: () => convert(agent.active) },
-                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: !agent.active || agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
+                  { label: 'Rename', isDisabled: agent.demo, onClick: () => setRenaming(agent.active) },
+                  { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => convert(agent.active) },
+                  { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
                 ]}
-              />
+              />}
               {fit < 3 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
               {!agent.lost && agent.active?.canStop && <Tooltip content="Stop this task (Esc)"><Button label="Stop" variant="ghost" size="sm" isIconOnly className="s20-topbar-stop" icon={<Icon icon={StopCircleIcon} size="sm" />} onClick={agent.stop} /></Tooltip>}
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
-              <MoreMenu size="sm" label="More" items={[...topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) }), { label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              {fit > 0 && <MoreMenu size="sm" label="More" items={topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null, branch: branchLabel(agent) })} />}
             </HStack>
           }
           endContent={
@@ -2071,7 +2075,7 @@ export function App() {
               />}
               {fit < 1 && <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={reportBug} />}
               <EnvironmentPopover agent={agent} />
-              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} className={previewOpen ? 'fl-panel-toggle is-open' : 'fl-panel-toggle'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
+              {!previewOpen && <Button label="Show panel" className="fl-panel-toggle" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen(true)} />}
             </HStack>
           }
         />

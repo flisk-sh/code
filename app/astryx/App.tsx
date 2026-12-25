@@ -1170,11 +1170,14 @@ function AgentView({ agent, focus, onOpen, onPaste, onReveal }) {
 }
 
 function BrowserView() {
-  const [url, setUrl] = useState('http://localhost:3000')
+  const [typed, setUrl] = useState('http://localhost:3000')
+  const url = typed.trim()
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/i.test(url)
+  const go = () => window.open(url, '_blank', 'noopener')
   return (
     <Pane>
-      <TextInput label="Address" isLabelHidden size="sm" value={url} onChange={setUrl} startIcon={GlobeAltIcon} />
-      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url)} onClick={() => window.open(url, '_blank', 'noopener')} />
+      <TextInput label="Address" isLabelHidden size="sm" value={typed} onChange={setUrl} onKeyDown={(e) => e.key === 'Enter' && local && go()} startIcon={GlobeAltIcon} />
+      <Button label="Open in a new tab" variant="secondary" size="sm" isDisabled={!local} onClick={go} />
       <EmptyState isCompact icon={<Icon icon={GlobeAltIcon} size="md" />} title="No preview inside this panel yet" description="Local addresses open in a new tab." />
     </Pane>
   )

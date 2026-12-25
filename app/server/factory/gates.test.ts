@@ -353,3 +353,11 @@ describe('what a run needs from a repository (ADR-177)', () => {
     expect(['test', 'subtitles', 'e2e semantic search', 'expression lint'].some(readsTitle)).toBe(false)
   })
 })
+
+test('a template\'s comments never reach the pull request, also nested or never closed', async () => {
+  const { fillTemplate } = await import('./gates')
+  const out = fillTemplate('## Summary\n<!-- say <!-- what --> it does -->\n<!<!-- x -->-- hidden -->\n## Notes\n<!-- never closed\n## Gone', 'BODY', 'lint')
+  expect(out).toContain('BODY')
+  expect(out).not.toContain('<!--')
+  expect(out).not.toContain('Gone')
+})

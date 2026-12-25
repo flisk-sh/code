@@ -96,6 +96,9 @@ export const keyAction = (e, asking) => {
   return e.key === 'Escape' && asking ? 'back' : cmd && e.key === 'Enter' ? (asking ? 'deny' : 'approve') : cmd && e.key === 'Backspace' ? 'deny' : null
 }
 
+// The keys as they act now: while the note is open, Cmd+Enter confirms the denial.
+export const keyHint = (note, asking) => (!note ? 'Cmd+Enter approves.' : asking ? 'Cmd+Enter or Cmd+Backspace denies, Esc goes back.' : 'Cmd+Enter approves, Cmd+Backspace denies. Enter alone does nothing.')
+
 export const clock = (s) => (s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Expired: ask the task again.')
 
 export const Approval = memo(function Approval({ a, decide }) {
@@ -158,7 +161,7 @@ export const Approval = memo(function Approval({ a, decide }) {
             <Button label={asking ? `Confirm: ${v.labels[1]}` : v.labels[1]} variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={deny} />
           </HStack>
           {asking && <TextArea label="Optional: tell it what to do instead" isLabelHidden placeholder="Optional: tell it what to do instead" rows={2} htmlMaxLength={2000} hasAutoFocus value={note} onChange={setNote} />}
-          <Text type="supporting" color="secondary">{more ? `${v.labels[0]} comes after the end of the text.` : v.note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.'}</Text>
+          <Text type="supporting" color="secondary">{more && !asking ? `${v.labels[0]} comes after the end of the text.` : keyHint(v.note, asking)}</Text>
           <Text type="supporting" color={s <= 60 ? 'inherit' : 'secondary'} className={s <= 60 ? 'ap-late' : undefined}>{clock(s)}</Text>
           </VStack>
         </VStack>
@@ -187,6 +190,8 @@ export function takeSecret(loc, hist) {
 function App({ secret }) {
   const [shown, setShown] = useState([])
   const [status, setStatus] = useState('Loading...')
+  // A failed decision is said until the next one: the refresh every two seconds must not wipe it.
+  const [failed, setFailed] = useState(null)
   const seen = useRef(new Map())
   const refresh = useCallback(async () => {
     const r = await fetch('/pending', { headers: { 'x-approval-nonce': secret } }).catch(() => null)
@@ -196,17 +201,18 @@ function App({ secret }) {
     setShown(keep(seen.current, approvals))
   }, [secret])
   const decide = useCallback(async (path, body) => {
+    setFailed(null)
     const err = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-approval-nonce': secret }, body: JSON.stringify({ ...body, nonce: secret }) })
       .then((r) => (r.ok ? null : `${path} failed: HTTP ${r.status}`), () => `${path} failed`)
     await refresh()
-    if (err) setStatus(err)
+    setFailed(err)
     return err
   }, [secret, refresh])
   useEffect(() => { refresh(); const t = setInterval(refresh, 2000); return () => clearInterval(t) }, [refresh])
   return (
     <>
       <Text as="h1" display="block" weight="semibold" className="ap-head">Approvals</Text>
-      <Text id="status" display="block" type="supporting" color="secondary" className="ap-head">{status}</Text>
+      <Text id="status" display="block" type="supporting" color="secondary" className="ap-head">{failed ? `${failed}. ${status}` : status}</Text>
       <div id="list">{shown.map((a) => <Approval key={a.approvalId} a={a} decide={decide} />)}</div>
     </>
   )

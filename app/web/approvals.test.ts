@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AUTOPILOT_SUB } from '../astryx/autopilot-copy'
-import { Approval, clock, keep, keyAction, takeSecret, view } from '../astryx/approvals'
+import { Approval, clock, keep, keyAction, keyHint, takeSecret, view } from '../astryx/approvals'
 
 const card = (approvalId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ approvalId, payloadSha256: 'x', expiresAt: Date.now() + 90_000, payload, ...extra })
 const bash = (args: Record<string, unknown>, extra = {}) => card('a', { tool: 'Bash', args }, extra)
@@ -64,6 +64,10 @@ describe('approval card', () => {
     expect(key('Backspace')).toBeNull()
     expect(key('Escape', {}, true)).toBe('back')
     expect(key('Escape')).toBeNull()
+    // The hint under the buttons says what the same keys do in each state.
+    expect(keyHint(true, false)).toBe('Cmd+Enter approves, Cmd+Backspace denies. Enter alone does nothing.')
+    expect(keyHint(true, true)).toBe('Cmd+Enter or Cmd+Backspace denies, Esc goes back.')
+    expect(keyHint(false, false)).toBe('Cmd+Enter approves.')
   })
 
   test('a visible countdown; at the end the card says so and cannot be decided', () => {

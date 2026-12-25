@@ -80,6 +80,7 @@ function connect() {
     if (!refused) return say('Shell closed. Press Enter to start a new one.')
     localStorage.removeItem(KEY)
     connect()
+    say('That link was refused. Paste the "terminal:" link that the running flisk-code printed.')
   }
 }
 
@@ -91,6 +92,8 @@ form.addEventListener('submit', (e) => {
   if (!secret) return
   localStorage.setItem(KEY, secret)
   connect()
+  // The first answer means the link was accepted: the form is gone, so typing goes to the shell.
+  ws!.addEventListener('message', () => term.focus(), { once: true })
 })
 term.onData((data) => {
   if (!ws) {

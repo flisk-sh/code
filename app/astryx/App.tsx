@@ -114,13 +114,13 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
 import { LimitRing, LimitsBanner, useLimits } from './Limits'
 import { liveMessage, modelCommand, modelOption, providerFor, settingsModelOptions } from './models'
-import { composerKey, followUps } from './followup'
+import { composerKey, followUps, withSuggestion } from './followup'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
@@ -310,7 +310,7 @@ function Landing({ onPick }) {
       </VStack>
       <HStack gap={3} wrap="wrap" hAlign="center">
         {SUGGESTIONS.map((s) => (
-          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(`${s.prompt}: `)}>
+          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(s.prompt)}>
             <Text type="label" weight="semibold">{s.heading}</Text>
           </ClickableCard>
         ))}
@@ -415,16 +415,18 @@ function ModePicker({ value, onChange, days, onDays }) {
   )
 }
 
-// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
+// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T cycles up, Option+Shift+T cycles down.
 function EffortPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
   const i = Math.max(0, EFFORTS.findIndex((e) => e.value === value))
   const step = (d) => onChange(EFFORTS[Math.min(EFFORTS.length - 1, Math.max(0, i + d))].value)
+  // Past the last level it starts again at the first; the step buttons stop there instead.
+  const cycle = (d) => onChange(EFFORTS[(i + d + EFFORTS.length) % EFFORTS.length].value)
   useEffect(() => {
     const onKey = (e) => {
       if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyT') return
       e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
+      cycle(e.shiftKey ? -1 : 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -440,7 +442,7 @@ function EffortPicker({ value, onChange }) {
             </button>
           ))}
           <Divider />
-          <button type="button" className="fl-effort-row" onClick={() => step(1)}>
+          <button type="button" className="fl-effort-row" onClick={() => cycle(1)}>
             <span>Cycle</span><Kbd keys="alt+t" />
           </button>
         </VStack>
@@ -755,6 +757,20 @@ function Queue({ agent }) {
 // `status` is shown under the composer and read out (role=status). Ctrl+P runs it from the box; Cmd/Ctrl+Z restores
 // the original while the box still holds the rewrite.
 const COMPOSER_BOX = '.fl-chat [contenteditable="true"], .fl-chat textarea'
+// Puts the caret at the end of the message box, once the text just set is drawn.
+const focusBox = () => requestAnimationFrame(() => {
+  const el = document.querySelector(COMPOSER_BOX)
+  if (!el) return
+  el.focus()
+  if (el.isContentEditable) {
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    r.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(r)
+  } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
+})
 function usePrettify({ value, setValue, disabled }) {
   const latest = useRef(value)
   latest.current = value
@@ -762,19 +778,6 @@ function usePrettify({ value, setValue, disabled }) {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
-  const focusBox = () => requestAnimationFrame(() => {
-    const el = document.querySelector(COMPOSER_BOX)
-    if (!el) return
-    el.focus()
-    if (el.isContentEditable) {
-      const r = document.createRange()
-      r.selectNodeContents(el)
-      r.collapse(false)
-      const sel = window.getSelection()
-      sel?.removeAllRanges()
-      sel?.addRange(r)
-    } else if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length)
-  })
   const pretty = useRef(null)
   if (!pretty.current) {
     pretty.current = createPrettify({
@@ -792,6 +795,8 @@ function usePrettify({ value, setValue, disabled }) {
   const run = () => { if (!disabled) pretty.current.run().then(() => focusBox()) }
   const undo = () => pretty.current.undo()
   const forget = () => pretty.current.forget()
+  // Any other text in the box (typed, or another task's draft) ends the undo, which would overwrite it.
+  useEffect(() => { if (canUndo && value !== improved.current) forget() }, [value, canUndo])
   const keys = useRef({ run, undo })
   keys.current = { run, undo }
   useEffect(() => {
@@ -839,6 +844,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   const prettify = usePrettify({ value, setValue, disabled: agent.demo || agent.lost })
   const [refused, setRefused] = useState([])
   const [openModel, setOpenModel] = useState(0)
+  const toggleSkills = useRef(null)
   const picker = useRef(null)
   // Below this footer width Skills and Effort leave the row for the + menu (the same width as the container query in shell.css).
   const mark = useRef(null)
@@ -924,11 +930,13 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
   useEffect(() => {
     const lost = agent.activeId == null ? undefined : agent.retry[agent.activeId]
     if (lost === undefined) return
-    setValue((v) => mergeDraft(v, lost))
+    const back = takeBack(lost.content, lost.images)
+    setValue((v) => mergeDraft(v, back.text))
+    if (back.files.length) setFiles((all) => [...all.filter((f) => !back.files.some((b) => b.name === f.name)), ...back.files])
     agent.clearRetry(agent.activeId)
   }, [agent.retry, agent.activeId])
   return (
-    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
+    <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} toggle={toggleSkills} onCommand={(name) => name === 'model' && switchModel('')}>
     <div className="fl-prettify-status" role="status" aria-live="polite" aria-atomic="true">{prettify.status}</div>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} onKeyDown={onComposerKey} onKeyUp={() => setBlank(onlySpaces(document.querySelector(COMPOSER_BOX)?.textContent ?? '', value))} onPaste={(_e, text) => tooBig(text.length)} />}
@@ -1000,7 +1008,7 @@ function Composer({ agent, babysit, factory, value, setValue, files, setFiles, l
           <input ref={picker} type="file" multiple hidden onChange={(e) => { void attach([...e.target.files]); e.target.value = '' }} />
           <span ref={mark} hidden />
           <PlusMenu onAttach={() => picker.current.click()} extra={tight ? [{ label: 'Skills', icon: BoltIcon, run: () => setSkillsOpen(true) }, ...EFFORTS.map((e) => ({ label: `Effort: ${e.label}`, icon: AdjustmentsHorizontalIcon, on: e.value === effort.value, run: () => agent.setEffort(e.value) }))] : []} />
-          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
+          <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => toggleSkills.current()} />
           <ModePicker value={factory.mode ? `factory-${factory.mode}` : chipMode(agent.mode, babysit.chosen, babysit.mine)} onChange={pickMode} days={babysit.days} onDays={babysit.setDays} />
           <WorkIn agent={agent} />
           {factory.pending && <Button label="Stop Factory" variant="ghost" size="sm" onClick={factory.stopPending} />}
@@ -1890,7 +1898,7 @@ export function App() {
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
-            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(v) => setValue(v)} />}
+            {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>

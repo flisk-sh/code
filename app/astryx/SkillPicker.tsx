@@ -36,7 +36,8 @@ const keyOf = (w) => w && `${w.start}:${w.query}`
 // Composer commands share the / list with skills, and come first. `/model nexus` is handled when the message is sent.
 const COMMANDS = [{ name: 'model', command: true, description: 'Switch the provider or model, or run /model nexus' }]
 
-export function SkillMenu({ value, forced, setForced, onCommand, children }) {
+// `toggle` is a ref the Skills button calls: it closes the list however it was opened, a typed / included.
+export function SkillMenu({ value, forced, setForced, toggle, onCommand, children }) {
   const [skills, setSkills] = useState(DEMO ? DEMO_SKILLS : null)
   const [rail, setRail] = useState('all')
   const [at, setAt] = useState(0)
@@ -99,7 +100,8 @@ export function SkillMenu({ value, forced, setForced, onCommand, children }) {
   // Braces: scrollIntoView returns a promise in new browsers, and React would call it as a cleanup.
   useEffect(() => { active.current?.scrollIntoView({ block: 'nearest' }) }, [at])
 
-  const close = () => { setForced(false); setClosed(keyOf(wordAtCaret(host.current))) }
+  const close = () => { setForced(false); setClosed(keyOf(wordAtCaret(host.current) ?? word)) }
+  toggle.current = () => (isOpen ? close() : setForced(true))
   // The caret goes on the /word, so the browser's own insertText keeps the rest of the message and undo.
   const selectWord = () => {
     const box = host.current.querySelector('[contenteditable]')

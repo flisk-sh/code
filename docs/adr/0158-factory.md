@@ -63,6 +63,7 @@ its own in code.
    - checks named on the card as optional may be skipped or neutral, but must not fail or be running;
    - at least one check exists, and no page of checks or review threads is left unread;
    - the branch contains its base's tip, no review thread is unresolved, and the PR is not a draft;
+   - nobody's last review asks for changes, and a review GitHub requires was given (ADR-176);
    - the item's predicates pass on this head, and the verifier's PASS covers it;
    - the diff touches nothing that needs a person (point 8).
    Before pushing, the app refuses a repository whose git settings could redirect a push or run something on it, and it
@@ -184,6 +185,17 @@ collaborator of the repository. Anyone can comment on a public repository, and t
 so any other thread sends the item to the person and no task reads it. An accepted answer is kept until its thread
 changes; "already fixed" needs no new commit, only the verifier and, unless a pushed commit is on record for the
 thread, a click. A thread the app resolved and finds open again takes a click.
+
+## Update: reviews (ADR-176)
+
+These review signals hold a merge, on protected and unprotected repositories:
+
+- **Somebody asked for changes**, also with only a review body. The item goes to the person with the reviewer's name and text.
+  Resume does not merge over it. Once the reviewer approves or the review is dismissed, the item goes on by itself.
+- **A required review is missing.** The item waits ("waiting for an approving review on PR #N") and is read every 3 minutes,
+  while the run works on other items. It is not brought up to date with the base meanwhile, and the wait is not a stall.
+  After the approval Auto-Factory merges without a click. When GitHub refuses a merge for a review that the pull request
+  does not show as required, the merge is tried again when a review comes in, or after 30 minutes.
 
 ## Update: no separate screen
 

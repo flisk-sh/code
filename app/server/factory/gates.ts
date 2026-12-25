@@ -2,6 +2,7 @@
 // is next, when a new check may block, and what a task's reply says. Nothing here reads a file, a clock or a network.
 
 import { heldAs } from '../../../packages/core/src/path-class'
+import type { Reviews } from '../pull-request-read'
 
 export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
 export interface CheckName { name: string; app?: string }
@@ -15,7 +16,7 @@ export interface Thread { id: string; key: string; isResolved: boolean; path: st
 export interface Answer { id: string; fixed: boolean; why: string; at: string; /** The owner was shown the thread whole. */ whole: boolean }
 
 export interface GateFacts {
-  pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean; key?: string; path?: string }[] }
+  pr: { state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string; draft: boolean; mergeable: string; more: boolean; checks: Check[]; threads: { isResolved: boolean; key?: string; path?: string }[]; reviews?: Reviews }
   /** By thread key. */
   answers?: Record<string, { fixed: boolean }>
   /** The commit the app pushed. */
@@ -43,7 +44,7 @@ export interface GateFacts {
   age: number
 }
 
-export interface Gate { do: 'merged' | 'merge' | 'ready' | 'wait' | 'update' | 'fix' | 'answer' | 'verify' | 'settle' | 'person' | 'stuck'; why: string }
+export interface Gate { do: 'merged' | 'merge' | 'ready' | 'wait' | 'update' | 'fix' | 'answer' | 'verify' | 'settle' | 'changes' | 'review' | 'person' | 'stuck'; why: string }
 
 /** Failures that come from outside the change. No check in the repository could make one impossible (no ratchet). */
 export const EXTERNAL: ReadonlySet<string> = new Set(['a review thread is open', 'a review thread is not answered', 'it conflicts with its base'])
@@ -59,6 +60,10 @@ const outcome = (c: Check): 'green' | 'red' | 'running' | 'other' => {
   if (RED.has(done ?? '')) return 'red'
   return done === undefined || done === 'PENDING' || done === 'EXPECTED' ? 'running' : 'other'
 }
+
+export const NEEDS_REVIEW = 'waiting for an approving review'
+/** Somebody's last word on the pull request is "Request changes", or GitHub counts one that was not read. */
+export const asksChanges = (r?: Reviews): boolean => !!r && (r.asks.length > 0 || r.decision === 'CHANGES_REQUESTED')
 
 /** Every condition of ADR-158 point 7. Failures first; the person is asked only when nothing else is left. */
 export function mergeGate(f: GateFacts): Gate {
@@ -88,7 +93,10 @@ export function mergeGate(f: GateFacts): Gate {
   if (f.results.includes('fail')) return no('fix', `predicate ${f.predicates[f.results.indexOf('fail')]?.id} fails`)
   if (f.results.length < f.predicates.length || f.results.includes('inconclusive')) return late('a predicate could not be decided')
   if (waiting.length) return late(waiting[0]!)
-  if (f.behind) return no('update', 'the base moved')
+  if (asksChanges(pr.reviews)) return no('changes', `${pr.reviews!.asks.map((a) => a.author).join(' and ') || 'a reviewer'} asked for changes in a review`)
+  // While it waits for a reviewer it is not updated each time the base moves.
+  const unreviewed = pr.reviews?.decision === 'REVIEW_REQUIRED' && !pr.draft
+  if (f.behind && !unreviewed) return no('update', 'the base moved')
   if (pr.mergeable !== 'MERGEABLE') return late('GitHub has not worked out whether it can merge')
 
   const v = f.verdict
@@ -105,9 +113,10 @@ export function mergeGate(f: GateFacts): Gate {
   const held = [...needsPerson(f.changed, f.files, f.predicates, f.guarded), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
   if (held.length && f.clicked !== f.patchId) {
     const onlyChange = (!pr.draft || ours) && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates, f.guarded)
-    return onlyChange ? (ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', GEL_PROOF)) : no('person', held.join('; '))
+    return onlyChange ? (ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : unreviewed ? no('review', NEEDS_REVIEW) : no('merge', GEL_PROOF)) : no('person', held.join('; '))
   }
-  return ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', 'every check is green')
+  if (ours) return no('ready', 'the verifier passed this commit, so Factory takes the draft off')
+  return unreviewed ? no('review', NEEDS_REVIEW) : no('merge', 'every check is green')
 }
 
 export const GEL_PROOF = 'GEL proved the change is tested'

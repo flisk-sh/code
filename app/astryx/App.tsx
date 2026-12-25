@@ -1597,13 +1597,15 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   const [panel, setPanel] = useState('providers')
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
+  // The providers panel mounts once the status of this opening is here: it starts on the active provider and lists its models.
+  const [ready, setReady] = useState(DEMO)
   const load = () => {
     if (DEMO) return
     call(keyFetch, '/api/status')
-      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false) } else setLoadError(true) })
+      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false); setReady(true) } else setLoadError(true) })
       .catch(() => setLoadError(true))
   }
-  useEffect(() => { if (isOpen) load() }, [isOpen])
+  useEffect(() => { if (isOpen) { setReady(DEMO); load() } }, [isOpen])
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
@@ -1621,7 +1623,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
-          {panel === 'profile' ? <ProfilePanel status={status} setStatus={setStatus} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
+          {panel === 'profile' ? <ProfilePanel status={status} setStatus={setStatus} /> : ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
         </VStack>
       </HStack>
     </Dialog>

@@ -86,7 +86,8 @@ jobs:
   mac:
     needs: lint
     if: needs.lint.outputs.mac == 'true'
-    runs-on: macos-latest
+    # Intel: GitHub twice had no free Apple-chip Mac for this job. The release has both chips in it either way (mac/build.sh).
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Ratchet: the native shell must still compile.
@@ -114,7 +115,10 @@ jobs:
           bash mac/build.sh --release
           app="$PWD/mac/build/Flisk Code.app"
           codesign --verify --deep --strict "$app"
-          lipo -info "$app/Contents/Resources/flisk-code"
+          # Apple chips refuse a program without a valid signature, and this machine cannot start that half to find out.
+          for program in "$app/Contents/MacOS/FliskCode" "$app/Contents/Resources/flisk-code"; do
+            for arch in arm64 x86_64; do codesign --verify --strict --verbose --architecture "$arch" "$program"; done
+          done
           [ "$("$app/Contents/Resources/flisk-code" version | head -1)" = "flisk-code $version" ]
           # The window's first page comes out of the built program.
           "$app/Contents/Resources/flisk-code" --no-open "$PWD" > "$RUNNER_TEMP/out.txt" 2>&1 & pid=$!

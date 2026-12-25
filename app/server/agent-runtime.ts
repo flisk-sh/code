@@ -330,7 +330,13 @@ export class TaskAgent implements AgentSession {
       env: {
         get root() { return cwd() },
         dataDir: o.dataDir,
-        webFetch: { fetch: pinnedFetch },
+        webFetch: {
+          // Written before the connection is made (ADR-113, ADR-118): a hop that is not in the log is not fetched.
+          fetch: (to) => {
+            appendDecision(o.dataDir, 'web-fetch-hop', { task: this.id, url: redact(to.url.href, this.knownKeys()).slice(0, 500), ip: to.ip })
+            return pinnedFetch(to)
+          },
+        },
         get signal() { return stopSignal() },
         get allowEnv() { return o.allowEnv?.() },
         // Read on every call: a skill loaded by the latest message is readable at once.

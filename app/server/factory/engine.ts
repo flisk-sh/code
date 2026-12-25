@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { readState, writeAtomic } from '../../../packages/core/src/journal'
+import { appendDecision, readState, writeAtomic } from '../../../packages/core/src/journal'
 import { protectedGlobs } from '../../../packages/core/src/path-class'
 import { GUARD, scanRepo } from '../../../packages/core/src/git'
 import { bin } from '../../../packages/core/src/bin'
@@ -121,6 +121,7 @@ const TRANSIENT = new RegExp(`${NETWORK.source}|temporar|rate limit|\\b(http|sta
 /** A failure that waiting cannot fix: the person has to sign in, enable SSO for the token or sign commits. */
 const PERMANENT = /saml|\bsso\b|gh013|commits must be signed|bad credentials|authentication required|http 401|permission denied|protected branch|http 403/i
 const TRIES = 8
+const LOGGED = new Set(['granted', 'started by itself', 'push', 'open pull request', 'merge', 'merged', 'resolve thread', 'stopped', 'paused', 'done', 'resumed'])
 const RETRYING = 'Retrying: '
 /** Seconds-to-hours wait before try n+1: a lost connection is tried again from 30 s, other failures from 3 min; both cap at 60 min. */
 const waitFor = (n: number, network: boolean) => (network ? Math.min(0.5 * 2 ** n, 60) * 60_000 : backoff(n))
@@ -253,6 +254,8 @@ export function createFactory(deps: FactoryDeps) {
     writeAtomic(join(home, `${r.id}.json`), JSON.stringify(r), 0o600)
   }
   const journal = (r: Run, what: string, why = '', item?: Item) => {
+    // What a run may do and did outside this computer, and why it stopped, is also in the decision log (ADR-118).
+    if (LOGGED.has(what)) appendDecision(deps.dataDir, 'factory', { run: r.id, event: what, detail: redact(why.slice(0, 300), []), ...(item ? { item: item.id, ...(item.pr ? { pr: item.pr } : {}) } : {}), ...(what === 'granted' && r.card ? { approvalId: r.card } : {}), ...(r.grant ? { plan: r.grant.hash } : {}) })
     mkdirSync(home, { recursive: true, mode: 0o700 })
     // The leading newline keeps a torn last line from swallowing this one.
     appendFileSync(join(home, `${r.id}.journal.jsonl`), `\n${JSON.stringify({ at: now(), item: item?.id, what, why: redact(why.slice(0, 500), []) })}`, { mode: 0o600 })

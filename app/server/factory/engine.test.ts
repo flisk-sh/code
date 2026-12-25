@@ -1,3 +1,4 @@
+import { readDecisions } from '../../../packages/core/src/journal'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -160,6 +161,10 @@ describe('factory runs (ADR-158)', () => {
     await finish(t)
     const r = await t.get()
     expect(r).toMatchObject({ state: 'done', repo: 'o/r', results: { g: 'pass' }, scorecard: { merged: 1, withoutYou: 1 } })
+    // The decision log has the grant with its card, and each step taken on GitHub (ADR-118).
+    const logged = readDecisions(t.deps.dataDir).map((l) => l.payload as any)
+    expect(logged[0]).toMatchObject({ run: r.id, event: 'granted', approvalId: 'c1' })
+    expect(logged.map((l) => l.event)).toEqual(['granted', 'push', 'open pull request', 'merge', 'merged', 'done'])
     expect(t.w.cards).toHaveLength(1)
     expect(t.w.cards[0].args).toMatchObject({ 'done when': 'check goal', 'checks that must pass': 'test' })
     expect(t.w.log).toEqual([expect.stringContaining('push git@github.com:o/r.git h2:refs/heads/claude/b2'), 'pr create', 'pr merge 7 --repo o/r --squash --match-head-commit h2'])

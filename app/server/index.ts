@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { setAsideIn } from '../../packages/core/src/journal'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendDecision, setAsideIn } from '../../packages/core/src/journal'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import { FLISK_TOKEN_BUDGET, tokenBudgetFor, type ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
 import { createFileLog } from './filelog'
 import { createFliskLogin, FLISK_AI_URL } from './flisk-login'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
+import { redact as redactAll } from '../../packages/core/src/redact'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
 import { guard, type GuardOpts } from './guard'
 import { cookieExchange, startApprovals } from './approval'
@@ -118,7 +119,10 @@ export function start(port = 0, deps: Deps = {}) {
   // Autopilot is remembered the same way, so a restart or crash keeps what the person confirmed (ADR-163).
   const autopilotPath = join(dataDir, 'autopilot')
   const autopilotKept = (() => { try { return readFileSync(autopilotPath, 'utf8').trim() === 'on' } catch { return false } })()
+  // Only what an earlier launch left on is announced: a confirmation of this launch is no news.
+  let announceAutopilot = autopilotKept
   const rememberAutopilot = () => {
+    announceAutopilot = false
     try {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       writeFileSync(autopilotPath, 'on\n', { mode: 0o600 })
@@ -136,7 +140,12 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
   // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
-  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot })
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember, autopilot: autopilotKept, onAutopilot: rememberAutopilot, onDecision: (d) => {
+    const p = d.payload as { tool?: string; task?: string; args?: unknown; autopilot?: true; aiLogin?: string }
+    // The hash names the whole payload; the detail says in short what it was, with saved keys taken out.
+    const detail = p.args === undefined ? undefined : redactAll(JSON.stringify(p.args), savedKeys()).slice(0, 500)
+    appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
+  } })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`
@@ -253,7 +262,8 @@ export function start(port = 0, deps: Deps = {}) {
     goal: { createGoal, start: startGoal },
     undo: runtime.undo,
     approvals: { status: approval.status },
-    autopilot: { state: approval.autopilot, request: approval.requestAutopilot },
+    autopilot: { state: approval.autopilot, request: approval.requestAutopilot, withdraw: () => { rmSync(autopilotPath, { force: true }); announceAutopilot = false; approval.withdrawAutopilot() } },
+    decision: (type, payload) => appendDecision(dataDir, type, payload),
     journalDir: dataDir,
     knownKeys: () => savedKeys(),
     projectRoot: deps.projectRoot ?? process.cwd(),
@@ -409,7 +419,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { try { return loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })

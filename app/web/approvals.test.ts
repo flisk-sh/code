@@ -88,7 +88,7 @@ describe('approval card', () => {
     const auto = card('p', { tool: 'Bash', autopilot: true, args: {} })
     expect(words(auto)).toContain('Turn on Autopilot?')
     expect(words(auto)).toContain('web fetch and search still ask.')
-    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot.')
+    expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot or turn Autopilot off in Settings, Profile.')
     expect(view(auto)).toMatchObject({ labels: ['Turn on Autopilot', 'Keep Co-pilot'], note: false })
     const claude = view(card('c', { aiLogin: true, args: {} }))
     expect(claude).toMatchObject({ title: 'Turn on Claude (this computer)?', labels: ['Turn on Claude', 'Keep it off'], note: false })

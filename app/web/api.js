@@ -213,6 +213,9 @@ export function autopilotState(fetchImpl, { request = false } = {}) {
   return call(fetchImpl, '/api/autopilot', init).then((r) => String(must(r).state ?? 'off'))
 }
 
+// Takes the confirmation back: every task goes to Co-pilot, and Autopilot has to be confirmed again.
+export const withdrawAutopilot = (fetchImpl) => call(fetchImpl, '/api/autopilot', { method: 'DELETE' }).then(must)
+
 // Stops a long run (Claude on this computer).
 export function stopTask(fetchImpl, taskId) {
   return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/stop`, { method: 'POST', body: '{}' }).then(must)

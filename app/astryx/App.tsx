@@ -1400,9 +1400,14 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     setMessage('')
     const flisk = tab === 'flisk'
     if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
+    void loadModels()
+  }, [tab])
+
+  // A list that did not load is not kept, so coming back to the provider asks again.
+  const loadModels = () => {
+    const flisk = tab === 'flisk'
     setLoadingModels(tab)
-    // A list that did not load is not kept, so coming back to the provider asks again.
-    call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
+    return call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
       .catch(() => null)
       .then((r) => {
         const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
@@ -1411,11 +1416,12 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         else if (list) setModels((m) => ({ ...m, [tab]: list }))
         setLoadingModels((now) => (now === tab ? '' : now))
       })
-  }, [tab])
+  }
 
   const save = async () => {
     setBusy(true)
     setMessage('')
+    const hasKey = !!current?.hasKey || keyValue.trim() !== ''
     try {
       if (keyValue.trim() !== '') {
         const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount: !!current?.hasKey && sameAccount }) })
@@ -1424,8 +1430,16 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         // The key is in even when the settings below are refused.
         setStatus((s) => ({ ...s, providers: s.providers.map((p) => (p.id === tab ? { ...p, hasKey: true } : p)) }))
       }
-      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
+      // Chat cannot run on a provider with no model: what was typed is saved, and chat stays where it is until one is picked.
+      const ready = !!current?.agent || !!draft.model
+      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ ...(ready ? { active: tab } : {}), providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
       if (!r?.ok) { setMessage(r?.status === 400 && !current?.agent ? 'Check the base URL: https, or http on localhost only.' : 'Could not save. Try again.'); return }
+      if (!ready) {
+        onSaved(false)
+        setMessage(hasKey ? 'Saved. Choose a model, then press Save to use it for chat.' : 'Saved. Paste its API key to list its models.')
+        if (hasKey) await loadModels()
+        return
+      }
       setDrafts({})
       onSaved()
     } catch {
@@ -1656,8 +1670,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
-      <HStack gap={0} style={{ minHeight: 420 }}>
-        <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'hidden', padding: 8, borderRight: '1px solid var(--color-border)' }}>
+      {/* The dialog is at most 75% of the window high and clips what is longer: the panel scrolls under the header (90px with the padding). */}
+      <HStack gap={0} style={{ minHeight: 'min(420px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
+        <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'clip', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Profile" isHeaderHidden>
               <SideNavItem label="Profile" icon={UserCircleIcon} isSelected={panel === 'profile'} href="#" onClick={(e) => { e.preventDefault(); setPanel('profile') }} />
@@ -1667,12 +1682,12 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
             </SideNavSection>
           </SideNav>
         </VStack>
-        <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
+        <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16, overflowY: 'auto' }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
           <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
-          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}</div>
+          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
     </Dialog>
@@ -1791,7 +1806,7 @@ export function App() {
     else hidePanel()
     reveal(key)
   }
-  useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))
+  useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => { setPage(null); openPanel(id) } })))
   useOfferParallel(agent, panel.add)
   // The shell lives in its own origin's frame (ADR-127). It stays mounted across tabs once opened, so it keeps running.
   const shell = useRef(null)

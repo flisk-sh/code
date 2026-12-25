@@ -527,6 +527,14 @@ test("the UI never uses the browser's own dialogs: the Mac app's web view shows 
   }
 })
 
+test('settings scroll under their header, a provider with no model does not take over chat, and a shortcut leaves a page', async () => {
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app).toContain("maxHeight: 'calc(75dvh - 90px)'")
+  expect(app).toContain("padding: 16, overflowY: 'auto' }}>\n          <Heading level={2}>{panel")
+  expect(app).toContain('...(ready ? { active: tab } : {})')
+  expect(app).toContain('onPress: () => { setPage(null); openPanel(id) }')
+})
+
 test('sidebar closed keeps the title clear of the switcher', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
   const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])

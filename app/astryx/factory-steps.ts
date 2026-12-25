@@ -319,6 +319,14 @@ export const askCardOf = (rows, { hidden = false } = {}, picks = {}, typed = '')
 
 /** What a click on Skills does: leave any page (which mounts the Composer) and open the skill menu at once. */
 export const skillsClick = (_page) => ({ page: null, skillsOpen: true })
+/** What a key does to the row it stands on in the open skill list. `word` is the /word at the caret, or null when the list was opened by a button. */
+export const skillKey = ({ key, shiftKey }, item, word) => {
+  if (key === 'Tab' && !word) return 'leave'
+  if (!item || item.unavailable) return null
+  const query = word?.query ?? ''
+  if (key === 'Tab') return 'choose'
+  return key === 'Enter' && !shiftKey && (item.command ? item.name === query : item.name.toLowerCase().includes(query)) ? 'choose' : null
+}
 
 /** A goal sent while a run is live (a Factory mode picked in its thread) is queued, not refused. */
 export const queuesGoal = (route, chosen) => route === 'held' && (chosen === 'co' || chosen === 'auto')

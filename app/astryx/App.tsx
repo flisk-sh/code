@@ -125,6 +125,7 @@ import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { SetAside } from './SetAside'
+import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
 import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot } from './factory-steps'
@@ -1591,7 +1592,7 @@ const CEILINGS = {
   tokenStop: { label: 'Stop at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
   historyTokens: { label: 'History per request (thousand tokens)', about: 'The most of a thread that is sent to the model each time. 0 sends what the model can take.', unit: 1000 },
 }
-function ProfilePanel({ status, setStatus }) {
+function ProfilePanel({ status, setStatus, onChanged }) {
   // Shown at once, and put back with a note when the server did not take it.
   const [failed, setFailed] = useState('')
   const change = async (key, value, before) => {
@@ -1678,6 +1679,7 @@ function ProfilePanel({ status, setStatus }) {
           <Switch label="Say Flisk Code made it" isLabelHidden value={on} isDisabled={!status} onChange={(v) => change('attribution', v, on)} />
         </HStack>
       </Card>
+      <AutopilotCard status={status} onChanged={() => { setStatus((s) => ({ ...s, autopilot: undefined })); onChanged?.() }} />
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           <Selector label="Default mode for new tasks" value={status?.defaultMode ?? 'ask'} isDisabled={!status} onChange={saveDefault} options={MODES.map((m) => ({ value: m.value, label: m.label }))} width={220} />
@@ -1769,7 +1771,7 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
-          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
+          <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} onChanged={onChanged} /></div>
           <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
@@ -2076,7 +2078,7 @@ export function App() {
           }
         />
           {agent.activeId && <Find taskId={agent.activeId} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><SetAside status={agent.status} onPicked={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><SetAside status={agent.status} onPicked={agent.refreshStatus} /><AutopilotKept status={agent.status} onChanged={agent.refreshStatus} />{agent.active?.tokenWarning && <Banner status="warning" title="High token use" description={agent.active.tokenWarning} />}<LimitsBanner limits={limits} busy={!agent.lost && agent.active?.state === 'running'} /><BabysitPanel babysit={babysit} /><QuestionCard factory={factory.card ? factory : ask} value={value} onType={() => document.querySelector(COMPOSER_BOX)?.focus()} onSent={() => setValue('')} /><Composer agent={agent} babysit={babysit} factory={factory} value={value} setValue={setValue} textOf={(at) => readDraft(drafts, at).text} files={files} setFiles={setFiles} lostImages={readDraft(drafts, draftAt).lost ?? 0} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={factoryRows(agent, factory.run)} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={(prompt) => { setValue((v) => withSuggestion(v, prompt, SUGGESTIONS.map((s) => s.prompt))); focusBox() }} />}
             {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>

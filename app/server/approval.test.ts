@@ -7,7 +7,7 @@ import { start } from './index'
 import { startTerminal } from './terminal'
 import { argvLine as serverArgvLine } from '../../packages/core/src/command'
 import { argvLine, commandOutput, keepEnds, pasteable, shellLines } from '../web/model.js'
-import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
+import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer, type Decision } from './approval'
 
 const SECRET = 'a'.repeat(64)
 
@@ -31,6 +31,34 @@ function boot(now = Date.now) {
     })
   return { s, origin, port, payload, post, stop: () => s.server.stop(true) }
 }
+
+describe('the decision log hears each card once (ADR-118)', () => {
+  test('approve, deny, expiry and withdrawal, with the payload hash; a log that fails approves nothing', async () => {
+    let clock = 1_000
+    let broken = false
+    const heard: Decision[] = []
+    const port = freePort()
+    const s = startApprovalServer({ port, secret: SECRET, now: () => clock, ttlMs: 1_000, onDecision: (d) => { if (broken) throw new Error('disk full'); heard.push(d) } })
+    const origin = `http://127.0.0.1:${port}`
+    const post = (path: string, card: { approvalId: string; payloadSha256: string }) => fetch(`${origin}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-approval-nonce': SECRET }, body: JSON.stringify({ ...card, nonce: SECRET }) })
+    const cards = Array.from({ length: 5 }, (_, n) => s.mint({ n }))
+    await post('/approve', cards[0]!)
+    expect((await post('/approve', cards[0]!)).status).toBe(409)
+    await post('/deny', cards[1]!)
+    s.cancel(cards[2]!.approvalId)
+    broken = true
+    expect((await post('/approve', cards[3]!)).status).toBe(500)
+    expect(s.status(cards[3]!.approvalId)).toBe('pending')
+    broken = false
+    expect((await post('/approve', cards[3]!)).status).toBe(200)
+    // Nobody asks about the last one again: it is heard when it is swept.
+    clock = 10_000
+    s.mint({ n: 9 })
+    s.status(cards[4]!.approvalId)
+    expect(heard).toEqual((['approved', 'denied', 'withdrawn', 'approved', 'expired'] as const).map((decision, i) => ({ ...cards[[0, 1, 2, 3, 4][i]!]!, decision, payload: { n: i } })))
+    s.server.stop(true)
+  })
+})
 
 describe('minting', () => {
   test('approval ids are 128-bit hex and unique', () => {

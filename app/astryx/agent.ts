@@ -99,7 +99,7 @@ function demoMarkdown(doc) {
   return out.join('\n\n')
 }
 
-const troubles = (b) => ({ setAside: b?.setAside ?? [], keyProblem: b?.keyProblem, unconfirmed: b?.unconfirmed })
+const troubles = (b) => ({ setAside: b?.setAside ?? [], keyProblem: b?.keyProblem, unconfirmed: b?.unconfirmed, autopilot: b?.autopilot })
 
 export function useAgent() {
   const [tasks, setTasks] = useState([])

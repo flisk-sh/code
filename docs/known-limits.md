@@ -82,7 +82,7 @@ In Autopilot:
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
-- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
+- **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. The first screen says that it is on and since when, and Settings, Profile turns it off for every task. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
 - **The one exception:** Claude's own WebFetch and WebSearch still ask. `web_fetch`, the tool of every other model, does not.
 - **Stop** works for every model. For a hosted model it aborts the request in flight and kills a running command; another tool call already running, such as `web_fetch`, ends on its own. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 

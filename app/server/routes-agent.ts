@@ -104,7 +104,9 @@ export interface AgentRouteDeps {
   /** Read-only lookup of an approval's state on the approval origin. */
   approvals: { status(id: string): string }
   /** Autopilot on the approval origin: its state, and a request for the person to confirm it there. Absent: off. */
-  autopilot?: { state(): string; request(): string }
+  autopilot?: { state(): string; request(): string; /** Forgets the confirmation, on disk too. */ withdraw?(): void }
+  /** Writes one line to the decision log (ADR-118). */
+  decision?: (type: string, payload: unknown) => void
   /** Journal directory passed to undo.ts. */
   journalDir: string
   /** Project directory; change paths are shown relative to it. */
@@ -316,9 +318,15 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const mode = parseMode(body.mode)
     const refused = unconfirmed(mode)
     if (refused) return refused
+    switchMode(task, mode)
+    return json(sum(task))
+  }
+
+  function switchMode(task: TaskRecord, mode: Mode): void {
+    if (task.mode === mode) return
+    deps.decision?.('mode', { task: task.id, mode })
     task.mode = mode
     task.session.setMode?.(mode)
-    return json(sum(task))
   }
 
   async function editTask(task: TaskRecord, req: Request): Promise<Response> {
@@ -408,8 +416,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const mode = parseMode(body.mode)
       const refused = unconfirmed(mode)
       if (refused) return refused
-      task.mode = mode
-      task.session.setMode?.(task.mode)
+      switchMode(task, mode)
     }
     if (effort) task.session.setEffort?.(effort)
     const looped = deps.loop?.(body.content)
@@ -686,6 +693,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (pathname === '/api/autopilot') {
         if (req.method === 'GET') return json({ state: deps.autopilot?.state() ?? 'off' })
         if (req.method === 'POST') return json({ state: deps.autopilot?.request() ?? 'off' })
+        // Taking it back needs no card: it only makes the app ask more.
+        if (req.method === 'DELETE') {
+          deps.autopilot?.withdraw?.()
+          for (const task of tasks.values()) switchMode(task, 'ask')
+          deps.decision?.('autopilot-withdrawn', {})
+          return json({ state: 'off' })
+        }
         return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)

@@ -679,7 +679,7 @@ describe('the agent key (ADR-153)', () => {
     expect((await drive(`/api/tasks/${made.id}/messages`)).status).toBe(200)
     expect(((await (await drive(`/api/tasks/${made.id}`)).json()) as any).id).toBe(made.id)
     expect((await drive('/api/tasks/nope')).status).toBe(404)
-    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
+    for (const [path, method] of [['/api/settings', 'PUT'], ['/api/key', 'PUT'], ['/api/autopilot', 'POST'], ['/api/autopilot', 'DELETE'], [`/api/tasks/${made.id}/mode`, 'POST'], ['/api/approvals', 'GET'], ['/api/undo', 'POST'], [`/api/tasks/${made.id}`, 'POST'], [`/api/tasks/${made.id}`, 'DELETE']]) {
       expect([path, (await drive(path, method, method === 'GET' ? undefined : {})).status]).toEqual([path, 403])
     }
     // A page cannot use it: it would send an Origin.

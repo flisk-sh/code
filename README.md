@@ -259,7 +259,7 @@ The composer has two modes. The default is **Co-pilot**. Read tools are `read_fi
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |
 
-Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or delete `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
+Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or press **Turn off Autopilot** in Settings, Profile, which deletes `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
 
 ![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
 

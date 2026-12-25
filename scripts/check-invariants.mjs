@@ -72,6 +72,28 @@ export function violations(files) {
   return out
 }
 
+const STATUS = /^\*\*Status:\*\* (Proposed|Accepted|Rejected|Superseded by ADR-(\d+))(?=$|[ ,.(])/gm
+
+/** ADRs whose status is missing or another word, or that the index shows otherwise (ADR-181). `adrs` maps a file name to its text. */
+export function adrViolations(adrs, index) {
+  const out = []
+  const rows = new Map(found(index, /^\| \d+ \| .* \| ([^|]+) \| \[([^\]]+)\]\([^)]+\) \|$/gm).map(([, status, file]) => [file, status]))
+  const numbers = new Set(Object.keys(adrs).map((name) => Number(name.slice(0, 4))))
+  for (const [name, text] of Object.entries(adrs)) {
+    const head = text.split('\n## ')[0]
+    const said = found(head, STATUS)
+    if (said.length !== 1 || found(head, /^\W*Status:/gim).length !== 1) { out.push(`docs/adr/${name}: write one line "**Status:** Proposed", Accepted, Rejected or "Superseded by ADR-N"`); continue }
+    if (said[0][2] && !numbers.has(Number(said[0][2]))) out.push(`docs/adr/${name}: ADR-${said[0][2]} does not exist`)
+    if (rows.get(name) !== said[0][1]) out.push(`docs/adr/README.md: ${name} is "${rows.get(name) ?? 'missing'}" in the index and "${said[0][1]}" in its file`)
+  }
+  for (const file of rows.keys()) if (!(file in adrs)) out.push(`docs/adr/README.md: ${file} does not exist`)
+  return out
+}
+
+export function adrs(root = '.') {
+  return Object.fromEntries(readdirSync(`${root}/docs/adr`).filter((f) => /^\d{4}-.*\.md$/.test(f)).map((f) => [f, readFileSync(`${root}/docs/adr/${f}`, 'utf8')]))
+}
+
 /** The sources on disk that the rules read. */
 export function sources(root = '.') {
   const paths = DIRS.filter((d) => existsSync(`${root}/${d}`)).flatMap((d) => readdirSync(`${root}/${d}`, { recursive: true }).map((f) => `${d}/${f}`)).filter((p) => SOURCE.test(p))
@@ -79,7 +101,7 @@ export function sources(root = '.') {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const bad = violations(sources())
+  const bad = [...violations(sources()), ...adrViolations(adrs(), readFileSync('docs/adr/README.md', 'utf8'))]
   for (const b of bad) console.log(`FAIL ${b}`)
   console.log(bad.length ? `${bad.length} broken invariant(s)` : 'invariants ok')
   process.exitCode = bad.length ? 1 : 0

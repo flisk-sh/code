@@ -1,6 +1,6 @@
 # ADR-139: run_command keeps HOME, USER and the ssh agent socket
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-08
 **Amends:** ADR-114 point 4 (the child env allowlist), and the env note in ADR-119 (HOME absent).
 

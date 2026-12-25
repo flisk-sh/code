@@ -1,6 +1,6 @@
 # ADR-143: The Files tab shows the text of one listed file
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 **Amends:** ADR-134 (what `/api/changes` sends).
 

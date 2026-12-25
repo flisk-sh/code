@@ -1,6 +1,6 @@
 # ADR-146: A task can work in a git worktree and branch of its own
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-09
 **Amends:** ADR-135 (the project is one folder), the pull-request lookup of the task list.
 

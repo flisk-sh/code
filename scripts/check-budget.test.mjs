@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkRows, loadCaps, loc, lockfilePackages, parseArgs, report } from './check-budget.mjs'
 import { changedFiles, cleanEnv, MAX_TARGETED, plan } from './pre-push.mjs'
-import { sources, violations } from './check-invariants.mjs'
+import { adrs, adrViolations, sources, violations } from './check-invariants.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./check-budget.mjs', import.meta.url))
 const CAPS = {
@@ -325,5 +325,22 @@ describe('invariants', () => {
     ['no retry sleep', 'packages/core/src/provider.ts', /await sleep\(|onWait\?\.\(/g, 'x', 'onWait'],
   ])('finds %s', (_name, path, from, to, said) => {
     expect(broken(path, from, to).join('\n')).toContain(said)
+  })
+})
+
+describe('ADR statuses (ADR-181)', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  test('every ADR has one of the four statuses, and the index agrees', () => {
+    expect(adrViolations(adrs(root), readFileSync(join(root, 'docs/adr/README.md'), 'utf8'))).toEqual([])
+  })
+  test.each([
+    ['no status', '# x\n', 'Accepted', 'write one line'],
+    ['another word', '**Status:** Done\n', 'Accepted', 'write one line'],
+    ['no bold', 'Status: Accepted\n', 'Accepted', 'write one line'],
+    ['superseded by nothing', '**Status:** Superseded by ADR-999\n', 'Superseded by ADR-999', 'ADR-999 does not exist'],
+    ['an index that says otherwise', '**Status:** Accepted (a remark)\n', 'Proposed', 'is "Proposed" in the index and "Accepted"'],
+  ])('finds %s', (_name, text, row, said) => {
+    expect(adrViolations({ '0001-x.md': text }, `| 0001 | X | ${row} | [0001-x.md](0001-x.md) |`).join()).toContain(said)
+    expect(adrViolations({ '0001-x.md': '**Status:** Accepted (a remark)\n' }, '| 0001 | X | Accepted | [0001-x.md](0001-x.md) |')).toEqual([])
   })
 })

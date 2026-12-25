@@ -1,6 +1,6 @@
 # ADR-116: Git helper runs through one wrapper with a config refusal list and G4 write denial
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 
 ## Context

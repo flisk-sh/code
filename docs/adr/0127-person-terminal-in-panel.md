@@ -1,6 +1,6 @@
 # ADR-127: A terminal the person can type in, on its own loopback origin
 
-**Status:** Proposed (the owner accepted the paste button on 2026-12-06; built behind `--terminal`)
+**Status:** Accepted (the owner accepted the paste button on 2026-12-06; built behind `--terminal`)
 **Date:** 2026-12-06
 
 ## Context

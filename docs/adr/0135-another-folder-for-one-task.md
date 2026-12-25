@@ -1,6 +1,6 @@
 # ADR-135: The person can allow another folder for one task
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-07
 **Amends:** ADR-125 point 4 (reads and writes inside the project only) and ADR-126 point 3 (path confinement).
 

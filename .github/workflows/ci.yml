@@ -118,8 +118,8 @@ jobs:
           [ "$("$app/Contents/Resources/flisk-code" version | head -1)" = "flisk-code $version" ]
           # The window's first page comes out of the built program.
           "$app/Contents/Resources/flisk-code" --no-open "$PWD" > "$RUNNER_TEMP/out.txt" 2>&1 & pid=$!
-          for _ in $(seq 1 30); do url=$(grep -oE 'http://127\.0\.0\.1:[0-9]+' "$RUNNER_TEMP/out.txt" | head -1); [ -n "$url" ] && break; sleep 1; done
-          curl -fsS "$url/astryx.html" | grep -q astryx.js
+          for _ in $(seq 1 30); do at=$(grep -oE '127\.0\.0\.1:[0-9]+' "$RUNNER_TEMP/out.txt" | head -1); [ -n "$at" ] && break; sleep 1; done
+          curl -fsS "$at/astryx.html" | grep -q astryx.js
           kill "$pid"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: steps.release.outputs.version

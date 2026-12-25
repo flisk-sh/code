@@ -7,8 +7,8 @@ cannot reach it.
 
 **Install**: `curl -fsSL https://code.flisk.si/site/install.sh | sh`. The script holds the version and the checksum of the release it installs.
 
-**A new release**: raise `version` in the root `package.json`. The `mac` job in CI then builds the zip, starts it once and keeps it as an
-artifact. Publish that same zip as the release `v<version>`, then put the two lines the build printed (version and sha256) into
+**A new release**: raise `version` in the root `package.json`. On main, CI builds the zip, starts it once and puts it into a draft
+release `v<version>`. Check it, write the notes and publish it. Then put the two lines the build printed (version and sha256) into
 `website/public/site/install.sh`.
 
 **Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag to /Applications, then run `xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"` once to clear the quarantine flag.

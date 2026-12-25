@@ -256,12 +256,10 @@ function wire() {
       $('mode').value = 'ask'
       selectTask(created.id)
       $('composer-text').value = ''
-      try {
-        await sendMessage(fetchImpl, String(created.id), text)
-      } catch (err) {
-        setStatus('composer-status', describeTurnError(err))
-      }
-      await refreshAll()
+      // Not awaited: the reply comes when the turn ends, and the form must take the next task before that.
+      void sendMessage(fetchImpl, String(created.id), text)
+        .catch((err) => setStatus('composer-status', describeTurnError(err)))
+        .then(refreshAll)
     } catch (err) {
       setStatus('sidebar-status', describeError(err))
     }
@@ -289,7 +287,9 @@ function wire() {
     }
   })
 
-  $('composer').addEventListener('submit', singleFlight(async () => {
+  // No singleFlight: the box is emptied at once, so a double Enter sends one message, and a running turn blocks no other task.
+  $('composer').addEventListener('submit', async (event) => {
+    event.preventDefault()
     const box = $('composer-text')
     const content = box.value.trim()
     if (content === '') return
@@ -313,7 +313,7 @@ function wire() {
     } catch (err) {
       setStatus('composer-status', describeTurnError(err))
     }
-  }))
+  })
 
   $('undo-button').addEventListener('click', async () => {
     if (!state.activeId) return

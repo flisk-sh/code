@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -375,7 +375,7 @@ export function start(port = 0, deps: Deps = {}) {
             ...(preset.id === 'flisk' && settings.providers.flisk.baseUrl === FLISK_AI_URL ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })

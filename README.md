@@ -17,7 +17,13 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
 
 The Mac app is a window around the same local server, with flisk-code compiled in — no Bun and no repo needed once it is built.
 
-**Download the latest release** (macOS 13+): [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag **Flisk Code.app** to Applications, then run this once to clear the quarantine flag (Apple has not notarized the build):
+**One line in Terminal** (macOS 13+). It downloads the release, checks its checksum, puts the app in Applications and opens it ([what it does](website/public/site/install.sh)):
+
+```sh
+curl -fsSL https://code.flisk.si/site/install.sh | sh
+```
+
+**Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag **Flisk Code.app** to Applications, then run this once to clear the quarantine flag (Apple has not notarized the build):
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"

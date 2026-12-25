@@ -1380,6 +1380,10 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [tab, setTab] = useState(providers.find((p) => p.id === status?.active)?.id ?? providers[0]?.id ?? 'flisk')
   const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
+  // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
+  const [sameAccount, setSameAccount] = useState(false)
+  // Not window.confirm: the Mac app's web view shows none and answers no.
+  const confirm = useImperativeAlertDialog()
   const [models, setModels] = useState({})
   const [catalog, setCatalog] = useState(null)
   const [loadingModels, setLoadingModels] = useState('') // the provider whose list is on its way
@@ -1422,12 +1426,18 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   useEffect(() => {
     setKeyValue('')
+    setSameAccount(false)
     setMessage('')
     const flisk = tab === 'flisk'
     if (DEMO || (flisk ? catalog : models[tab]) || (!flisk && (!(current?.hasKey || current?.agent) || current?.off))) return
+    void loadModels()
+  }, [tab])
+
+  // A list that did not load is not kept, so coming back to the provider asks again.
+  const loadModels = () => {
+    const flisk = tab === 'flisk'
     setLoadingModels(tab)
-    // A list that did not load is not kept, so coming back to the provider asks again.
-    call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
+    return call(keyFetch, flisk ? '/api/catalog' : `/api/models?provider=${encodeURIComponent(tab)}`)
       .catch(() => null)
       .then((r) => {
         const list = r?.ok && Array.isArray(r.body?.models) ? r.body.models : null
@@ -1436,23 +1446,30 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         else if (list) setModels((m) => ({ ...m, [tab]: list }))
         setLoadingModels((now) => (now === tab ? '' : now))
       })
-  }, [tab])
+  }
 
   const save = async () => {
     setBusy(true)
     setMessage('')
+    const hasKey = !!current?.hasKey || keyValue.trim() !== ''
     try {
       if (keyValue.trim() !== '') {
-        // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
-        const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
-        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
+        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount: !!current?.hasKey && sameAccount }) })
         if (!r?.ok) { setMessage(r?.status === 400 ? 'That does not look like a valid key. Check for missing or extra characters.' : 'Could not save the key. Try again.'); return }
         setKeyValue('')
         // The key is in even when the settings below are refused.
         setStatus((s) => ({ ...s, providers: s.providers.map((p) => (p.id === tab ? { ...p, hasKey: true } : p)) }))
       }
-      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
+      // Chat cannot run on a provider with no model: what was typed is saved, and chat stays where it is until one is picked.
+      const ready = !!current?.agent || !!draft.model
+      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ ...(ready ? { active: tab } : {}), providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
       if (!r?.ok) { setMessage(r?.status === 400 && !current?.agent ? 'Check the base URL: https, or http on localhost only.' : 'Could not save. Try again.'); return }
+      if (!ready) {
+        onSaved(false)
+        setMessage(hasKey ? 'Saved. Choose a model, then press Save to use it for chat.' : 'Saved. Paste its API key to list its models.')
+        if (hasKey) await loadModels()
+        return
+      }
       setDrafts({})
       onSaved()
     } catch {
@@ -1464,13 +1481,18 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
+  const askRemoveKey = () => confirm.show({
+    title: current.signedIn ? 'Sign out of Flisk?' : `Remove the saved ${current.label} key?`,
+    description: current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
+    actionLabel: current.signedIn ? 'Sign out' : 'Remove',
+    onAction: () => { confirm.hide(); void removeKey() },
+  })
   const removeKey = async () => {
-    if (!window.confirm(current.signedIn ? 'Sign out of Flisk? Its key stops working, also for tasks that are running.' : `Remove the saved ${current.label} key? Tasks already running on it will stop being able to call it.`)) return
     const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
     setModels((m) => ({ ...m, [tab]: undefined }))
-    if (r.body?.stillConnected) window.alert('The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
-    onSaved()
+    if (r.body?.stillConnected) setMessage('The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
+    onSaved(!r.body?.stillConnected)
   }
   const turnOff = async () => {
     const r = await call(keyFetch, '/api/ai-login', { method: 'DELETE' }).catch(() => null)
@@ -1516,6 +1538,15 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
           </HStack>
+          {current?.hasKey && keyValue.trim() !== '' && (
+            <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+              <VStack gap={0}>
+                <Text type="label" weight="semibold">Same account</Text>
+                <Text type="supporting" color="secondary">On keeps its token usage together. Off counts the new key as a different account.</Text>
+              </VStack>
+              <Switch label="Same account" isLabelHidden value={sameAccount} onChange={setSameAccount} />
+            </HStack>
+          )}
           </>}
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
@@ -1527,10 +1558,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       {listFailed[tab] && loadingModels !== tab && <Text color="secondary">Could not load the list of models.{tab === 'flisk' ? '' : ' Check the base URL and the key.'}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
-        {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={removeKey} />}
+        {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={askRemoveKey} />}
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>
+      {confirm.element}
     </VStack>
   )
 }
@@ -1632,10 +1664,10 @@ function ProfilePanel({ status, setStatus }) {
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate} isDisabled={!status} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
+          <Switch label="Update itself" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       <Card variant="muted" padding={3}>
@@ -1680,8 +1712,9 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
-      <HStack gap={0} style={{ minHeight: 420 }}>
-        <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'hidden', padding: 8, borderRight: '1px solid var(--color-border)' }}>
+      {/* The dialog is at most 75% of the window high and clips what is longer: the panel scrolls under the header (90px with the padding). */}
+      <HStack gap={0} style={{ minHeight: 'min(420px, 75dvh - 90px)', maxHeight: 'calc(75dvh - 90px)' }}>
+        <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'clip', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Profile" isHeaderHidden>
               <SideNavItem label="Profile" icon={UserCircleIcon} isSelected={panel === 'profile'} href="#" onClick={(e) => { e.preventDefault(); setPanel('profile') }} />
@@ -1691,12 +1724,12 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
             </SideNavSection>
           </SideNav>
         </VStack>
-        <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
+        <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16, overflowY: 'auto' }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
           <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} /></div>
-          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}</div>
+          <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
     </Dialog>
@@ -1815,7 +1848,7 @@ export function App() {
     else hidePanel()
     reveal(key)
   }
-  useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))
+  useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => { setPage(null); openPanel(id) } })))
   useOfferParallel(agent, panel.add)
   // The shell lives in its own origin's frame (ADR-127). It stays mounted across tabs once opened, so it keeps running.
   const shell = useRef(null)

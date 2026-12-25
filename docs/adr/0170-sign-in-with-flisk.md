@@ -6,7 +6,7 @@
 
 ## Context
 
-A new person has to open inference.flisk.si, sign in, make a key, copy it and paste it here. Chat now recommends Flisk Code for big work, so more people meet this step first. An app on the person's own computer can already sign in on connectors.flisk.si (flisk-sh/connectors ADR 0128, 0131 and 0153). Connectors ADR 0156 adds a key for Flisk AI to that sign-in.
+A new person has to open inference.flisk.si, sign in, make a key, copy it and paste it here. Chat now recommends Flisk Code for big work, so more people meet this step first. An app on the person's own computer can already sign in on connectors.flisk.si (flisk-sh/connectors ADR 0128, 0131 and 0153). Connectors ADR 0157 adds a key for Flisk AI to that sign-in.
 
 ## Decision
 
@@ -27,4 +27,4 @@ A new person has to open inference.flisk.si, sign in, make a key, copy it and pa
 
 - The key has no end date, like a pasted one. It works until the person signs out or disconnects the app.
 - Any program running as the same user can read both files. ADR-106 accepts this.
-- Needs connectors ADR 0156 live. Before that the button says that signing in is not available and to paste a key.
+- Needs connectors ADR 0157 live. Before that the button says that signing in is not available and to paste a key.

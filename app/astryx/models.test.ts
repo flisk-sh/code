@@ -521,12 +521,29 @@ test('draft images are not kept: the page saves text and a count, loads into emp
   expect(app).toContain('filesNotice(files.length, lostImages)')
 })
 
+test("the UI never uses the browser's own dialogs: the Mac app's web view shows none and answers no", async () => {
+  for await (const f of new Bun.Glob('*.{ts,tsx}').scan(import.meta.dir)) {
+    if (!f.includes('.test.')) expect(await Bun.file(new URL(`./${f}`, import.meta.url)).text()).not.toMatch(/window\.(confirm|alert|prompt)\(/)
+  }
+})
+
+test('settings scroll under their header, a provider with no model does not take over chat, and a shortcut leaves a page', async () => {
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app).toContain("maxHeight: 'calc(75dvh - 90px)'")
+  expect(app).toContain("padding: 16, overflowY: 'auto' }}>\n          <Heading level={2}>{panel")
+  expect(app).toContain('...(ready ? { active: tab } : {})')
+  expect(app).toContain('onPress: () => { setPage(null); openPanel(id) }')
+})
+
 test('sidebar closed keeps the title clear of the switcher', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
   const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
   // the page is marked only when the native sidebar handler exists
   expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
   expect(page).toContain("classList.toggle('fl-native-closed', sidebarClosed(right))")
+  // behind another window no animation frame runs: a timer reports too, and the app starts with icons only
+  expect(page).toContain('late = setTimeout(report, 200)')
+  expect(await read('../../mac/FliskCode.swift')).toMatch(/switcher = pill\n\s*fitSwitcher\(sidebarRight: 0\)/)
   // closed: the title starts after x 247
   // open but narrow: the title moves past the switcher, and a wide sidebar changes nothing
   expect([48, 227, 254, 255, 400].map(sidebarTight)).toEqual([false, true, true, false, false])

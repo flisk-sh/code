@@ -1,7 +1,10 @@
 // Self-update: when a newer main exists and nothing is working, rebuild from it and ask the Mac app to relaunch.
 // The decision is pure; the runner does the git and bun work and prints the line the Mac app listens for.
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { once } from 'node:events'
+import { finished } from 'node:stream/promises'
 import type { Ran } from './factory/engine'
 
 /** Run states that mean someone is waiting on the server. done, stopped and proposed do not. */
@@ -83,6 +86,149 @@ export function createSelfUpdate(deps: {
       } finally {
         checking = false
       }
+    },
+  }
+}
+
+// The finished app that people download has no checkout. It offers the published release and installs it after a click (ADR-180).
+
+/** The line that asks the Mac app to put the checked copy in its place. It carries no path: the app knows the one folder. */
+export const INSTALL_LINE = 'relaunch: install'
+/** Holds the version and the checksum of the published release. It is read, never run. */
+export const INSTALLER_URL = 'https://code.flisk.si/site/install.sh'
+const DAY = 24 * 60 * 60 * 1000
+const MAX_ZIP = 500 * 1024 * 1024
+
+export function readRelease(script: string): { version: string; sha256: string } | null {
+  const version = /^version=(\d{1,4}\.\d{1,4}\.\d{1,4})$/m.exec(script)?.[1]
+  const sha256 = /^sha256=([0-9a-f]{64})$/m.exec(script)?.[1]
+  return version && sha256 ? { version, sha256 } : null
+}
+
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split('.').map((n) => parseInt(n, 10) || 0)) as [number[], number[]]
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  return false
+}
+
+export interface AppUpdateView {
+  current: string
+  /** A newer published version. */
+  latest?: string
+  notes?: string
+  step?: 'downloading' | 'waiting'
+  /** Why the last check or install did not work. Nothing was changed then. */
+  problem?: string
+}
+
+export function createAppUpdate(deps: {
+  /** The running app, e.g. /Applications/Flisk Code.app, and its version. The Mac app says both. */
+  bundle: string
+  current: string
+  /** <data folder>/update: the download and the checked copy. */
+  folder: string
+  exec: Exec
+  enabled: () => boolean
+  /** No task and no Factory run is working. */
+  idle: () => Promise<boolean>
+  announce: (line: string) => void
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  now?: () => number
+}) {
+  const get = deps.fetch ?? fetch
+  const now = deps.now ?? Date.now
+  let release: { version: string; sha256: string } | null = null
+  let step: AppUpdateView['step']
+  let problem = ''
+  let checkedAt = -Infinity
+
+  const view = (): AppUpdateView => ({
+    current: deps.current,
+    ...(release ? { latest: release.version, notes: `https://github.com/flisk-sh/code/releases/tag/v${release.version}` } : {}),
+    ...(step ? { step } : {}),
+    ...(problem ? { problem } : {}),
+  })
+
+  async function check(): Promise<AppUpdateView> {
+    if (step) return view()
+    checkedAt = now()
+    problem = ''
+    try {
+      const r = await get(INSTALLER_URL, { signal: AbortSignal.timeout(15_000) })
+      if (!r.ok) throw new Error(`code.flisk.si answered ${r.status}`)
+      const found = readRelease((await r.text()).slice(0, 64 * 1024))
+      if (!found) throw new Error('code.flisk.si did not name a version')
+      release = isNewer(found.version, deps.current) ? found : null
+    } catch (e) {
+      problem = `Could not check for updates: ${(e as Error).message}.`
+    }
+    return view()
+  }
+
+  async function download(to: string, sha256: string, version: string): Promise<void> {
+    const r = await get(`https://github.com/flisk-sh/code/releases/download/v${version}/Flisk-Code-macOS.zip`, { signal: AbortSignal.timeout(20 * 60_000) })
+    if (!r.ok || !r.body) throw new Error(`the download answered ${r.status}`)
+    const hash = createHash('sha256')
+    const file = createWriteStream(to, { mode: 0o600 })
+    const done = finished(file)
+    done.catch(() => {})
+    let size = 0
+    for await (const part of r.body as unknown as AsyncIterable<Uint8Array>) {
+      size += part.length
+      if (size > MAX_ZIP) { file.destroy(); throw new Error('the download is too large') }
+      hash.update(part)
+      if (!file.write(part)) await Promise.race([once(file, 'drain'), done])
+    }
+    file.end()
+    await done
+    if (hash.digest('hex') !== sha256) throw new Error('the download is not the published file')
+  }
+
+  async function prepare(r: { version: string; sha256: string }): Promise<void> {
+    if (deps.bundle.includes('/AppTranslocation/')) throw new Error('move Flisk Code to the Applications folder first')
+    try { accessSync(dirname(deps.bundle), constants.W_OK) } catch { throw new Error(`you cannot write to ${dirname(deps.bundle)}`) }
+    rmSync(deps.folder, { recursive: true, force: true })
+    mkdirSync(deps.folder, { recursive: true, mode: 0o700 })
+    const zip = join(deps.folder, 'app.zip')
+    await download(zip, r.sha256, r.version)
+    const run = async (why: string, ...argv: string[]) => {
+      const got = await deps.exec(argv, { cwd: deps.folder, timeoutMs: 120_000 })
+      if (got.code !== 0) throw new Error(why)
+      return got.out.trim()
+    }
+    const app = join(deps.folder, 'Flisk Code.app')
+    await run('the download could not be unpacked', '/usr/bin/ditto', '-x', '-k', zip, deps.folder)
+    rmSync(zip, { force: true })
+    await run('macOS says that the signature of the new app is not valid', '/usr/bin/codesign', '--verify', '--deep', '--strict', app)
+    const plist = join(app, 'Contents', 'Info.plist')
+    const said = [await run('the new app has no version', '/usr/bin/plutil', '-extract', 'CFBundleIdentifier', 'raw', plist), await run('the new app has no version', '/usr/bin/plutil', '-extract', 'CFBundleShortVersionString', 'raw', plist)]
+    if (said[0] !== 'sh.flisk.code' || said[1] !== r.version) throw new Error(`the download is not Flisk Code ${r.version}`)
+  }
+
+  /** The app declines while messages wait in its window, so the line is said again on each tick until it restarts. */
+  async function offer(): Promise<void> {
+    if (step === 'waiting' && (await deps.idle())) deps.announce(INSTALL_LINE)
+  }
+
+  return {
+    view,
+    check,
+    /** The click. Returns at once; the page reads view() for the rest. */
+    install(): AppUpdateView {
+      if (step || !release) return view()
+      const r = release
+      step = 'downloading'
+      problem = ''
+      void prepare(r).then(() => { step = 'waiting'; return offer() }).catch((e) => {
+        step = undefined
+        problem = `The update was not installed: ${(e as Error).message}. Nothing was changed.`
+        rmSync(deps.folder, { recursive: true, force: true })
+      })
+      return view()
+    },
+    async tick(): Promise<void> {
+      if (step) return offer()
+      if (deps.enabled() && now() - checkedAt >= DAY) await check()
     },
   }
 }

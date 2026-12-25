@@ -23,6 +23,8 @@ The Mac app is a window around the same local server, with flisk-code compiled i
 curl -fsSL https://code.flisk.si/site/install.sh | sh
 ```
 
+The installed app asks code.flisk.si once a day for a newer version and installs it only after you click. Settings turns the request off.
+
 **Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag **Flisk Code.app** to Applications, then run this once to clear the quarantine flag (Apple has not notarized the build):
 
 ```sh

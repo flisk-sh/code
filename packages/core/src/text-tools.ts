@@ -109,7 +109,7 @@ type Chat = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
 // from the reply. Native tool_calls win when present. The loop still gates every ToolCall.
 export function withTextTools(inner: Chat): Chat {
   return async ({ messages, tools, ...rest }) => { // rest: the Stop signal and the retry notice
-    if (!tools.length) return inner({ ...rest, messages, tools })
+    if (!tools.length) return inner({ ...rest, messages: textHistory(messages), tools })
     const r = await inner({ ...rest, messages: [{ role: 'system', content: toolPrompt(tools) }, ...textHistory(messages)], tools })
     const p = parseTextToolCalls(r.text)
     // A native call wins; a text copy of it is only removed from what the person reads.

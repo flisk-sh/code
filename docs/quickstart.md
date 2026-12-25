@@ -86,7 +86,7 @@ Run these in order. Each one is a real command in this repo.
 
 The composer has two modes. The default is **Co-pilot**.
 
-| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`) | Shell (`run_command`) |
+| Mode | Reads | Writes (`write_file`, `edit_file`) | Shell (`run_command`) |
 |---|---|---|---|
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
 | Autopilot | run automatically | run without asking | run without asking |

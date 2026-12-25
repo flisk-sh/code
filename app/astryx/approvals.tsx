@@ -83,6 +83,7 @@ export function view(a) {
     const label = (str && LABEL[key]) || visible(key).text
     blocks.push(...noted(label, v))
     if (key === 'cwd' && str) blocks.push(['muted', `In ${home(v.text)}`, v.text])
+    else if (key === 'timeout_seconds' && Number(value) > 0) blocks.push(['muted', `Time limit: ${Number(value) >= 120 && Number(value) % 60 === 0 ? `${Number(value) / 60} min` : `${Number(value)} s`}`])
     else if (/^timeout(_?ms)?$/i.test(key) && typeof value === 'number' && value > 0) blocks.push(['muted', `Time limit: ${value >= 1000 ? `${Math.round(value / 1000)} s` : `${value} ms`}`])
     else if (!(key === 'path' && str)) blocks.push(['code', v.text, v.lines > 1 ? `${label} (${v.lines} lines)` : label])
   }

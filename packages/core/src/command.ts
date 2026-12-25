@@ -152,12 +152,15 @@ export interface RunOptions {
   root: string
   signal?: AbortSignal
   source?: Record<string, string | undefined> // env source; defaults to process.env, filtered by childEnv
+  allowEnv?: readonly string[] // more variable names the person allowed in Settings (ADR-175)
 }
 export interface RunResult {
   code: number | null
   signal: string | null
   stdout: string
   stderr: string
+  /** Bytes left out of the middle of each stream. */
+  lost?: { stdout: number; stderr: number }
   cancelled: boolean
 }
 
@@ -166,24 +169,47 @@ export const NO_PROMPT = {
   GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GH_PROMPT_DISABLED: '1', GIT_ASKPASS: 'true', SSH_ASKPASS: 'true',
   GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20', GIT_EDITOR: 'true', GIT_PAGER: 'cat', PAGER: 'cat',
 }
-export const TIMEOUT_NOTE = 'Stopped: the command ran past its time limit (no answer to a prompt, or a stalled network). Git and gh cannot ask for a password here: sign in first, then retry.'
+export const timeoutNote = (seconds: number): string =>
+  `Stopped: the command was still running at its limit of ${seconds} seconds. If it needs longer, run it again with a higher timeout_seconds (at most 1800). If it was waiting for a password or an answer: nothing here can type one, so sign in first.`
 
 const MAX_OUTPUT = 1_000_000 // bytes kept per stream
 const KILL_GRACE_MS = 2000
 
-// Collects raw bytes up to MAX_OUTPUT. Decoding happens once, on the whole buffer, so a UTF-8
-// character split across pipe chunks is not turned into U+FFFD.
+/** Text over `max` bytes keeps its first quarter and its last three: a failure is at the end. `lost` bytes are already gone from the middle. */
+export function headTail(text: string, max: number, lost = 0): { text: string; truncated: boolean } {
+  const buf = Buffer.from(text, 'utf8')
+  if (buf.length <= max && lost === 0) return { text, truncated: false }
+  const head = Math.min(Math.floor(max / 4), buf.length)
+  const tail = Math.min(max - head, buf.length - head)
+  const whole = (b: Buffer) => b.toString('utf8').replace(/^\uFFFD{1,3}|\uFFFD{1,3}$/g, '') // a character cut in half at the edge
+  const mark = `\n[... ${buf.length - head - tail + lost} bytes left out here ...]\n`
+  return { text: `${whole(buf.subarray(0, head))}${mark}${tail ? whole(buf.subarray(buf.length - tail)) : ''}`, truncated: true }
+}
+
+// Collects raw bytes: the first quarter of MAX_OUTPUT and the newest three quarters. Decoding happens once, on the whole
+// buffer, so a UTF-8 character split across pipe chunks is not turned into U+FFFD.
 function byteSink() {
-  const parts: Buffer[] = []
-  let size = 0
+  const HEAD = MAX_OUTPUT / 4
+  const head: Buffer[] = []
+  const tail: Buffer[] = []
+  let headSize = 0
+  let tailSize = 0
+  let lost = 0
   return {
     push(chunk: Buffer) {
-      if (size >= MAX_OUTPUT) return
-      const take = chunk.subarray(0, MAX_OUTPUT - size)
-      parts.push(take)
-      size += take.length
+      const first = chunk.subarray(0, HEAD - headSize)
+      if (first.length) head.push(first)
+      headSize += first.length
+      const rest = chunk.subarray(first.length)
+      if (rest.length) tail.push(rest)
+      tailSize += rest.length
+      while (tail.length > 1 && tailSize - tail[0]!.length >= MAX_OUTPUT - HEAD) {
+        lost += tail[0]!.length
+        tailSize -= tail.shift()!.length
+      }
     },
-    text: () => Buffer.concat(parts, size).toString('utf8'),
+    text: () => Buffer.concat([...head, ...tail]).toString('utf8'),
+    lost: () => lost,
   }
 }
 
@@ -194,7 +220,7 @@ export function runCommand(argv: string[], opts: RunOptions): Promise<RunResult>
   return new Promise((done, fail) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd: resolve(opts.root),
-      env: { ...childEnv(opts.source ?? process.env), ...NO_PROMPT },
+      env: { ...childEnv(opts.source ?? process.env, opts.allowEnv), ...NO_PROMPT },
       shell: false,
       detached: true, // own process group, so cancel can kill grandchildren too
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -229,7 +255,7 @@ export function runCommand(argv: string[], opts: RunOptions): Promise<RunResult>
       // Keep the SIGKILL fallback armed for grandchildren that outlived the leader; do not hold the loop open.
       killTimer?.unref?.()
       opts.signal?.removeEventListener('abort', onAbort)
-      done({ code, signal, stdout: stdout.text(), stderr: stderr.text(), cancelled })
+      done({ code, signal, stdout: stdout.text(), stderr: stderr.text(), lost: { stdout: stdout.lost(), stderr: stderr.lost() }, cancelled })
     })
   })
 }

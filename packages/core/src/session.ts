@@ -25,8 +25,6 @@ export type Executor = (call: ToolCall) => Promise<ToolOutcome>
 
 /** The start of the note a turn cut off by closing leaves. The page matches it (wasInterrupted in app/web/model.js). */
 export const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
-/** The start of the row that says a turn is waiting for the provider. It is not a step the model took. */
-export const WAITING = 'Rate limited by the provider'
 
 export interface Message {
   readonly role: 'user' | 'assistant' | 'tool'
@@ -53,6 +51,10 @@ export interface Message {
   readonly endedAt?: number
   // A `spawn` row: the id of the Claude reply that started the subagent, so those started together are grouped.
   readonly batch?: string
+  /** A line from Flisk Code itself, not a step the model took: a wait for the provider, history left out. */
+  readonly notice?: true
+  /** When a wait for the provider ends. Gone once it answered. */
+  readonly waitUntil?: number
   // The person pinned this message. It sits on the message, so it is saved, restored and forked with the thread.
   readonly pinned?: boolean
 }

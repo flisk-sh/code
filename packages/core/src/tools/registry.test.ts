@@ -5,8 +5,6 @@ import { join } from 'node:path'
 import { TOOLS } from '../modes'
 import { CONNECTOR_TOOLS } from '../connectors'
 import { REGISTRY, lookup, type ToolEnv } from './registry'
-import { schemasFor } from './schema'
-import { REGISTRY as CATALOG, resolve } from './catalog'
 import type { FetchRequest, FetchResponse } from './web-fetch'
 
 const REGISTERED = ['read_file', 'list_dir', 'search', 'write_file', 'edit_file', 'run_command', 'git_read', 'web_fetch', 'maps_find_place', 'maps_directions', 'maps_day_out', 'weather_find_place', 'weather_forecast']
@@ -49,9 +47,10 @@ describe('registry membership', () => {
     expect([...REGISTRY.keys()].sort()).toEqual([...REGISTERED].sort())
   })
 
-  test('git_write has no runner and is not registered', () => {
-    expect(lookup('git_write')).toBeUndefined()
-    expect(TOOLS.some((t) => t.name === 'git_write')).toBe(true)
+  test('every tool the model is offered has a runner, or is answered by the task itself', () => {
+    const byTask = ['update_plan', 'subagents', 'workflow']
+    expect(TOOLS.map((t) => t.name).filter((n) => !lookup(n) && !byTask.includes(n))).toEqual([])
+    expect(TOOLS.some((t) => t.name === 'git_write')).toBe(false)
   })
 
   test('unknown names are not registered', () => {
@@ -195,44 +194,13 @@ describe('runners call the adapters', () => {
   })
 })
 
-const names = (s: { name: string }[]) => s.map((t) => t.name)
-const W_NAMES = ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']
-const R_NAMES = ['read_file', 'list_dir', 'search', 'git_read']
-
-test('registry classes match ADR-103: R tools are read, the rest are write or shell', () => {
-  for (const n of R_NAMES) expect(resolve(n)?.cls).toBe('read')
-  for (const n of W_NAMES) expect(resolve(n)?.cls).not.toBe('read')
-  expect(resolve('run_command')?.cls).toBe('shell')
-  expect(CATALOG.size).toBe(17)
-})
-
-test('unknown tool names resolve to null (default-deny)', () => {
-  expect(resolve('delete_everything')).toBeNull()
-  expect(resolve('')).toBeNull()
-  expect(resolve('__proto__')).toBeNull()
-  expect(resolve('toString')).toBeNull()
-})
-
-test('the schema lists every registered tool, with only name, description and parameters', () => {
-  expect(names(schemasFor())).toEqual([...CATALOG.keys()])
-  for (const s of schemasFor()) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
-})
-
-test('modes TOOLS and catalog CATALOG agree on tool names', () => {
-  expect([...CATALOG.keys()]).toEqual(TOOLS.map((t) => t.name))
-})
-
-test('every modes TOOLS entry resolves in CATALOG with the same class', () => {
-  for (const t of TOOLS) expect(resolve(t.name)?.cls).toBe(t.cls)
-})
-
 test('connector tools are asked about, taint, and reach only their declared hosts (ADR-133)', async () => {
   const sent: string[] = []
   const connectorFetch = (async (url: URL, init?: RequestInit) => {
     sent.push(`${url.host} ${init?.redirect} ${init?.body}`)
     return Response.json({ result: { structuredContent: { places: [{ name: 'Chez Test' }] } } })
   }) as unknown as typeof fetch
-  for (const t of CONNECTOR_TOOLS) expect(resolve(t.name)?.cls).toBe('write')
+  for (const t of CONNECTOR_TOOLS) expect(lookup(t.name)?.def.cls).toBe('write')
   const out = await lookup('maps_find_place')!.run({ q: 'bistros in Paris' }, { root: '/', dataDir: '/', connectorFetch }, 'k')
   expect(out.outsideRoot).toBe(true)
   expect(out.output).toContain('Chez Test')

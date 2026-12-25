@@ -26,7 +26,7 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 - `paths.ts`: path containment inside the project root, the secrets path deny list, and best-effort redaction (ADR-117).
 - `net.ts`: SSRF guard for `web_fetch` (ADR-113). Pure URL and IP checks, plus a resolve-then-pin helper. Fails closed.
 - `claude-code.ts`: the adapter for Claude (this computer): command line, environment allowlist and the verdict on each tool call (ADR-125). `app/server/claude-agent.ts` runs the program and `app/server/agent-hook.ts` takes its hook calls.
-- `env.ts`: the child-process environment allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `TMPDIR`, `SSH_AUTH_SOCK`; ADR-139). Other variables, including provider keys and `GH_TOKEN`, are not passed to children.
+- `env.ts`: the child-process environment allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `TERM`, `TMPDIR`, `SSH_AUTH_SOCK`, `HTTP_PROXY`, `http_proxy`, `HTTPS_PROXY`, `https_proxy`, `NO_PROXY`, `no_proxy`, `ALL_PROXY`, `all_proxy`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `JAVA_HOME`, `ANDROID_HOME`, `GOPATH`, `CI`; ADR-139, ADR-175). A login inside a proxy address is removed, and the person can add names in Settings. Other variables, including provider keys and `GH_TOKEN`, are not passed to children.
 
 ### 2.2 Session orchestration
 

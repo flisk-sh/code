@@ -87,8 +87,7 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
   const { of, list } = useMemo(() => familiesOf(skills ?? []), [skills])
   // A typed search looks through every family, names first, then descriptions.
   const shown = useMemo(() => {
-    // One that cannot be used comes last, with the reason.
-    const all = [...(skills ?? [])].sort((a, b) => Boolean(a.why) - Boolean(b.why) || list.indexOf(of(a)) - list.indexOf(of(b)))
+    const all = [...(skills ?? [])].sort((a, b) => list.indexOf(of(a)) - list.indexOf(of(b)))
     if (!query) return rail === 'all' ? all : all.filter((s) => of(s) === rail)
     const rank = (s) => (s.name.toLowerCase() === query ? 0 : s.name.toLowerCase().startsWith(query) ? 1 : s.name.toLowerCase().includes(query) ? 2 : s.description.toLowerCase().includes(query) ? 3 : 4)
     return all.filter((s) => rank(s) < 4).sort((a, b) => rank(a) - rank(b))
@@ -130,7 +129,7 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
     document.execCommand('insertText', false, '')
     onCommand?.(name)
   }
-  const choose = (item) => (item.why ? undefined : item.command ? run(item.name) : pick(item.name))
+  const choose = (item) => (item.unavailable ? undefined : item.command ? run(item.name) : pick(item.name))
   const keys = (e) => {
     // Keys that finish an input-method composition belong to the input method.
     if (!isOpen || e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -161,8 +160,8 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
           </div>
           <div className="fl-skills-list" role="listbox" aria-label="Skills">
             {items.map((s, i) => (
-              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" tabIndex={-1} aria-selected={i === at} aria-disabled={s.why ? true : undefined} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
-                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.why ? `Cannot be used: ${s.why}` : s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary" className="fl-skill-source">{s.source}</Text> : undefined} />
+              <div key={s.command ? `command:${s.name}` : s.name} ref={i === at ? active : undefined} role="option" aria-disabled={Boolean(s.unavailable)} tabIndex={-1} aria-selected={i === at} onMouseDown={stay} onMouseMove={() => setAt(i)} onClick={() => choose(s)}>
+                <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.unavailable ? `Cannot be used: ${s.unavailable}` : s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary" className="fl-skill-source">{s.source}</Text> : undefined} />
               </div>
             ))}
             {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills or commands in the project’s .claude or in ~/.claude.'}</p>}

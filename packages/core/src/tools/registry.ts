@@ -1,6 +1,6 @@
 // Tool registry (plan section 2). Maps each executable tool name to its ToolDef class from modes.ts TOOLS and to a
 // runner that parses model-supplied args and calls the existing adapter. Gating lives in executor.ts (decideCall),
-// approval lives in session.ts. Tools with no runner here (git_write) are absent and refused by the executor.
+// approval lives in session.ts. Every tool in TOOLS has a runner here, or is answered by the task itself (plan, subagents, workflow).
 import type { runCommand } from '../command'
 import { CONNECTOR_TOOLS, runConnector } from '../connectors'
 import type { gitRead, ReadCall } from '../git'
@@ -9,8 +9,8 @@ import { editFile } from './edit-file'
 import { gitReadTool } from './git-read'
 import { listDirTool } from './list-dir'
 import { readFileTool, ToolError } from './read-file'
-import { runCommandTool } from './run-command'
-import { searchTool } from './search'
+import { DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_SECONDS, runCommandTool } from './run-command'
+import { searchProject } from './search'
 import { webFetchTool, type WebFetchOptions } from './web-fetch'
 import { writeFile } from './write-file'
 
@@ -23,6 +23,8 @@ export interface ToolEnv {
   readonly webFetch?: WebFetchOptions
   readonly connectorFetch?: typeof fetch
   readonly runCommand?: typeof runCommand
+  /** Variable names the person lets commands see, besides the built-in list (ADR-175). */
+  readonly allowEnv?: readonly string[]
   readonly gitRead?: typeof gitRead
   /** Read-only folders beside the project: a local skill's own folder, once the person loaded that skill (ADR-140). */
   readonly readRoots?: readonly string[]
@@ -56,6 +58,15 @@ function optStr(a: ToolArgs, k: string, dflt: string): string {
   if (typeof v !== 'string') throw new ToolError('invalid', `${k} must be a string`)
   return v
 }
+
+// A model may write a number or a yes/no as text.
+function optNum(a: ToolArgs, k: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined {
+  if (a[k] === undefined || a[k] === null || a[k] === '') return undefined
+  const n = Number(a[k])
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new ToolError('invalid', `${k} must be a whole number from ${min}${max < Number.MAX_SAFE_INTEGER ? ` to ${max}` : ''}`)
+  return n
+}
+const flag = (a: ToolArgs, k: string): boolean => a[k] === true || a[k] === 'true'
 
 const json = (v: unknown): ToolRun => ({ output: JSON.stringify(v) })
 
@@ -105,9 +116,9 @@ function parseReadCall(v: unknown): ReadCall {
 const RUNNERS = new Map<string, ToolRunner>([
   // Connector answers are outside content, so they taint like web_fetch.
   ...CONNECTOR_TOOLS.map((t): [string, ToolRunner] => [t.name, async (a, env) => ({ output: JSON.stringify(await runConnector(t.name, a, env.connectorFetch)), outsideRoot: true })]),
-  ['read_file', async (a, env) => json(readFileTool(env.root, str(a, 'path'), { appDataDir: env.dataDir, extraRoots: env.readRoots }))],
+  ['read_file', async (a, env) => json(readFileTool(env.root, str(a, 'path'), { startLine: optNum(a, 'start_line', 1), lines: optNum(a, 'lines', 1), appDataDir: env.dataDir, extraRoots: env.readRoots }))],
   ['list_dir', async (a, env) => json(listDirTool(env.root, optStr(a, 'path', '.'), { appDataDir: env.dataDir, extraRoots: env.readRoots }))],
-  ['search', async (a, env) => json(searchTool(env.root, str(a, 'pattern'), { appDataDir: env.dataDir }))],
+  ['search', async (a, env) => json(await searchProject(env.root, str(a, 'pattern'), { path: optStr(a, 'path', '.') || '.', regex: flag(a, 'regex'), ignoreCase: flag(a, 'ignore_case'), appDataDir: env.dataDir }))],
   [
     'write_file',
     async (a, env, key) =>
@@ -126,7 +137,7 @@ const RUNNERS = new Map<string, ToolRunner>([
   [
     'run_command',
     async (a, env) =>
-      json(await runCommandTool({ argv: parseArgv(a.argv) }, { root: env.root, signal: env.signal, run: env.runCommand, readRoots: env.readRoots })),
+      json(await runCommandTool({ argv: parseArgv(a.argv) }, { root: env.root, signal: env.signal, run: env.runCommand, readRoots: env.readRoots, allowEnv: env.allowEnv, timeoutMs: (optNum(a, 'timeout_seconds', 1, MAX_TIMEOUT_SECONDS) ?? DEFAULT_TIMEOUT_MS / 1000) * 1000 })),
   ],
   [
     'git_read',
@@ -138,7 +149,7 @@ const RUNNERS = new Map<string, ToolRunner>([
       const url = str(a, 'url')
       // Web output is outside the project root, so it always taints (ADR-115 T1).
       if (!env.webFetch) return { output: JSON.stringify({ ok: false, reason: 'web_fetch is not configured' }), outsideRoot: true }
-      return { output: JSON.stringify(await webFetchTool(url, env.webFetch)), outsideRoot: true }
+      return { output: JSON.stringify(await webFetchTool(url, { start: optNum(a, 'start', 0), raw: flag(a, 'raw'), ...env.webFetch })), outsideRoot: true }
     },
   ],
 ])

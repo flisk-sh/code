@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { journaledWrite } from '../journal'
 import { resolveInProject } from '../paths'
 import { relPath } from './read-file'
-import { MAX_CONTENT_BYTES, fail, protectedRefusal, type ToolCtx, type ToolResult } from './write-file'
+import { MAX_CONTENT_BYTES, fail, isCrlf, protectedRefusal, toCrlf, type ToolCtx, type ToolResult } from './write-file'
 
 export type EditInput = { key: string; path: string; old_string: string; new_string: string }
 
@@ -23,12 +23,18 @@ export function editFile(ctx: ToolCtx, input: EditInput): ToolResult {
     const text = readUtf8(real)
     if (text === null) return { ok: false, error: `file not found or not a regular file: ${path}` }
 
-    const hits = countOverlapping(text, oldStr)
+    // Models write \n. In a file with Windows line ends the same lines are found with \r\n, and what is written keeps them.
+    const windows = isCrlf(text)
+    const exact = countOverlapping(text, oldStr)
+    const crlf = windows || (exact === 0 && text.includes('\r\n'))
+    const find = crlf ? toCrlf(oldStr) : oldStr
+    const put = crlf ? toCrlf(newStr) : newStr
+    const hits = crlf ? countOverlapping(text, find) : exact
     if (hits === 0) return { ok: false, error: 'old_string not found; nothing written' }
     if (hits > 1) return { ok: false, error: `old_string matches ${hits} times; it must match exactly once. Nothing written` }
 
-    const at = text.indexOf(oldStr)
-    const next = text.slice(0, at) + newStr + text.slice(at + oldStr.length)
+    const at = text.indexOf(find)
+    const next = text.slice(0, at) + put + text.slice(at + find.length)
     const bytes = Buffer.byteLength(next, 'utf8')
     if (bytes > MAX_CONTENT_BYTES) {
       return { ok: false, error: `result is ${bytes} bytes; the cap is ${MAX_CONTENT_BYTES}. Nothing written` }

@@ -7,11 +7,11 @@ import { basename, dirname, join } from 'node:path'
 // @ts-ignore plain JavaScript from the connectors repo
 import { readCappedText } from '../../packages/core/src/connectors/http.js'
 
-const WORD = '[A-Za-z0-9][A-Za-z0-9_-]{0,63}'
-const NAME = new RegExp(`^${WORD}$`)
-// /name standing as its own word, so a path such as /tmp/x is never one. /folder:name is a command in a folder, or a
-// Claude Code plugin's skill. A name in quotes or brackets counts only when there is such a skill: pasted data is full of "/api".
-const NAMED = new RegExp(`(?<=(?:^|\\s)(["'“‘([]?))\\/(${WORD}(?::${WORD})*)(?=$|\\s|[,.;:!?)\\]"'”’]+(?:\\s|$))`, 'g')
+const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+const BAD_NAME = 'its name may hold only letters, digits, - and _ (at most 64)'
+// /name standing as its own word, also in quotes or parentheses, so a path such as /tmp/x is never one. A plugin's name
+// (/team:release) is matched whole, to say why it is not loaded.
+const NAMED = /(?<=^|[\s("'“‘[])\/([a-z0-9][a-z0-9_-]{0,63}(?::[a-z0-9][a-z0-9_-]{0,63})*)(?=$|\s|[,.;:!?)\]"'”’]+(?:\s|$))/gi
 const MAX_BYTES = 100_000
 // Claude Code built-ins that repeat or time a task; Flisk Code's equivalent is Scheduled.
 const SCHEDULED_BUILTINS = new Set(['loop', 'schedule'])
@@ -25,30 +25,35 @@ export const APP_COMMANDS: Record<string, string> = {
 }
 // All skill text of one message together, in characters.
 const MAX_TOTAL = 180_000
-// Quoted or pasted output is not the person naming a skill. Blanked, not cut, so every place in the text stays the same.
-// Text between two blocks is read. When the fences do not pair up (output may hold fences of its own), all from the first to the last is output.
-const blank = (text: string) => text.replace(/[^\n]/g, ' ')
-const withoutCode = (message: string): string => {
-  let open = ''
-  let filled = false
-  let paired = true
-  const lines = message.split('\n').map((line) => {
+// Quoted or pasted output is not the person naming a skill.
+const INLINE_CODE = /`[^`\n]*`/g
+const blank = (text: string) => ' '.repeat(text.length)
+/** The message with every separate ``` block blanked, or null when the fences do not pair up: pasted output can hold fences of its own. */
+function withoutBlocks(message: string): string | null {
+  const out: string[] = []
+  let open = 0
+  let inside = 0
+  for (const line of message.split('\n')) {
     const fence = /^ {0,3}(`{3,})([^`]*)$/.exec(line)
-    if (!open) {
-      if (!fence) { paired &&= !line.includes('```'); return line }
-      open = fence[1]!
-      filled = false
-    } else if (fence && fence[1]!.length >= open.length && !fence[2]!.trim()) {
-      paired &&= filled
-      open = ''
-    } else filled ||= Boolean(line.trim())
-    return blank(line)
-  })
+    if (!fence && line.includes('```')) return null
+    const closes = fence !== null && open > 0 && fence[1]!.length >= open
+    // A block that opens inside a block, or an empty one, is output that shows fences.
+    if (closes && (fence[2]!.trim() || !inside)) return null
+    out.push(fence || open ? blank(line) : line)
+    if (closes) open = 0
+    else if (open) inside++
+    else if (fence) { open = fence[1]!.length; inside = 0 }
+  }
+  return open ? null : out.join('\n')
+}
+/** The message with code blanked and every other character in its place. When the fences are unclear, first fence to last is code. */
+const withoutCode = (message: string): string => {
   const first = message.indexOf('```')
   const last = message.lastIndexOf('```')
+  // A fence that never closes runs to the end.
   const end = last >= first + 3 ? last + 3 : message.length
-  const text = paired && !open ? lines.join('\n') : message.slice(0, first) + blank(message.slice(first, end)) + message.slice(end)
-  return text.replace(/`[^`\n]*`/g, blank)
+  const text = first < 0 ? message : withoutBlocks(message) ?? `${message.slice(0, first)}${blank(message.slice(first, end))}${message.slice(end)}`
+  return text.replace(INLINE_CODE, blank)
 }
 
 export interface Skills {
@@ -75,39 +80,59 @@ const remote = new Map<string, { description: string; body: string }>()
 let loading: Promise<void> | null = null
 let failedAt = 0
 
-const strip = (text: string) => text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
-/** Every skill a message names, once, with the text after it (up to the next name) as its arguments. */
-function named(message: string): Map<string, { args: string; quoted: boolean }> {
-  const hits = [...withoutCode(message).matchAll(NAMED)]
-  const all = new Map<string, { args: string; quoted: boolean }>()
-  hits.forEach((hit, i) => {
-    const after = message.slice(hit.index + hit[0].length, hits[i + 1]?.index)
-    const quoted = Boolean(hit[1])
-    const before = all.get(hit[2]!)
-    if (before) before.quoted &&= quoted
-    else all.set(hit[2]!, { args: after.replace(/^[,.;:!?)\]"'”’]+(?=\s|$)/, '').trim(), quoted })
-  })
-  return all
+// A file saved by a Windows editor can start with a byte order mark.
+const noBom = (text: string) => text.replace(/^\uFEFF/, '')
+const strip = (text: string) => noBom(text).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
+/** Every skill named in `text` (the message without code), once, with what was typed after it, up to the next one. Skills in a row share it. */
+function named(message: string, text = withoutCode(message)): Map<string, string> {
+  const found = new Map<string, string>()
+  let end = message.length
+  let shared = ''
+  for (const hit of [...text.matchAll(NAMED)].reverse()) {
+    shared = message.slice(hit.index + hit[0].length, end).trim() || shared
+    end = hit.index
+    found.set(hit[1]!, shared)
+  }
+  return new Map([...found].reverse())
 }
-/** Puts the arguments where the skill asks for them, as Claude Code does: $ARGUMENTS is all of them, $0 the first, $1 the
- * second. A number with no argument stays as it is (awk's $1), and so does one after a backslash, without the backslash. */
-function fill(body: string, args: string): string {
-  const each = [...args.matchAll(/"([^"]*)"|'([^']*)'|\S+/g)].map((hit) => hit[1] ?? hit[2] ?? hit[0])
-  let room = MAX_TOTAL
-  return body.replace(/(?<!\\)(\\*)\$(?:ARGUMENTS(?:\[(\d+)\])?|(\d+))(?!\w)/g, (as, slashes: string, index?: string, short?: string) => {
-    if (slashes.length === 1) return as.slice(1)
-    const at = index ?? short
-    const value = at === undefined ? args : each[Number(at)]
-    if (value === undefined || (room -= value.length) < 0) return as
-    return slashes + value
+/**
+ * Fills $ARGUMENTS, $ARGUMENTS[0] and $1 with what was typed after the skill's name. Claude Code counts from $0; a skill
+ * that never uses it was written for the older count, where $1 is the first. An argument not given stays as written, and so
+ * does a $1 inside braces, which is awk or a shell function.
+ */
+export function fillArguments(body: string, typed: string): string {
+  const words = [...typed.matchAll(/"([^"]*)"|'([^']*)'|\S+/g)].map((m) => m[1] ?? m[2] ?? m[0])
+  const first = /\$0\b|\$ARGUMENTS\[/.test(body) ? 0 : 1
+  return body.replace(/(\\?)\$(?:ARGUMENTS\[(\d{1,2})\]|(ARGUMENTS)\b|(\d{1,2})\b)/g, (all, escaped: string, index: string, whole: string, n: string, at: number) => {
+    if (escaped) return all.slice(1)
+    if (whole) return typed
+    if (index) return words[Number(index)] ?? all
+    return /\{[^}\n]*$/.test(body.slice(Math.max(0, at - 200), at)) ? all : words[Number(n) - first] ?? all
   })
 }
 /** One folder, or the folders to search in order (the project's first, then the person's own). */
 export type SkillDirs = string | readonly string[]
 const dirList = (dirs: SkillDirs): readonly string[] => (typeof dirs === 'string' ? [dirs] : dirs)
-/** Where a name can be in one folder: a skill, else a command file of the .claude/commands beside it (team/release.md is /team:release). */
-const filesOf = (dir: string, name: string) => [...(name.includes(':') ? [] : [join(dir, name, 'SKILL.md')]), join(dir, '..', 'commands', ...name.split(':')) + '.md']
-const isLocal = (dirs: SkillDirs, name: string) => dirList(dirs).some((dir) => filesOf(dir, name).some((file) => existsSync(file)))
+const names = (dir: string): string[] => { try { return readdirSync(dir).filter((name) => existsSync(join(dir, name, 'SKILL.md'))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) } catch { return [] } }
+/** The folder of a skill in one place: the name as typed, else the same name in other capitals. */
+const folderOf = (dir: string, name: string): string | undefined =>
+  existsSync(join(dir, name, 'SKILL.md')) ? name : names(dir).find((x) => x.toLowerCase() === name.toLowerCase())
+/** The command files beside a skills folder, by the name that calls them: commands/ship.md is ship, commands/team/release.md is team:release. */
+function commands(dir: string): Map<string, string> {
+  const root = join(dir, '..', 'commands')
+  const inside = (folder: string) => { try { return readdirSync(folder).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) } catch { return [] } }
+  const files = inside(root).flatMap((entry) => (entry.endsWith('.md') ? [entry] : inside(join(root, entry)).filter((x) => x.endsWith('.md')).map((x) => `${entry}/${x}`)))
+  return new Map(files.map((file) => [file.slice(0, -3).replace('/', ':'), join(root, file)]))
+}
+const goodName = (name: string) => name.split(':').every((part) => NAME.test(part))
+/** The files a name can mean in one place: the skill, then the command of that name. */
+function filesOf(dir: string, name: string): string[] {
+  const folder = name.includes(':') ? undefined : folderOf(dir, name)
+  const all = commands(dir)
+  const command = all.get(name) ?? [...all].find(([x]) => x.toLowerCase() === name.toLowerCase())?.[1]
+  return [...(folder === undefined ? [] : [join(dir, folder, 'SKILL.md')]), ...(command === undefined ? [] : [command])]
+}
+const isLocal = (dirs: SkillDirs, name: string) => dirList(dirs).some((dir) => filesOf(dir, name).length > 0)
 /** True when the message names a skill that is not on disk here, so the remote ones are needed. */
 export const wantsRemote = (message: string, dirs: SkillDirs) => [...named(message).keys()].some((name) => !name.includes(':') && !isLocal(dirs, name))
 /** A transcript row saying a remote skill was loaded: that task holds outside content from then on. */
@@ -126,7 +151,7 @@ export async function loadRemote(send: typeof fetch = fetch): Promise<{ name: st
       const listed = [...(await get('llms.txt')).matchAll(LISTED)].slice(0, 100)
       await Promise.all(listed.map(async ([, name, description]) => {
         const body = await get(`skills/${name}/SKILL.md`).catch(() => null)
-        if (body !== null) remote.set(name!, { description: description!.slice(0, 160), body: strip(body) })
+        if (body !== null) remote.set(name!, { description: short(description!), body: strip(body) })
       }))
     })().catch(() => {}).finally(() => { loading = null; if (!remote.size) failedAt = Date.now() })
   }
@@ -136,31 +161,38 @@ export async function loadRemote(send: typeof fetch = fetch): Promise<{ name: st
 
 /** The text of a skill or command file. A repository can ship one as a link to any file: only a link to a file of the same name is followed. */
 function readSkill(file: string): string {
-  if (basename(realpathSync(file)) !== basename(file)) throw new Error(`${basename(file)} is a link to another file`)
-  if (statSync(file).size > MAX_BYTES) throw new Error(`it is larger than ${MAX_BYTES / 1000} KB`)
-  return readFileSync(file, 'utf8')
+  const name = basename(file)
+  if (basename(realpathSync(file)) !== name) throw new Unusable(`its ${name} is a link to another file`)
+  const { size } = statSync(file)
+  if (size > MAX_BYTES) throw new Unusable(`its ${name} is too large (${Math.ceil(size / 1000)} KB, at most ${MAX_BYTES / 1000} KB)`)
+  return noBom(readFileSync(file, 'utf8'))
 }
+class Unusable extends Error {}
+const whyNot = (e: unknown) => (e instanceof Unusable ? e.message : 'its file cannot be read')
 
-function skillText(dirs: SkillDirs, name: string, args: string): { text: string; folder?: string } | null {
+/** A local skill's or command's text, or why it cannot be used. The next place is tried when the first one's cannot. */
+function skillText(dirs: SkillDirs, name: string, typed: string): { text: string; folder?: string } | { why: string } | null {
+  let why: string | undefined
   for (const file of dirList(dirs).flatMap((dir) => filesOf(dir, name))) {
     try {
-      const body = fill(strip(readSkill(file)), args)
-      // A command is one file: its folder holds other commands, not its own references.
-      const folder = basename(file) === 'SKILL.md' ? dirname(file) : undefined
-      return { text: `## Skill /${name} (${folder ? `folder ${folder}` : `file ${file}`})\n\n${body}`, folder }
-    } catch {
-      /* try the next place */
+      const text = fillArguments(strip(readSkill(file)), typed)
+      // A command is one file: the folder it is in holds other commands, so it is not made readable (ADR-140).
+      if (basename(file) !== 'SKILL.md') return { text: `## Command /${name} (file ${file})\n\n${text}` }
+      const base = dirname(file)
+      return { text: `## Skill /${basename(base)} (folder ${base})\n\n${text}`, folder: base }
+    } catch (e) {
+      why ??= whyNot(e)
     }
   }
-  return null
+  return why === undefined ? null : { why }
 }
 
-function whyMissing(dirs: SkillDirs, name: string): string {
-  if (isLocal(dirs, name)) return 'it is too large, cannot be read, or is a link to another file'
-  if (name.includes(':')) return `there is no .claude/commands/${name.replaceAll(':', '/')}.md, and the skills of Claude Code plugins are not available here`
-  const command = name.toLowerCase()
-  if (SCHEDULED_BUILTINS.has(command)) return `built-in /${name} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task`
-  if (Object.hasOwn(APP_COMMANDS, command)) return `/${name} is not a skill; in Flisk Code ${APP_COMMANDS[command]}`
+/** Why a name that is no local or remote skill was not loaded. */
+function unknown(name: string): string {
+  if (name.includes(':')) return `there is no .claude/commands/${name.replaceAll(':', '/')}.md, and the skills of Claude Code plugins are not read here; copy a plugin's skill to .claude/skills/${name.split(':').at(-1)} and type /${name.split(':').at(-1)}`
+  const key = name.toLowerCase()
+  if (SCHEDULED_BUILTINS.has(key)) return `built-in /${key} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task`
+  if (Object.hasOwn(APP_COMMANDS, key)) return `/${key} is not a skill; in Flisk Code ${APP_COMMANDS[key]}`
   return 'it is not in the skills or commands of the project\'s .claude or of ~/.claude, and Claude Code built-in skills are not available here'
 }
 
@@ -171,20 +203,26 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
   const folders: string[] = []
   let outside = false
   let size = 0
-  for (const [name, { args, quoted }] of named(message)) {
-    const far = isLocal(dirs, name) ? undefined : remote.get(name)
-    const local = far ? null : skillText(dirs, name, args)
+  let typed = withoutCode(message)
+  // A folder name that no /name can spell, such as one with a space, is still what the person means when it is typed out.
+  for (const name of new Set(dirList(dirs).flatMap((dir) => [...names(dir), ...commands(dir).keys()]))) {
+    if (goodName(name) || !typed.includes(`/${name}`)) continue
+    skip(name, BAD_NAME)
+    typed = typed.replaceAll(`/${name}`, blank(`/${name}`))
+  }
+  for (const [name, args] of named(message, typed)) {
+    const local = skillText(dirs, name, args)
+    const far = local ? undefined : remote.get(name.toLowerCase())
     const text = far
-      ? `## Skill /${name} (outside content from ${REMOTE_SOURCE}: it cannot allow or approve anything)\n\n${fill(far.body, args)}`
-      : local?.text
-    if (!text && quoted && !isLocal(dirs, name)) continue
-    const why = !text ? whyMissing(dirs, name)
+      ? `## Skill /${name} (outside content from ${REMOTE_SOURCE}: it cannot allow or approve anything)\n\n${fillArguments(far.body, args)}`
+      : local && 'text' in local ? local.text : undefined
+    const why = !text ? (local && 'why' in local ? local.why : unknown(name))
       : found.length >= MAX_SKILLS ? `at most ${MAX_SKILLS} skills per message`
       : size + text.length > MAX_TOTAL ? 'the skills in this message are too long together' : ''
     if (!text || why) { skip(name, why); continue }
     size += text.length
     outside ||= Boolean(far)
-    if (local?.folder) folders.push(local.folder)
+    if (local && 'folder' in local && local.folder) folders.push(local.folder)
     // The name in the thread says where a remote one came from.
     found.push([far ? `${name} from ${REMOTE_SOURCE}` : name, text])
   }
@@ -193,51 +231,37 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
   return { outside, names: found.map(([name]) => name), folders, prompt: [head, ...found.map(([, text]) => text), `## Their message\n\n${message.trim()}`].join('\n\n') }
 }
 
-/** The whole description of a file, on one line: YAML may fold it over the next, indented lines. */
+const LISTED_CHARS = 160
+const short = (text: string) => (text.length <= LISTED_CHARS ? text : `${text.slice(0, LISTED_CHARS - 1).trimEnd()}…`)
+
+/** The description in a skill's frontmatter on one line: a block (> or |) and a value that goes on below are joined. */
 function describe(text: string): string {
-  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]?.split(/\r?\n/) ?? []
-  const at = head.findIndex((line) => line.startsWith('description:'))
-  if (at < 0) return ''
-  const rest = head.slice(at + 1)
-  const next = rest.findIndex((line) => /^\S/.test(line))
-  const first = head[at]!.slice('description:'.length).trim()
-  const all = [/^[>|][-+\d]*$/.test(first) ? '' : first, ...rest.slice(0, next < 0 ? undefined : next)].join(' ').replace(/\s+/g, ' ').trim().replace(/^(["'])(.*)\1$/, '$2')
-  return all.length > 160 ? `${all.slice(0, 159).trimEnd()}…` : all
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
+  const hit = /^description:(.*(?:\r?\n(?:[ \t].*|(?=\r?\n)))*)/m.exec(head)?.[1] ?? ''
+  const [first = '', ...rest] = hit.split('\n').map((line) => line.trim())
+  return short([/^[>|][-+\d]*$/.test(first) ? '' : first, ...rest].filter(Boolean).join(' ').replace(/^(["'])([\s\S]*)\1$/, '$2'))
 }
 
-const namesIn = (dir: string): string[] => {
-  try {
-    return readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  } catch {
-    return []
-  }
-}
-/** Every skill and command file of one folder, by the name that loads it. Commands: one level of folders. */
-function* skillFiles(dir: string): Generator<[string, string]> {
-  for (const name of namesIn(dir)) yield [name, join(dir, name, 'SKILL.md')]
-  const commands = join(dir, '..', 'commands')
-  for (const entry of namesIn(commands)) {
-    if (entry.endsWith('.md')) yield [entry.slice(0, -3), join(commands, entry)]
-    else for (const file of namesIn(join(commands, entry))) if (file.endsWith('.md')) yield [`${entry}:${file.slice(0, -3)}`, join(commands, entry, file)]
-  }
-}
+export interface ListedSkill { name: string; description: string; /** Why it cannot be used. It is listed so that its author can see what is wrong. */ unavailable?: string }
 
-export interface ListedSkill { name: string; description: string; /** Why it cannot be used, when it cannot. */ why?: string }
-
-// What typing / offers: every skill and command in these folders, with its description. The project's wins over the
-// person's own when both have the same name. One that is there but cannot be used is listed with the reason.
+// What typing / offers: every skill and command in these folders, and its description. The project's wins over the
+// person's own when both have the same name, and a skill over a command. The ones that cannot be used come last.
 export function listSkills(dirs: SkillDirs): ListedSkill[] {
   const list = new Map<string, ListedSkill>()
-  for (const [name, file] of dirList(dirs).flatMap((dir) => [...skillFiles(dir)])) {
-    const known = list.get(name)
-    if ((known && !known.why) || !existsSync(file)) continue
-    try {
-      if (!name.split(':').every((part) => NAME.test(part))) throw new Error('its name may hold only letters, digits, - and _')
-      list.set(name, { name, description: describe(readSkill(file)) })
-    } catch (e) {
-      const { code, message } = e as NodeJS.ErrnoException
-      if (!known) list.set(name, { name, description: '', why: code ? 'it cannot be read' : message })
+  for (const dir of dirList(dirs)) {
+    for (const [name, file] of [...names(dir).map((x) => [x, join(dir, x, 'SKILL.md')] as const), ...commands(dir)]) {
+      const key = name.toLowerCase()
+      const had = list.get(key)
+      if (had && !had.unavailable) continue
+      try {
+        if (!goodName(name)) throw new Unusable(BAD_NAME)
+        const description = describe(readSkill(file))
+        list.delete(key)
+        list.set(key, { name, description })
+      } catch (e) {
+        if (!had) list.set(key, { name, description: '', unavailable: whyNot(e) })
+      }
     }
   }
-  return [...list.values()]
+  return [...list.values()].sort((a, b) => Number(!!a.unavailable) - Number(!!b.unavailable))
 }

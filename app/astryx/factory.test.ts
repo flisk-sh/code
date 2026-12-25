@@ -458,7 +458,7 @@ describe('the Skills row', () => {
     expect(skillKey({ key: 'Enter', shiftKey: true }, lint, null)).toBeNull()
   })
   test('a skill that cannot be used is not picked, so Enter sends', () => {
-    for (const key of ['Tab', 'Enter']) expect(skillKey({ key }, { name: 'huge', why: 'too large' }, { query: 'huge' })).toBeNull()
+    for (const key of ['Tab', 'Enter']) expect(skillKey({ key }, { name: 'huge', unavailable: 'too large' }, { query: 'huge' })).toBeNull()
   })
   test('Skills on a page leaves it and opens the menu', () => {
     for (const page of ['usage', 'scheduled', null]) expect(skillsClick(page)).toEqual({ page: null, skillsOpen: true })

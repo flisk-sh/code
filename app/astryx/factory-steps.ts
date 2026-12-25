@@ -299,7 +299,7 @@ export const skillsClick = (_page) => ({ page: null, skillsOpen: true })
 /** What a key does to the row it stands on in the open skill list. `word` is the /word at the caret, or null when the list was opened by a button. */
 export const skillKey = ({ key, shiftKey }, item, word) => {
   if (key === 'Tab' && !word) return 'leave'
-  if (!item || item.why) return null
+  if (!item || item.unavailable) return null
   const query = word?.query ?? ''
   if (key === 'Tab') return 'choose'
   return key === 'Enter' && !shiftKey && (item.command ? item.name === query : item.name.toLowerCase().includes(query)) ? 'choose' : null

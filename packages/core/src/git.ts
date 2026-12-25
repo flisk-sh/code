@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { childEnv } from './env'
-import { isSecretPath as pathsIsSecret } from './paths'
+import { isSecretName as isSecretPath, SECRET_DIRS, SECRET_FILES, SECRET_PAIRS } from './path-class'
 import { bin } from './bin'
 
 export type ReadCall = { sub: string; flags?: string[]; revs?: string[]; paths?: string[] }
@@ -43,25 +43,9 @@ export const GUARD_ENV: Record<string, string> = (() => {
 const REV = /^[\w./~^@{}:-]{1,200}$/
 const CORE_BAD = new Set(['fsmonitor', 'sshcommand', 'hookspath'])
 const MAX_OUTPUT = 2_000_000
-// ADR-117 deny list (paths.ts) plus the extra key and credential names this file always covered.
-// Both the given casing and lowercase are checked, so .ENV and .Ssh/ are caught too.
-const EXTRA_SECRET = /(^|\/)(credentials(\..*)?|id_ed25519(\.pub)?|id_ecdsa(\.pub)?|[^/]*\.(key|p12|pfx))$/
-export const isSecretPath = (p: string): boolean => {
-  const lower = p.toLowerCase()
-  return pathsIsSecret(p) || pathsIsSecret(lower) || EXTRA_SECRET.test(lower)
-}
-
-// Pathspec excludes for the deny list above. Appended to every diff, show and log so the patch of a
-// tracked secret file is dropped. Case-insensitive, to match isSecretPath.
-const SECRET_EXCLUDE_GLOBS = [
-  '**/.env*', '**/.env*/**', '**/*.pem', '**/id_rsa*', '**/id_ed25519*', '**/id_ecdsa*', '**/credentials*',
-  '**/*.key', '**/*.p12', '**/*.pfx', '**/.ssh/**', '**/.aws/**', '**/.netrc', '**/.npmrc',
-  '**/.config/gh/**', '**/Library/Keychains/**',
-]
-const SECRET_EXCLUDES = SECRET_EXCLUDE_GLOBS.map((g) => `:(exclude,glob,icase)${g}`)
-// Every name kept out of a list of changes: the deny list, and the two globs above that reach further (any name that
-// starts .env, a file name that starts "credentials"). git drops those from a diff; ls-files takes no excludes.
-export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(?:(?:^|\/)\.env|(?:^|\/)credentials[^/]*$)/i.test(p)
+// Pathspec excludes for the deny list (path-class.ts). Appended to every diff, show and log, so the patch of a tracked
+// secret file is dropped.
+const SECRET_EXCLUDES = [...SECRET_FILES, ...[...SECRET_DIRS, ...SECRET_PAIRS].flatMap((d) => [d, `${d}/**`])].map((g) => `:(exclude,glob,icase)**/${g}`)
 
 // Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused. Not after
 // ':(literal)', where git globs nothing and a '[' is part of the name (app/[id]/page.tsx).

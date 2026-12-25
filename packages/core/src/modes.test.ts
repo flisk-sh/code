@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CLEAN, afterResult, canAutoWrite, clearTaint, decideCall, finalDecision, isExecSensitive, schemasFor, TOOLS } from './modes'
+import { CLEAN, afterResult, clearTaint, decideCall, finalDecision, schemasFor, TOOLS } from './modes'
 
 const names = (s: { name: string }[]) => s.map((t) => t.name)
 
@@ -47,21 +47,4 @@ test('tainted non-read calls never come out auto', () => {
   expect(finalDecision('auto', 'read', { tainted: true })).toBe('auto')
   expect(finalDecision('deny', 'write', { tainted: true })).toBe('deny')
   expect(finalDecision('auto', 'write', CLEAN)).toBe('auto')
-})
-
-test('execution-sensitive paths are detected at any depth where the rule applies', () => {
-  for (const p of ['.git/config', 'sub/.git/HEAD', '.github/workflows/check.yml', '.claude/settings.json', 'sub/.mcp.json', 'package.json', 'pkg/Makefile', 'bun.lock', 'a/.npmrc', '.github\\workflows\\x.yml']) {
-    expect(isExecSensitive(p)).toBe(true)
-  }
-  for (const p of ['src/a.ts', 'docs/github.md', 'notes/package.json.bak.txt']) expect(isExecSensitive(p)).toBe(false)
-})
-
-test('T3: auto write needs autonomous, clean taint, inside root, not denied, not sensitive', () => {
-  const ok = { autonomous: true, taint: CLEAN, rel: 'src/a.ts', inRoot: true, denied: false }
-  expect(canAutoWrite(ok)).toBe(true)
-  expect(canAutoWrite({ ...ok, autonomous: false })).toBe(false)
-  expect(canAutoWrite({ ...ok, taint: { tainted: true } })).toBe(false)
-  expect(canAutoWrite({ ...ok, inRoot: false })).toBe(false)
-  expect(canAutoWrite({ ...ok, denied: true })).toBe(false)
-  expect(canAutoWrite({ ...ok, rel: 'package.json' })).toBe(false)
 })

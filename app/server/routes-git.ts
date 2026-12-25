@@ -6,7 +6,8 @@
 // keys and known token shapes masked. Dependencies are injected so tests can run without a real repo.
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { changedNames, gitRead, isUnlisted } from '../../packages/core/src/git'
+import { changedNames, gitRead } from '../../packages/core/src/git'
+import { isSecretName } from '../../packages/core/src/path-class'
 import { loadBranchChanges, loadGitPanel, type BranchFile, type GitRead } from '../../packages/core/src/git-panel'
 import { isInside } from '../../packages/core/src/paths'
 import { redact } from '../../packages/core/src/redact'
@@ -91,8 +92,8 @@ function listable(repo: string, files: readonly BranchFile[]): { files: BranchFi
   const budget = { left: MAX_COUNT_BYTES }
   const out: BranchFile[] = []
   for (const f of files) {
-    // git's pathspec excludes and the deny list each cover names the other misses, and untracked files get neither.
-    if (isUnlisted(f.path)) continue
+    // git leaves these out of a diff itself, but not out of the untracked files.
+    if (isSecretName(f.path)) continue
     const entry = f.status === 'untracked' ? untrackedEntry(realRepo, join(repo, f.path), f, budget) : f
     if (!entry) continue
     if (out.length === MAX_LISTED) return { files: out, truncated: true }
@@ -164,12 +165,12 @@ export async function handleChanges(req: Request, guardOpts: GuardOpts, deps: Gi
       const totals = files.reduce((t, f) => ({ files: t.files + 1, added: t.added + (f.added ?? 0), deleted: t.deleted + (f.deleted ?? 0) }), { files: 0, added: 0, deleted: 0 })
       // git's excludes drop tracked names before they get here, so those are asked for by name alone.
       const names = new Set([...((await changedNames(repo, found.base)) ?? []), ...found.files.map((f) => f.path)])
-      const hidden = [...names].filter(isUnlisted).length
+      const hidden = [...names].filter(isSecretName).length
       return json({ ok: true, base: found.base, branch: found.branch, files, totals, truncated: truncated || found.truncated, hidden })
     }
     // Only a file in the list: the path asked for is never opened as given.
     const file = files.find((f) => f.path === path)
-    if (!file) return unlisted()
+    if (!file) return isSecretName(path) ? json({ path, note: 'Not shown: its name says it holds secrets.' }) : unlisted()
     // A file replaced by a folder, or the reverse: git would print the folder's files along with it.
     const shared = () => found.files.some((f) => f.status !== 'untracked' && f.path.startsWith(`${file.path}/`))
     // The folder is checked again for tracked files: a link on the way would lead the read out of the project.

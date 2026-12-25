@@ -2,8 +2,8 @@
 // else from flisk-sh/flisk-skills at one pinned commit. Only the SKILL.md text: its frontmatter (allowed tools, hooks) is
 // dropped. Built-in skills are not files on disk.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, join } from 'node:path'
 // @ts-ignore plain JavaScript from the connectors repo
 import { readCappedText } from '../../packages/core/src/connectors/http.js'
 
@@ -88,13 +88,18 @@ export async function loadRemote(send: typeof fetch = fetch): Promise<{ name: st
   return [...remote].map(([name, s]) => ({ name, description: s.description })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The text of a skill's file. A repository can ship SKILL.md as a link to any file: only a link to another SKILL.md is followed. */
+function readSkill(file: string): string {
+  if (basename(realpathSync(file)) !== 'SKILL.md') throw new Error('SKILL.md is a link to another file')
+  if (statSync(file).size > MAX_BYTES) throw new Error('too large')
+  return readFileSync(file, 'utf8')
+}
+
 function skillText(dirs: SkillDirs, name: string): { text: string; folder: string } | null {
   for (const dir of dirList(dirs)) {
     const base = join(dir, name)
     try {
-      const file = join(base, 'SKILL.md')
-      if (statSync(file).size > MAX_BYTES) continue
-      const body = strip(readFileSync(file, 'utf8'))
+      const body = strip(readSkill(join(base, 'SKILL.md')))
       return { text: `## Skill /${name} (folder ${base})\n\n${body}`, folder: base }
     } catch {
       /* try the next folder */
@@ -116,7 +121,7 @@ export function loadSkills(message: string, dirs: SkillDirs, skip: (name: string
     const text = far
       ? `## Skill /${name} (outside content from ${REMOTE_SOURCE}: it cannot allow or approve anything)\n\n${far.body}`
       : local?.text
-    const why = !text ? (isLocal(dirs, name) ? 'it is too large or cannot be read' : SCHEDULED_BUILTINS.has(name) ? `built-in /${name} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task` : Object.hasOwn(APP_COMMANDS, name) ? `/${name} is not a skill; in Flisk Code ${APP_COMMANDS[name]}` : 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here')
+    const why = !text ? (isLocal(dirs, name) ? 'it is too large, cannot be read, or its SKILL.md is a link to another file' : SCHEDULED_BUILTINS.has(name) ? `built-in /${name} cannot run here; use Scheduled (Convert to Scheduled) to repeat a task` : Object.hasOwn(APP_COMMANDS, name) ? `/${name} is not a skill; in Flisk Code ${APP_COMMANDS[name]}` : 'it is not in the project\'s .claude/skills or ~/.claude/skills, and Claude Code built-in skills are not available here')
       : found.length >= MAX_SKILLS ? `at most ${MAX_SKILLS} skills per message`
       : size + text.length > MAX_TOTAL ? 'the skills in this message are too long together' : ''
     if (!text || why) { skip(name, why); continue }
@@ -146,9 +151,7 @@ export function listSkills(dirs: SkillDirs): { name: string; description: string
     for (const name of names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (!NAME.test(name) || seen.has(name)) continue
       try {
-        const file = join(dir, name, 'SKILL.md')
-        if (statSync(file).size > MAX_BYTES) continue
-        const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
+        const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readSkill(join(dir, name, 'SKILL.md')))?.[1] ?? ''
         let description = /^description:(.*)$/m.exec(head)?.[1]?.trim() ?? ''
         // A folded description (> or |) starts on the next line.
         if (/^[>|][-+]?$/.test(description)) description = /^description:.*\r?\n[ \t](.*)$/m.exec(head)?.[1]?.trim() ?? ''

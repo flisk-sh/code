@@ -102,3 +102,12 @@ test('masks Flisk Code own links, typed or printed, and leaves other links alone
   const other = `https://github.com/a/b/blob/${secret}#L1 http://127.0.0.1:3000/docs#install`
   expect(maskOwnLinks(other)).toBe(other)
 })
+
+test('masks Stripe restricted, Azure, SendGrid, GitLab and Hugging Face tokens and Basic auth (issue 294)', () => {
+  // Joined here, so that no whole token shape stands in the repository.
+  const tail = 'abcdefghijklmnopqrstuv'
+  for (const s of [`rk_${'live'}_51H8${tail}`, `SG${'.'}${tail}.${tail}0123456789`, `glpat${'-'}${tail}`, `hf${'_'}${tail}ABCDEFGH`]) expect(redact(`x ${s} y`)).toBe('x [redacted] y')
+  expect(redact(`AccountName=a;AccountKey=${tail}0123456789+/==;EndpointSuffix=b`)).toBe('AccountName=a;AccountKey=[redacted];EndpointSuffix=b')
+  expect(redact('Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ1Ng==')).toBe('Authorization: Basic [redacted]')
+  expect(redact('Basic understanding of hf_models')).toBe('Basic understanding of hf_models')
+})

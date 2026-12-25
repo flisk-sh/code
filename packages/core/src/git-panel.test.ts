@@ -140,6 +140,14 @@ describe('buildCommitDraft', () => {
     expect(buildCommitDraft([])).toBe('')
   })
 
+  test('never proposes a file that holds secrets, and keeps a name with a line break on one line (issue 305)', () => {
+    const draft = buildCommitDraft([file({ path: '.env' }), file({ path: 'config/secrets.yml' }), file({ path: 'new\nline.txt' })])
+    expect(draft).not.toMatch(/\.env|secrets/)
+    expect(draft).toContain('"new\\nline.txt"')
+    expect(draft.trim().split('\n')).toHaveLength(3)
+    expect(buildCommitDraft([file({ path: '.env' })])).toBe('')
+  })
+
   test('names a single file in the subject', () => {
     const draft = buildCommitDraft([file({ path: 'src/a.ts', added: 2, deleted: 1 })])
     expect(draft).toBe('Update src/a.ts\n\n- modified src/a.ts (+2 -1)')

@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isProtectedPath, PROTECTED_NOTE, SECRET_DIRS, SECRET_FILES, SECRET_PAIRS } from './path-class'
 import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from './paths'
 import type { Effort } from './policy'
 import { readOnlyCommand } from './read-only-command'
@@ -76,13 +77,7 @@ export function claudeEnv(source: Record<string, string | undefined>, path: stri
 }
 
 // A second layer under the hook, mirroring isSecretPath: a Grep over a folder cannot be filtered by the hook.
-const SECRET_FILES = [
-  '.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', 'id_rsa*', 'id_dsa*', 'id_ecdsa*', 'id_ed25519*',
-  '.pypirc', '.htpasswd', '.my.cnf', '.dockercfg', '.s3cfg', '.netrc', '.npmrc', '.git-credentials', '.pgpass', '.claude.json',
-  '.docker/config.json', '.claude/.credentials.json',
-]
-const SECRET_DIRS = ['.env', '.env.*', '.ssh', '.aws', '.gnupg', '.kube', '.azure', '.flisk-ai-bridge', '.config/gh', '.config/gcloud', 'Library/Keychains', '.git']
-export const DENY_RULES: readonly string[] = [...SECRET_FILES.map((f) => `Read(**/${f})`), ...SECRET_DIRS.map((d) => `Read(**/${d}/**)`)]
+export const DENY_RULES: readonly string[] = [...[...SECRET_FILES, ...SECRET_PAIRS].map((f) => `Read(**/${f})`), ...[...SECRET_DIRS, ...SECRET_PAIRS, '.git'].map((d) => `Read(**/${d}/**)`)]
 
 export interface ArgsInput {
   model: string
@@ -452,7 +447,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   if (file === null) return deny('file_path is required')
   const real = inProject(file)
   const rel = shown(real)
-  if (relative(baseOf(real)!, real).split(sep).some((s) => PROTECTED.includes(s.toLowerCase()))) return deny(`${rel} is protected: change it yourself`)
+  if (isProtectedPath(relative(baseOf(real)!, real))) return deny(`${rel} is protected: ${PROTECTED_NOTE}`)
   // A write through a link may replace the link instead of the file, which undo could not restore.
   if (lstatSync(resolve(realRoot, file), { throwIfNoEntry: false })?.isSymbolicLink()) return deny(`${file} is a symbolic link; use ${rel}`)
   if (tool === 'Write') {

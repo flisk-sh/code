@@ -2,6 +2,7 @@
 import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isSecretName } from './path-class'
 import { redact as unifiedRedact } from './redact'
 
 export type PathErrorCode = 'escape' | 'app-data' | 'secret'
@@ -49,28 +50,8 @@ function isDanglingLink(p: string): boolean {
   }
 }
 
-// Plaintext credential files that the auto-run read tools must never return.
-const PLAIN_CREDENTIAL_FILES = new Set(['.pypirc', '.htpasswd', '.my.cnf', '.dockercfg', '.s3cfg', '.claude.json'])
-
-// Secret-path deny list (ADR-117). Checks every segment of the real path.
-// Matching is case-insensitive: the default APFS volume on darwin is case-insensitive,
-// so '.ENV' and '.env' name the same file.
-export function isSecretPath(p: string): boolean {
-  const segs = p.split(sep).filter(Boolean).map((s) => s.toLowerCase())
-  const base = segs[segs.length - 1] ?? ''
-  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base) || /^id_(rsa|dsa|ecdsa|ed25519)/.test(base)) return true
-  if (PLAIN_CREDENTIAL_FILES.has(base)) return true
-  return segs.some((seg, i) => {
-    if (/^\.env(\.|$)/.test(seg)) return true
-    if (['.ssh', '.aws', '.netrc', '.npmrc', '.git-credentials', '.pgpass', '.gnupg', '.kube', '.azure', '.flisk-ai-bridge'].includes(seg)) {
-      return true
-    }
-    if (seg === '.docker' && segs[i + 1] === 'config.json') return true
-    if (seg === '.claude' && segs[i + 1] === '.credentials.json') return true
-    if (seg === '.config' && (segs[i + 1] === 'gh' || segs[i + 1] === 'gcloud')) return true
-    return seg === 'library' && segs[i + 1] === 'keychains'
-  })
-}
+// Secret-path deny list (ADR-117, ADR-173): the names are in path-class.ts.
+export const isSecretPath = isSecretName
 
 // Resolve target (absolute, or relative to root) to its real path, or throw PathError.
 // Rejects escapes from root, paths into appDataDir, and secret paths.

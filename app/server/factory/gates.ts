@@ -1,6 +1,8 @@
 // Factory's decisions (ADR-158), all pure: what may be merged, what waits for the person, when a run stops, which issue
 // is next, when a new check may block, and what a task's reply says. Nothing here reads a file, a clock or a network.
 
+import { heldAs } from '../../../packages/core/src/path-class'
+
 export interface Check { name: string; app?: string; status?: string; conclusion?: string; state?: string }
 export interface CheckName { name: string; app?: string }
 export interface Change { status: string; path: string; /** Lines the change takes out, and lines it adds that skip a test. */ removed: number; skips: number; /** Removed lines that are a test, it, describe, expect or assert line. Missing means weak. */ weak?: number; /** Its own diff was too large to read: it is never hidden, and always needs a click. */ unread?: boolean }
@@ -25,6 +27,8 @@ export interface GateFacts {
   /** The paths the item declared it would touch. */
   files: string[]
   predicates: Predicate[]
+  /** The project's own globs from .flisk/protected on the base branch. */
+  guarded?: string[]
   results: Result[]
   verdict?: Verdict
   patchId: string
@@ -98,41 +102,32 @@ export function mergeGate(f: GateFacts): Gate {
   // A draft Factory made is lifted once the verifier passed this very commit and patch; a person's draft is never.
   const ours = pr.draft && f.madeDraft === true
   if (ours && (v.head !== pr.head || v.patchId !== f.patchId)) return no('verify', 'no verifier verdict covers this commit')
-  const held = [...needsPerson(f.changed, f.files, f.predicates), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
+  const held = [...needsPerson(f.changed, f.files, f.predicates, f.guarded), ...(pr.draft && !ours ? ['it is a draft'] : []), ...(f.co ? ['Co-Factory asks before every merge'] : [])]
   if (held.length && f.clicked !== f.patchId) {
-    const onlyChange = (!pr.draft || ours) && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates)
+    const onlyChange = (!pr.draft || ours) && !f.co && f.gel === true && gelCovers(f.changed, f.files, f.predicates, f.guarded)
     return onlyChange ? (ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', GEL_PROOF)) : no('person', held.join('; '))
   }
   return ours ? no('ready', 'the verifier passed this commit, so Factory takes the draft off') : no('merge', 'every check is green')
 }
 
-const PROTECTED: readonly [RegExp, string][] = [
-  [/(?:^|\/)(?:\.github\/|\.(?:claude|githooks|husky)\/|\.(?:mcp\.json|gitattributes)$)/, 'CI, hooks or agent settings'],
-  [/(?:^|\/)(?:auth|login|secrets?|billing|payments?|migrations?|deploy)(?:[^/]*\/|[^/.]*\.[^/]*$)/i, 'auth, secrets, billing, migration or deploy'],
-  [/(?:^|\/)(?:Dockerfile[^/]*|wrangler\.(?:toml|jsonc?)|render\.yaml)$|\.tf$/i, 'auth, secrets, billing, migration or deploy'],
-  [/(^|\/)(budget\/|guards\/|scripts\/(check|pre-push)[^/]*)|baseline[^/]*\.json$|(^|\/)(tsconfig[^/]*\.json|package\.json|bunfig\.toml|\.npmrc|Makefile|AGENTS\.md|CLAUDE\.md|gel\.json|CODEOWNERS)$|(^|\/)\.?(eslint|biome|prettier|swiftlint)[^/]*$/, 'a gate or its configuration'],
-  [/(^|\/)(bun\.lockb?|pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|\.yarnrc(?:\.yml)?|\.nvmrc|\.node-version|\.tool-versions|\.python-version|\.ruby-version|rust-toolchain(?:\.toml)?|Cargo\.(?:lock|toml)|Package\.(?:resolved|swift)|go\.(?:mod|sum|work(?:\.sum)?)|requirements[^/]*\.(?:txt|in)|pyproject\.toml|setup\.(?:py|cfg)|poetry\.lock|Pipfile(?:\.lock)?|uv\.lock|Gemfile(?:\.lock)?|[^/]+\.gemspec|pom\.xml|(?:build|settings)\.gradle(?:\.kts)?|gradle\.properties|composer\.(?:json|lock)|packages\.lock\.json|Directory\.Packages\.props|[^/]+\.(?:cs|fs|vb)proj)$/, 'a dependency or toolchain file'],
-  [/(^|\/)(\.env(?!\.(?:example|sample|template)$)[^/]*|\.envrc|credentials[^/]*\.(?:json|ya?ml|toml|ini)|\.netrc|\.gitlab-ci\.ya?ml|Jenkinsfile[^/]*|azure-pipelines[^/]*\.ya?ml|bitbucket-pipelines\.ya?ml|\.pre-commit-config\.ya?ml|\.travis\.ya?ml|\.drone\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml|appveyor\.ya?ml|Procfile|app\.ya?ml|(?:docker-)?compose[^/]*\.ya?ml|nginx\.conf|vercel\.json|netlify\.toml|fly\.toml|serverless\.ya?ml|(?:values|Chart)[^/]*\.ya?ml)$|(^|\/)(\.circleci|\.gitlab|\.buildkite|\.azure-pipelines|helm|charts?)\/|(^|\/)config\/(?:production|prod|staging|secrets?|credentials)[^/]*$/i, 'secrets, or CI, build or deploy configuration'],
-  [/(?:(?:^|\/)(?:__snapshots__|fixtures|test-?helpers?)\/|\.snap$)/, 'test fixtures or snapshots'],
-]
 export const GEL_PROOF = 'GEL proved the change is tested'
 const FACTORY_DIR = 'app/server/factory/'
 
 const EDITED_TEST = 'removes or changes existing test lines'
 
 /** Whether one change's only reasons for the person are ones GEL's proof answers. */
-function gelAnswers(c: Change, files: readonly string[], predicates: readonly Predicate[]): boolean {
-  const why = needsPerson([c], files, predicates)
+function gelAnswers(c: Change, files: readonly string[], predicates: readonly Predicate[], guarded: readonly string[]): boolean {
+  const why = needsPerson([c], files, predicates, guarded)
   if (!why.length) return true
   if (c.unread || why.length > 1) return false
-  if (PROTECTED.some(([re]) => re.test(c.path))) return c.path.startsWith(FACTORY_DIR)
+  if (heldAs(c.path, guarded)) return c.path.startsWith(FACTORY_DIR)
   return TEST_FILE.test(c.path) && c.status !== 'A' && c.skips === 0 && why[0]?.endsWith(EDITED_TEST) === true
 }
 
 /** Every reason for the person is an edited existing test file or a protected file under app/server/factory, and no test file loses a test or assertion line. */
-export function gelCovers(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[]): boolean {
+export function gelCovers(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[], guarded: readonly string[] = []): boolean {
   if (!changed.length || changed.some((c) => TEST_FILE.test(c.path) && (c.weak ?? 1) > 0)) return false
-  return changed.every((c) => gelAnswers(c, files, predicates))
+  return changed.every((c) => gelAnswers(c, files, predicates, guarded))
 }
 
 /** Test files of JS/TS, Swift, Go, Python, Ruby, Java/Kotlin, C# and PHP. */
@@ -146,14 +141,14 @@ export function inPaths(path: string, files: readonly string[]): boolean {
 }
 
 /** Why a change may not merge without a click (ADR-158 points 7 and 8). */
-export function needsPerson(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[]): string[] {
+export function needsPerson(changed: readonly Change[], files: readonly string[], predicates: readonly Predicate[], guarded: readonly string[] = []): string[] {
   const out: string[] = []
   const named = new Set(predicates.flatMap((p) => p.argv.map((a) => a.replace(/^\.\//, ''))))
   if (!changed.length) out.push('the change could not be read')
   for (const c of changed) if (c.unread) out.push(`${c.path} was too large to read`)
   for (const c of changed) {
-    const hit = PROTECTED.find(([re]) => re.test(c.path))
-    if (hit) out.push(`${c.path} is ${hit[1]}`)
+    const held = heldAs(c.path, guarded)
+    if (held) out.push(`${c.path} is ${held}`)
     // Changing a file a check runs could weaken the check. A new one inside the item's paths is the item's own test.
     else if (named.has(c.path) && !(c.status === 'A' && inPaths(c.path, files))) out.push(`${c.path} is run by a predicate`)
     else if (TEST_FILE.test(c.path) && c.status !== 'A' && c.removed > 0) out.push(`${c.path} ${EDITED_TEST}`)

@@ -62,7 +62,7 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 - `agent-runtime.ts`: one agent per task. Joins the session, the loop, the tool executor and the approval step, answers a card itself in Autopilot (ADR-126, ADR-148), runs subagents and workflows (ADR-137, ADR-138) and saves the task.
 - `claude-agent.ts`: runs the person's own Claude Code for a turn (ADR-125).
 - `threads.ts`: tasks on disk (ADR-131). `worktrees.ts`: a worktree and branch per task (ADR-146).
-- `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158).
+- `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158). Both read a pull request through `pull-request-read.ts` (ADR-176).
 - `terminal.ts`: the person's own shell, on its own origin (ADR-127). `agent-api.ts`: the key for one outside program (ADR-153).
 - `guard.ts`: loopback request guard. Exact Host, exact Origin when present, and the per-launch token (ADR-121).
 - `routes-agent.ts`: the route handler factory for `/api/tasks` and what hangs off a task (messages, mode, stop), `/api/autopilot`, `/api/approvals`, `/api/undo` and `/api/diff`. Every dependency is an injected narrow port, so this module does not import the executor. `index.ts` mounts it behind `guard()`. Approval decisions are not made here; they happen on the approval origin (ADR-105).

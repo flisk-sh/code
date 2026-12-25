@@ -8,7 +8,7 @@ import { loadThreads } from './threads'
 // @ts-ignore plain JavaScript
 import { wasInterrupted } from '../web/model.js'
 import { createAgentRuntime } from './agent-runtime'
-import { listSkills, loadSkills } from './skills'
+import { fillArguments, listSkills, loadSkills } from './skills'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -547,7 +547,7 @@ describe('loadSkills', () => {
     expect(skill.prompt).not.toContain('allowed-tools')
   })
 
-  test('a SKILL.md that is a link to another file is never read or listed (issue 306)', () => {
+  test('a SKILL.md that is a link to another file is never read (issue 306)', () => {
     const own = mkdtempSync(join(tmpdir(), 'skills-link-'))
     writeFileSync(join(own, 'notes'), 'PRIVATE')
     for (const name of ['bad', 'good']) mkdirSync(join(own, 'all', name), { recursive: true })
@@ -557,7 +557,71 @@ describe('loadSkills', () => {
     expect(loadSkills('/bad go', join(own, 'all'), (_, w) => why.push(w))).toBeNull()
     expect(why[0]).toContain('link to another file')
     expect(loadSkills('/good go', join(own, 'all'))?.names).toEqual(['good'])
-    expect(listSkills(join(own, 'all')).map((x) => x.name)).toEqual(['good'])
+    expect(listSkills(join(own, 'all'))).toEqual([{ name: 'good', description: '' }, { name: 'bad', description: '', unavailable: expect.stringContaining('link to another file') }])
+    rmSync(own, { recursive: true, force: true })
+  })
+
+  const folder = (files: Record<string, string>) => {
+    const own = mkdtempSync(join(tmpdir(), 'skills-made-'))
+    for (const [name, text] of Object.entries(files)) { mkdirSync(join(own, name)); writeFileSync(join(own, name, 'SKILL.md'), text) }
+    return own
+  }
+  const load = (message: string, own: string) => {
+    const why: string[] = []
+    const got = loadSkills(message, own, (name, w) => why.push(`${name}: ${w}`))
+    return { names: got?.names ?? [], prompt: got?.prompt ?? '', why }
+  }
+
+  test('what is typed after a skill fills its placeholders (issue 376)', () => {
+    const own = folder({ deploy: 'Deploy service $ARGUMENTS to production. First arg: $1.', check: 'Check $ARGUMENTS.' })
+    expect(load('/deploy billing-api staging', own).prompt).toContain('Deploy service billing-api staging to production. First arg: billing-api.')
+    // Each gets what follows it; two in a row share it.
+    const both = load('/deploy api then /check the logs', own).prompt
+    expect(both).toContain('Deploy service api then to production')
+    expect(both).toContain('Check the logs.')
+    expect(load('/deploy /check web', own).prompt).toContain('Deploy service web to production')
+    expect(fillArguments('$0 to $1, all: $ARGUMENTS[0]', '"my app" prod')).toBe('my app to prod, all: my app')
+    // Not given, escaped, or awk's own: as written. Typed text is never read as a placeholder.
+    expect(fillArguments("$2 costs \\$1, awk '{print $1}'", 'x')).toBe("$2 costs $1, awk '{print $1}'")
+    expect(fillArguments('Do $ARGUMENTS', '$1 and $& now')).toBe('Do $1 and $& now')
+    rmSync(own, { recursive: true, force: true })
+  })
+
+  test('a skill is found with capitals, in quotes or parentheses, and between two code blocks (issue 378)', () => {
+    const own = folder({ 'Release-Notes': 'notes', lint: 'lint' })
+    expect(load('/Release-Notes please', own).names).toEqual(['Release-Notes'])
+    expect(load('/release-notes please', own).names).toEqual(['release-notes'])
+    for (const message of ['please (run /lint) now', '(/lint)', '"/lint".', '```\na\n```\nRun /lint on it\n```ts\nb\n```']) expect([message, load(message, own).names]).toEqual([message, ['lint']])
+    // One block, blocks inside a block, and a fence never closed stay code.
+    for (const message of ['```\n/lint\n```', '````\n```\n/lint\n```\n````', '```\nout\n```sh\n/lint\n```\n```', '```\n/lint']) expect([message, load(message, own)]).toEqual([message, { names: [], prompt: '', why: [] }])
+    rmSync(own, { recursive: true, force: true })
+  })
+
+  test('a skill that is named but cannot be used says why (issues 378, 380, 467)', () => {
+    const own = folder({ huge: 'x'.repeat(100_001), 'release notes': 'n' })
+    expect(load('/team:release now', own).why).toEqual([expect.stringMatching(/^team:release: .*plugin.*\.claude\/skills\/release /)])
+    expect(load('/release notes please', own).why).toEqual([expect.stringMatching(/^release notes: its folder name may hold only letters/)])
+    expect(load('/huge', own).why).toEqual(['huge: its SKILL.md is too large (101 KB, at most 100 KB)'])
+    expect(listSkills(own)).toEqual([
+      { name: 'huge', description: '', unavailable: expect.stringContaining('too large') },
+      { name: 'release notes', description: '', unavailable: expect.stringContaining('its folder name') },
+    ])
+    rmSync(own, { recursive: true, force: true })
+  })
+
+  test('a description is read whole, and past a byte order mark (issues 379, 466)', () => {
+    const own = folder({
+      bom: '\uFEFF---\r\nname: bom\r\ndescription: From Windows.\r\nallowed-tools: Bash\r\n---\r\n\r\nBody',
+      folded: '---\ndescription: >\n  Reviews a pull request for\n  security problems\n\n  and then writes a report.\nname: folded\n---\nx',
+      plain: '---\ndescription: "One line\n  and the next."\n---\nx',
+      long: `---\ndescription: |-\n  ${'word '.repeat(60)}\n---\nx`,
+    })
+    const said = Object.fromEntries(listSkills(own).map((x) => [x.name, x.description]))
+    expect(said).toMatchObject({ bom: 'From Windows.', folded: 'Reviews a pull request for security problems and then writes a report.', plain: 'One line and the next.' })
+    expect(said.long!.length).toBeLessThanOrEqual(160)
+    expect(said.long).toEndWith('word…')
+    expect(load('/bom', own).prompt).toContain('\n\nBody')
+    expect(load('/bom', own).prompt).not.toContain('allowed-tools')
     rmSync(own, { recursive: true, force: true })
   })
 

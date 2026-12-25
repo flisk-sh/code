@@ -61,7 +61,7 @@ body { background: var(--color-background-body); }
 /* Sidebar */
 .fl-sidehead { position: fixed; top: 8px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
 .fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
-button[aria-label="Collapse sidebar"], button[aria-label*="bottom" i] { display: none; }
+button[aria-label="Collapse sidebar"] { display: none; }
 nav[aria-label="Side navigation"] * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 12px; font-weight: 500; }
 nav[aria-label="Side navigation"] [aria-expanded] { color: var(--color-text-secondary); font-size: 12px; }

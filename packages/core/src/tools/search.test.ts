@@ -182,6 +182,6 @@ test('a pattern that never ends is stopped, and an early stop says what was not 
   const dir = join(base, 'slow')
   mkdirSync(dir)
   for (const n of ['a', 'b', 'c']) writeFileSync(join(dir, `${n}.txt`), `${'a'.repeat(60)}!\n`)
-  expect(await searchProject(dir, '^(a+)+$', { regex: true, regexMs: 200 })).toMatchObject({ ok: false, error: expect.stringContaining('ran over 0.2 seconds') })
+  expect(await searchProject(dir, '^(a|aa)+$', { regex: true, regexMs: 200 })).toMatchObject({ ok: false, error: expect.stringContaining('ran over 0.2 seconds') })
   expect(searchTool(dir, 'zzz', { maxFiles: 1 })).toMatchObject({ truncated: true, note: expect.stringContaining('b.txt and every file after it') })
 })

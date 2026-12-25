@@ -134,7 +134,7 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WorkLine, WorkSay } from './Live'
@@ -1721,6 +1721,15 @@ export function App() {
     if (id === 'agent' && path) setSub({ task: agent.activeId, key: path, back: view === 'agent' ? sub?.back : view })
     panel.show(id)
   }
+  // A link in a reply to a file or a heading stays in the app. Followed by the browser it would leave this page.
+  const followLink = (e) => {
+    const a = e.target.closest?.('.astryx-markdown a[href]')
+    const to = a && localLink(a.getAttribute('href'), [...(agent.changes?.files ?? []), ...(agent.git?.rows ?? [])].map((f) => f.path))
+    if (!to) return
+    e.preventDefault()
+    if (to.path) openPanel('files', to.path)
+    else a.closest('.astryx-markdown').querySelector(`[id="${CSS.escape(to.id)}"]`)?.scrollIntoView({ block: 'start' })
+  }
   const hidePanel = () => {
     setPreviewOpen(false)
     setWide(false)
@@ -1835,7 +1844,7 @@ export function App() {
   return (
     <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen) }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
       {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={agent.select} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
-      <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
+      <HStack onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Announcer agent={agent} />
         <Toolbar

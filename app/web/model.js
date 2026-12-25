@@ -666,6 +666,18 @@ export function matchPath(paths, name) {
   return paths.find((p) => p === name) ?? paths.find((p) => p.endsWith(`/${name}`)) ?? name
 }
 
+// Where a link in a reply leads inside the app: `id` for a heading, `path` for a file, or null for a web address.
+// A file may be written with its full path, a leading "./" or a line number; `paths` are the files the app knows.
+export function localLink(href, paths = []) {
+  let to = String(href ?? '')
+  try { to = decodeURIComponent(to) } catch { /* a stray %: as it is written */ }
+  if (to.startsWith('#')) return { id: to.slice(1) }
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(to)) return null
+  const name = to.replace(/[?#].*$/, '').replace(/(?::\d+)+$/, '').replace(/^(?:\.\/)+/, '')
+  const [known] = paths.filter((p) => `/${name}`.endsWith(`/${p}`)).sort((a, b) => b.length - a.length)
+  return name ? { path: known ?? name } : null
+}
+
 // A command that took less than this leaves no card behind once it ends.
 export const KEEP_COMMAND_MS = 10_000
 

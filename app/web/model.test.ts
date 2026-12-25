@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -785,4 +785,15 @@ describe('WorkLine names the call waiting for approval', () => {
     expect(workText({ busy: true, ask: false, card, text }).label).toBe(text)
     expect(workText({ busy: true, ask: true, card: null, text }).say).toBe(text)
   })
+})
+
+test('a link in a reply to a file or a heading stays in the app, a web address does not', () => {
+  const paths = ['a.ts', 'src/a.ts', 'my notes.md']
+  expect(localLink('src/b.ts', paths)).toEqual({ path: 'src/b.ts' })
+  expect(localLink('./src/a.ts#L12', paths)).toEqual({ path: 'src/a.ts' })
+  expect(localLink('/home/me/project/src/a.ts:12:3', paths)).toEqual({ path: 'src/a.ts' })
+  expect(localLink('my%20notes.md', paths)).toEqual({ path: 'my notes.md' })
+  expect(localLink('100%.md', paths)).toEqual({ path: '100%.md' })
+  expect(localLink('#what-changed')).toEqual({ id: 'what-changed' })
+  for (const web of ['https://example.com/a.ts', 'mailto:a@example.test', '//example.com/x']) expect(localLink(web, paths)).toBeNull()
 })

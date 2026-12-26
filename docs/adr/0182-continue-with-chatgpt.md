@@ -31,4 +31,4 @@ Many people already pay for ChatGPT Plus or Pro and expect to use that here. Unt
 
 - OpenAI decides which models, countries and plans work, and can change it. The app shows its answer.
 - Any program running as the same user can read the files. ADR-106 accepts this.
-- Tested against a stand-in for OpenAI only. A real sign-in needs a person with ChatGPT Plus or Pro.
+- Tested against a stand-in for OpenAI. A real try on 2026-12-26 reached OpenAI's consent page, but the account had no fitting plan: OpenAI answered `invalid_grant`, and the next time its page allowed only an upgrade. The app now names that reason. A sign-in that works still needs a person with ChatGPT Plus or Pro.

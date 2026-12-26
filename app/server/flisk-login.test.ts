@@ -149,7 +149,7 @@ const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
 function openai() {
   const seen: { url: string; body: any; auth?: string }[] = []
-  const s = { seen, nonce: '', scope: 'openid offline_access chatgpt.tokens.use.direct', aud: 'oaiapp_1', n: 0, signer: rsa.privateKey, refresh: null as null | (() => Response), reply: [] as unknown[], status: 200, slow: null as null | Promise<void> }
+  const s = { seen, nonce: '', scope: 'openid offline_access chatgpt.tokens.use.direct', aud: 'oaiapp_1', n: 0, signer: rsa.privateKey, code: null as null | (() => Response), refresh: null as null | (() => Response), reply: [] as unknown[], status: 200, slow: null as null | Promise<void> }
   const f = (async (u: any, init: any = {}) => {
     const url = String(u)
     const type = init.headers?.['content-type'] ?? ''
@@ -161,6 +161,7 @@ function openai() {
     if (url === 'https://api.openai.com/v1/responses') return s.status === 200 ? new Response(s.reply.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')) : Response.json(s.reply[0], { status: s.status })
     if (url !== 'https://auth.openai.com/api/accounts/oauth/token') throw new Error(`no network: ${url}`)
     if (body.grant_type === 'refresh_token' && s.refresh) return s.refresh()
+    if (s.code) return s.code()
     s.n++
     const signed = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64({ iss: 'https://auth.openai.com', aud: s.aud, nonce: s.nonce, exp: Date.now() / 1000 + 600, sub: 'user-1' })}`
     return Response.json({ access_token: `access.${s.n}`, refresh_token: `refresh.${s.n}`, expires_in: 3600, scope: s.scope, id_token: `${signed}.${sign('sha256', Buffer.from(signed), s.signer).toString('base64url')}` })
@@ -226,6 +227,16 @@ test('ChatGPT: a forged or foreign ID token, a missing plan permission, another 
   await allow(o, await login.begin() as any, { code: 'c2', client_id: 'oaiapp_other' })
   expect(login.state().state).toBe('failed')
   expect(await login.key()).toBe('access.1')
+})
+
+test('ChatGPT: an account without a fitting plan is told so, and connects nothing', async () => {
+  const o = openai()
+  const { login, keyPath, accountPath } = chatgpt(o)
+  o.code = () => Response.json({ error: 'invalid_grant' }, { status: 400 })
+  await allow(o, await login.begin() as any)
+  expect(login.state()).toEqual({ state: 'failed', error: expect.stringMatching(/without Plus or Pro.*\(OpenAI: 400, invalid_grant\)$/) })
+  expect(existsSync(keyPath)).toBe(false)
+  expect(JSON.parse(readFileSync(accountPath, 'utf8')).clientId).toBe('oaiapp_1')
 })
 
 test('ChatGPT: an old token is renewed once for all who ask, kept while OpenAI is away, and dropped when the sign-in has ended', async () => {

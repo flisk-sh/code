@@ -17,6 +17,7 @@ const KEYS = `${ISSUER}/.well-known/jwks.json`
 const RESOURCE = 'https://api.openai.com/v1'
 const PLAN = 'chatgpt.tokens.use.direct'
 const SCOPE = `openid profile email offline_access resource.invoke ${PLAN}`
+const NO_PLAN = 'OpenAI did not accept the sign-in. The usual reason is a ChatGPT account without Plus or Pro. Sign in to the right account on chatgpt.com, then try again.'
 const EARLY_MS = 5 * 60_000
 const ENDED = new Set(['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused'])
 
@@ -82,7 +83,11 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
     const res = await postForm(TOKEN, { grant_type: 'authorization_code', client_id: clientId, code: q.get('code')!, code_verifier: a.verifier, redirect_uri: a.redirect, resource: RESOURCE }).catch(() => null)
     if (!res) return failed('OpenAI could not be reached')
     const t = (await res.json().catch(() => null)) as { access_token?: string; refresh_token?: string; id_token?: string; expires_in?: number; scope?: string; error?: unknown } | null
-    if (!res.ok) return failed(`OpenAI: ${res.status}, ${codeOf(t?.error)}`)
+    if (!res.ok) {
+      const why = `OpenAI: ${res.status}, ${codeOf(t?.error)}`
+      // Seen on 2026-12-26: for an account without a fitting plan OpenAI still sends a code, and then refuses it like this.
+      return codeOf(t?.error) === 'invalid_grant' ? (failed(why), `${NO_PLAN} (${why})`) : failed(why)
+    }
     if (!t?.access_token || !t.refresh_token || !t.id_token) return failed(`OpenAI sent no ${(['access_token', 'refresh_token', 'id_token'] as const).filter((k) => !t?.[k]).join(', ')}`)
     const drop = async (why: string) => { await revoke(t.refresh_token!, clientId); return why }
     let sub: string
@@ -120,7 +125,7 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
       const who = me.clientId ? { client_id: me.clientId } : { client_id: 'dynamic_agent_client', agent_name_hint: 'Flisk Code' }
       return { url: `${AUTHORIZE}?${new URLSearchParams({ ...who, ext_agent_host_id: me.host, response_type: 'code', redirect_uri: a.redirect, scope: SCOPE, resource: RESOURCE, state: a.state, nonce, code_challenge: a.challenge, code_challenge_method: 'S256' })}` }
     },
-    answer: async (q, a) => (q.get('code') ? exchange(q, a) : q.get('error') === 'access_denied' ? 'You pressed Cancel. Nothing was connected.' : failed(`OpenAI: ${codeOf(q.get('error'))}`)),
+    answer: async (q, a) => (q.get('code') ? exchange(q, a) : q.get('error') === 'access_denied' ? 'Nothing was connected. If OpenAI said that you cannot continue with this plan, use a ChatGPT account with Plus or Pro.' : failed(`OpenAI: ${codeOf(q.get('error'))}`)),
   })
 
   // One refresh at a time: OpenAI replaces the refresh token with each use.

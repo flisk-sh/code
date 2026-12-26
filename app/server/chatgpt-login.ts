@@ -34,8 +34,9 @@ function readIdToken(token: string, keys: any[], want: { clientId: string; nonce
   if (key.asymmetricKeyType !== 'rsa') throw new Error('wrong key type')
   if (!verify('sha256', Buffer.from(`${head}.${body}`), key, Buffer.from(sig, 'base64url'))) throw new Error('bad signature')
   const c = json(body)
-  const forUs = Array.isArray(c.aud) ? c.aud.includes(want.clientId) : c.aud === want.clientId
-  if (c.iss !== ISSUER || !forUs || c.nonce !== want.nonce || !(c.exp * 1000 > Date.now()) || typeof c.sub !== 'string') throw new Error('bad claims')
+  const right = { iss: c.iss === ISSUER, aud: [c.aud].flat().includes(want.clientId), nonce: c.nonce === want.nonce, exp: c.exp * 1000 > Date.now(), sub: typeof c.sub === 'string' }
+  const wrong = Object.entries(right).filter(([, ok]) => !ok).map(([name]) => name)
+  if (wrong.length) throw new Error(`wrong ${wrong.join(', ')}`)
   return { sub: c.sub }
 }
 
@@ -43,6 +44,8 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
   /** The plan's models, asked before anything is saved, so that Cancel still works while OpenAI answers. */
   models?: (key: string) => Promise<string[]>
   onSignedIn?: (models: string[]) => void
+  /** Why a sign-in failed, for the log. Never holds a token or a value that OpenAI sent, except a plain error code. */
+  log?: (line: string) => void
 }) {
   const send = (url: string, init: RequestInit = {}) => (opts.fetch ?? fetch)(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(20_000) })
   const postForm = (url: string, fields: Record<string, string>) => send(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() })
@@ -50,6 +53,9 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
   const account = (): Account | null => { try { return JSON.parse(readFileSync(opts.accountPath, 'utf8')) as Account } catch { return null } }
   const saveAccount = (a: Account) => writeSecret(opts.accountPath, JSON.stringify(a))
   let nonce = ''
+  // Many causes end in the same sentence, so it names the cause too: the person can say it, and the log has it.
+  const failed = (why: string) => { opts.log?.(`ChatGPT sign-in failed: ${why}`); return `${FAILED} (${why})` }
+  const codeOf = (v: unknown) => { const c = typeof v === 'string' ? v : (v as { code?: unknown } | null | undefined)?.code; return typeof c === 'string' && /^[a-z0-9_.-]{1,60}$/i.test(c) ? c : 'no error code' }
 
   const revoke = async (token: string, clientId: string) => {
     try { return (await postForm(REVOKE, { token, token_type_hint: 'refresh_token', client_id: clientId })).ok } catch { return false }
@@ -70,20 +76,25 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
     const mine = nonce
     const before = account()!
     const clientId = q.get('client_id') ?? before.clientId
-    if (!clientId || (before.clientId && clientId !== before.clientId)) return FAILED
-    const res = await postForm(TOKEN, { grant_type: 'authorization_code', client_id: clientId, code: q.get('code')!, code_verifier: a.verifier, redirect_uri: a.redirect, resource: RESOURCE })
-    const t = (await res.json().catch(() => null)) as { access_token?: string; refresh_token?: string; id_token?: string; expires_in?: number; scope?: string } | null
-    if (!res.ok || !t?.access_token || !t.refresh_token || !t.id_token) return FAILED
+    if (!clientId || (before.clientId && clientId !== before.clientId)) return failed(clientId ? 'OpenAI answered for another app id' : 'OpenAI sent no app id')
+    // OpenAI has registered this app now. A next try has to use the same id, also when the rest fails.
+    saveAccount({ ...before, clientId })
+    const res = await postForm(TOKEN, { grant_type: 'authorization_code', client_id: clientId, code: q.get('code')!, code_verifier: a.verifier, redirect_uri: a.redirect, resource: RESOURCE }).catch(() => null)
+    if (!res) return failed('OpenAI could not be reached')
+    const t = (await res.json().catch(() => null)) as { access_token?: string; refresh_token?: string; id_token?: string; expires_in?: number; scope?: string; error?: unknown } | null
+    if (!res.ok) return failed(`OpenAI: ${res.status}, ${codeOf(t?.error)}`)
+    if (!t?.access_token || !t.refresh_token || !t.id_token) return failed(`OpenAI sent no ${(['access_token', 'refresh_token', 'id_token'] as const).filter((k) => !t?.[k]).join(', ')}`)
     const drop = async (why: string) => { await revoke(t.refresh_token!, clientId); return why }
     let sub: string
     try {
       const { keys } = (await (await send(KEYS)).json()) as { keys: any[] }
       sub = readIdToken(t.id_token, keys, { clientId, nonce: mine }).sub
-    } catch {
-      return drop('The answer from OpenAI could not be checked, so it was not used. Try again.')
+    } catch (e) {
+      return drop(failed(`the identity check: ${/^(unknown key|bad signature|wrong [a-z, ]+)$/.exec((e as Error).message)?.[0] ?? 'unreadable'}`))
     }
-    if (!(t.scope ?? '').split(' ').includes(PLAN)) {
-      saveAccount({ ...before, clientId })
+    // Without a list of permissions everything that was asked for is granted (RFC 6749, section 5.1).
+    if (!(t.scope ?? q.get('scope') ?? SCOPE).split(' ').includes(PLAN)) {
+      opts.log?.('ChatGPT sign-in failed: no permission to use the plan')
       return drop('You signed in, but did not let Flisk Code use your ChatGPT plan. Press Continue with ChatGPT again and allow it.')
     }
     const models = (await opts.models?.(t.access_token).catch(() => [])) ?? []
@@ -109,7 +120,7 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
       const who = me.clientId ? { client_id: me.clientId } : { client_id: 'dynamic_agent_client', agent_name_hint: 'Flisk Code' }
       return { url: `${AUTHORIZE}?${new URLSearchParams({ ...who, ext_agent_host_id: me.host, response_type: 'code', redirect_uri: a.redirect, scope: SCOPE, resource: RESOURCE, state: a.state, nonce, code_challenge: a.challenge, code_challenge_method: 'S256' })}` }
     },
-    answer: async (q, a) => (q.get('code') ? exchange(q, a) : q.get('error') === 'access_denied' ? 'You pressed Cancel. Nothing was connected.' : FAILED),
+    answer: async (q, a) => (q.get('code') ? exchange(q, a) : q.get('error') === 'access_denied' ? 'You pressed Cancel. Nothing was connected.' : failed(`OpenAI: ${codeOf(q.get('error'))}`)),
   })
 
   // One refresh at a time: OpenAI replaces the refresh token with each use.

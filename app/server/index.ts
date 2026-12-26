@@ -138,7 +138,7 @@ export function start(port = 0, deps: Deps = {}) {
   const fliskLogin = createFliskLogin({ keyPath, tokenPath: loginToken, fetch: deps.fetch })
   // The person's ChatGPT plan (ADR-182). After the sign-in it is the active provider, on the first model OpenAI lists.
   const chatgptRefresh = join(dataDir, 'chatgpt-refresh')
-  const chatgpt = createChatgptLogin({ keyPath: keyPathFor('chatgpt-key'), refreshPath: chatgptRefresh, accountPath: join(dataDir, 'chatgpt-account'), fetch: deps.fetch, models: (key) => listModels(settings.providers.chatgpt.baseUrl, key, deps.fetch), onSignedIn: (known) => {
+  const chatgpt = createChatgptLogin({ keyPath: keyPathFor('chatgpt-key'), refreshPath: chatgptRefresh, accountPath: join(dataDir, 'chatgpt-account'), fetch: deps.fetch, log: (line) => filelog.write(line), models: (key) => listModels(settings.providers.chatgpt.baseUrl, key, deps.fetch), onSignedIn: (known) => {
     // Another account may not have the model that was picked before.
     const saved = settings.providers.chatgpt.model
     const model = known.length && !known.includes(saved) ? known[0] : saved

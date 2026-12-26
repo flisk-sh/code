@@ -204,10 +204,11 @@ test('ChatGPT: the first sign-in registers the app, saves 0600 files, and a late
 
 test('ChatGPT: a forged or foreign ID token, a missing plan permission, another client and Cancel all connect nothing', async () => {
   const cases: [(o: OpenAi) => void, Record<string, string> | undefined, string][] = [
-    [(o) => { o.signer = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey }, undefined, 'could not be checked'],
-    [(o) => { o.aud = 'somebody-else' }, undefined, 'could not be checked'],
+    [(o) => { o.signer = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey }, undefined, 'bad signature'],
+    [(o) => { o.aud = 'somebody-else' }, undefined, 'wrong aud'],
     [(o) => { o.scope = 'openid' }, undefined, 'did not let Flisk Code use'],
     [() => {}, { error: 'access_denied' }, 'Nothing was connected'],
+    [() => {}, { error: 'invalid_scope' }, 'OpenAI: invalid_scope'],
   ]
   for (const [change, back, why] of cases) {
     const o = openai()

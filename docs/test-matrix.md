@@ -9,26 +9,26 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 
 ## Thread and right panel
 
-| Check | Flisk inference | OpenCode Go | Nexus (Fireworks) | Claude (this computer) |
-|---|---|---|---|---|
-| A reply shows in the thread | `[~]` | `[ ]` | `[ ]` | `[x]` owner, 2026-12-06 |
-| A pasted screenshot is read, on the same turn and on the next one (ADR-141) | `[ ]` | `[ ]` | `[ ]` | `[x]` real claude 2.1.332 haiku through the composer (file picker; paste was a synthetic ClipboardEvent), 2026-12-09: 1 and 4 images, 3.99 MB image, 5.2 MB refused in the UI, second turn after page reload, server restart and Stop |
-| Tool calls fold into one group with a status per row | `[~]` | `[ ]` | `[ ]` | `[~]` |
-| A command row opens to its output | `[~]` | `[ ]` | `[ ]` | `[~]` |
-| "Show in terminal tab" jumps to the panel | `[~]` | `[ ]` | `[ ]` | `[ ]` |
-| "Open in Files" selects the file | `[~]` | `[ ]` | `[ ]` | `[ ]` |
-| "Paste into terminal", then Enter runs it | `[~]` | `[ ]` | `[ ]` | `[x]` owner, 2026-12-06 |
-| The finished command's output lands in the chat box | `[~]` | `[ ]` | `[ ]` | `[ ]` |
-| A write or command waits for an approval card | `[~]` | `[ ]` | `[ ]` | `[~]` |
-| Finished steps are one summary line; a failed or refused one stays in view | `[ ]` | `[ ]` | `[ ]` | `[~]` |
-| Copy, Fork and Pin under a message; a pin is there after a restart | `[ ]` | `[ ]` | `[ ]` | `[~]` |
-| "Read aloud" starts and stops | `[ ]` | `[ ]` | `[ ]` | `[~]` |
-| The parallel agents card opens Background tasks | n/a | n/a | n/a | `[~]` |
-| One calm container per turn: the live line says what the model does, and a failed or waiting action shows a mark on the group line and the header without opening anything | n/a | n/a | n/a | `[x]` 2026-12-09 browser, 1024px, dark, scripted fake claude; light theme not run |
-| A screen reader hears the live phrase at most every 5 seconds, and never the ticking time | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| Keyboard only: Tab to the header, open it, open the group, open a failed command, Escape returns to its row | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| Light theme: secondary text in the container is at least 4.5:1 on its background | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
-| With the server gone, another thread shows none of the last one's rows | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| Check | Flisk inference | OpenCode Go | Nexus (Fireworks) | ChatGPT plan | Claude (this computer) |
+|---|---|---|---|---|---|
+| A reply shows in the thread | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[x]` owner, 2026-12-06 |
+| A pasted screenshot is read, on the same turn and on the next one (ADR-141) | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[x]` real claude 2.1.332 haiku through the composer (file picker; paste was a synthetic ClipboardEvent), 2026-12-09: 1 and 4 images, 3.99 MB image, 5.2 MB refused in the UI, second turn after page reload, server restart and Stop |
+| Tool calls fold into one group with a status per row | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| A command row opens to its output | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| "Show in terminal tab" jumps to the panel | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| "Open in Files" selects the file | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| "Paste into terminal", then Enter runs it | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[x]` owner, 2026-12-06 |
+| The finished command's output lands in the chat box | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| A write or command waits for an approval card | `[~]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| Finished steps are one summary line; a failed or refused one stays in view | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| Copy, Fork and Pin under a message; a pin is there after a restart | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| "Read aloud" starts and stops | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
+| The parallel agents card opens Background tasks | n/a | n/a | n/a | n/a | `[~]` |
+| One calm container per turn: the live line says what the model does, and a failed or waiting action shows a mark on the group line and the header without opening anything | n/a | n/a | n/a | n/a | `[x]` 2026-12-09 browser, 1024px, dark, scripted fake claude; light theme not run |
+| A screen reader hears the live phrase at most every 5 seconds, and never the ticking time | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| Keyboard only: Tab to the header, open it, open the group, open a failed command, Escape returns to its row | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| Light theme: secondary text in the container is at least 4.5:1 on its background | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` |
+| With the server gone, another thread shows none of the last one's rows | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[~]` |
 
 ## Babysit PRs (ADR-156), Claude (this computer)
 
@@ -78,12 +78,12 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 
 ## Connectors through the gateway (ADR-128, not built; maps and weather run in the app, ADR-133)
 
-| Connector group | Flisk inference | OpenCode Go | Nexus (Fireworks) | Claude (this computer) |
-|---|---|---|---|---|
-| No sign-in (weather, maps, web-search, ranker, citable, ocr, studio, thor-storefront) | n/a | n/a | n/a | n/a |
-| Sign-in (github, linear, notion, slack, google-drive, thor) | n/a | n/a | n/a | n/a |
-| Own key (host, commerce) | n/a | n/a | n/a | n/a |
-| Flisk's key (fleet-computers, github-app, google-maps, voice) | n/a | n/a | n/a | n/a |
+| Connector group | Flisk inference | OpenCode Go | Nexus (Fireworks) | ChatGPT plan | Claude (this computer) |
+|---|---|---|---|---|---|
+| No sign-in (weather, maps, web-search, ranker, citable, ocr, studio, thor-storefront) | n/a | n/a | n/a | n/a | n/a |
+| Sign-in (github, linear, notion, slack, google-drive, thor) | n/a | n/a | n/a | n/a | n/a |
+| Own key (host, commerce) | n/a | n/a | n/a | n/a | n/a |
+| Flisk's key (fleet-computers, github-app, google-maps, voice) | n/a | n/a | n/a | n/a | n/a |
 
 ## Sign in with Flisk (ADR-170)
 
@@ -93,3 +93,13 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Sign out ends the key on inference | `[~]` the same run |
 | The same against the live sites | `[ ]` |
 | In the Mac app: the page opens in the default browser and the app notices the answer | `[ ]` |
+
+## Continue with ChatGPT (ADR-182)
+
+| Check | ChatGPT plan |
+| --- | --- |
+| The button asks first, opens the browser, and after the answer the plan is the active provider and the model button names it | `[~]` 2026-12-26 Chromium with a stand-in for OpenAI |
+| The same against OpenAI with a Plus or Pro account, and a chat answers | `[ ]` |
+| A task with tools runs to its end, also after the hourly renewal | `[~]` renewal and tool calls against a stand-in, not together |
+| Sign out ends the connection in ChatGPT | `[~]` stand-in |
+| A plan that is used up says so and links to the usage page | `[~]` stand-in |

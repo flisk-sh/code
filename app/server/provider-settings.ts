@@ -23,6 +23,8 @@ export interface ProviderPreset {
   keyFile: string
   /** True for a program on this computer that runs the whole turn itself. Off unless the launcher turns it on. */
   agent?: boolean
+  /** The person's own ChatGPT plan (ADR-182): a sign-in instead of a key, a fixed address, and the Responses API. */
+  plan?: boolean
 }
 
 /** The models of "Claude (this computer)", from its connector file. */
@@ -33,6 +35,7 @@ export const PRESETS: readonly ProviderPreset[] = [
   // Nexus routes Claude Code and other tools to Fireworks models; its key is a Fireworks API key (ADR-130).
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
+  { id: 'chatgpt', label: 'ChatGPT plan', baseUrl: 'https://api.openai.com/v1', model: '', keyFile: 'chatgpt-key', plan: true },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
 ]
@@ -98,7 +101,8 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   if (presetOf(id)?.agent) {
     return CLAUDE_MODELS.includes(model) ? { ok: true, value: { baseUrl: '', model } } : { ok: false, error: `model must be one of: ${CLAUDE_MODELS.join(', ')}` }
   }
-  const url = checkBaseUrl(baseUrl)
+  // The sign-in is only ever sent to OpenAI.
+  const url = checkBaseUrl(presetOf(id)?.plan ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   return { ok: true, value: { baseUrl: url.value, model } }
@@ -210,7 +214,9 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
     signal: AbortSignal.timeout(15000),
   })
   if (!res.ok) throw Object.assign(new Error(`provider answered ${res.status}`), { status: res.status })
-  const body = (await res.json()) as { data?: Array<{ id?: unknown; supports_chat?: unknown; type?: unknown }> }
+  const raw = (await res.json()) as { data?: Array<{ id?: unknown; supports_chat?: unknown; type?: unknown }>; models?: Array<{ slug?: unknown; visibility?: unknown }> }
+  // A ChatGPT plan lists `models` with a `slug`; those not for a picker say so.
+  const body = raw.models && !raw.data ? { data: raw.models.filter((m) => m.visibility === 'list').map((m) => ({ ...m, id: m.slug }) as NonNullable<typeof raw.data>[number]) } : raw
   for (const m of body.data ?? []) {
     const size = CONTEXT_FIELDS.map((f) => (m as Record<string, unknown>)[f]).find((v) => Number.isSafeInteger(v) && (v as number) > 0)
     if (size) contexts.set(`${baseUrl} ${String(m.id)}`, size as number)

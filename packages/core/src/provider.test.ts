@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { chatResponses } from './responses'
 import { apiUrl, chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, explainInference, MAX_TOKENS_CAP, retryAfterMs } from './provider'
 import { BROKEN_CALL_NOTE, parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
 import { checkResponseModel } from './policy'
@@ -301,4 +302,58 @@ test('the text fallback passes the Stop signal and the retry notice on', async (
   for (const tools of [[], [{ name: 't', description: '', parameters: {} }]]) await chat({ messages: [], tools, ...extra })
   for (const req of got) expect(req).toMatchObject(extra)
   expect(got).toHaveLength(2)
+})
+
+test('a ChatGPT plan: the history, tools and pictures go out in Responses shape, and the reply comes back in ours (ADR-182)', async () => {
+  let sent: any
+  let url = ''
+  const reply = (...evs: unknown[]) => (async (u: any, init: any) => { url = String(u); sent = JSON.parse(init.body); return new Response(evs.map((e) => `event: x\ndata: ${JSON.stringify(e)}\n\n`).join('')) }) as unknown as typeof fetch
+  const messages: any[] = [
+    { role: 'system', content: 'rules' }, { role: 'system', content: 'more' },
+    { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] },
+    { role: 'assistant', content: 'reading', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a"}' } }] },
+    { role: 'tool', content: 'text of a', tool_call_id: 'c1' }, { role: 'system', content: 'late' },
+  ]
+  const o = { baseUrl: 'https://api.openai.com/v1', key: 'k', model: 'gpt-test', messages, tools: [{ name: 'read', description: 'd', parameters: {} }], maxTokens: 5 }
+  const call = { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c2', namespace: 'flisk_code', name: 'read', arguments: '{"path":"b"}' } }
+  const r = await chatResponses({ ...o, fetch: reply({ type: 'response.output_text.delta', delta: 'ok' }, { type: 'response.output_item.done', item: { type: 'message', content: [{ type: 'output_text', text: 'ok' }] } }, call, { type: 'response.completed', response: { model: 'gpt-test-1', usage: { input_tokens: 10, output_tokens: 2, input_tokens_details: { cached_tokens: 4 } } } }) })
+  expect(r).toEqual({ text: 'ok', toolCalls: [{ id: 'c2', name: 'read', args: { path: 'b' } }], model: 'gpt-test-1', usage: { input: 6, output: 2, cached: 4 } })
+  expect(url).toBe('https://api.openai.com/v1/responses')
+  expect(sent).toEqual({
+    model: 'gpt-test', instructions: 'rules\n\nmore', store: false, stream: true,
+    input: [
+      { role: 'user', content: [{ type: 'input_text', text: 'look' }, { type: 'input_image', image_url: 'data:image/png;base64,AA' }] },
+      { role: 'assistant', content: [{ type: 'output_text', text: 'reading' }] },
+      { type: 'function_call', call_id: 'c1', namespace: 'flisk_code', name: 'read', arguments: '{"path":"a"}' },
+      { type: 'function_call_output', call_id: 'c1', output: 'text of a' },
+      { role: 'developer', content: [{ type: 'input_text', text: 'late' }] },
+    ],
+    tools: [{ type: 'namespace', name: 'flisk_code', description: expect.any(String), tools: [{ type: 'function', name: 'read', description: 'd', parameters: {}, strict: false }] }],
+  })
+  // Only response.completed is a success, and half a tool call is never run.
+  await expect(chatResponses({ ...o, fetch: reply(call) })).rejects.toMatchObject({ kind: 'network' })
+  await expect(chatResponses({ ...o, fetch: reply(call, { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } }) })).rejects.toMatchObject({ truncated: true })
+  await expect(chatResponses({ ...o, fetch: reply({ type: 'response.failed', response: { error: { code: 'subscription_sharing_usage_limit_exceeded' } } }) })).rejects.toMatchObject({ reason: 'plan' })
+  // A passing error is waited out before any output, and never after it.
+  const failed = { type: 'response.failed', response: { error: { code: 'rate_limit_exceeded' } } }
+  const waits: string[] = []
+  const again = { ...o, sleep: async () => {}, onWait: (_: number, kind: string) => { waits.push(kind) } }
+  await expect(chatResponses({ ...again, fetch: reply(failed) })).rejects.toMatchObject({ kind: 'rate-limit' })
+  expect(waits).toEqual(['rate-limit', 'rate-limit'])
+  await expect(chatResponses({ ...again, fetch: reply(call, failed) })).rejects.toMatchObject({ kind: 'rate-limit' })
+  expect(waits).toHaveLength(2)
+})
+
+test('a ChatGPT plan that is used up, not allowed or signed out says so at once, without waiting and asking again', async () => {
+  for (const [status, body, reason, words] of [
+    [429, { error: { code: 'subscription_sharing_usage_limit_exceeded' } }, 'plan', 'chatgpt.com/settings/usage'],
+    [403, { detail: 'region' }, 'plan-off', 'Plus or Pro'],
+    [401, { error: { code: 'invalid_api_key' } }, 'signin', 'this task moves to it'],
+  ] as const) {
+    let n = 0
+    const f = (async () => { n++; return Response.json(body, { status }) }) as unknown as typeof fetch
+    const e = await chatResponses({ baseUrl: 'https://api.openai.com/v1', key: 'k', model: 'm', messages: [{ role: 'user', content: 'x' }], fetch: f, sleep: async () => {} }).catch((x) => x)
+    expect([n, e.reason]).toEqual([1, reason])
+    expect(explainInference(e)).toContain(words)
+  }
 })

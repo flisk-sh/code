@@ -70,7 +70,9 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   const rows = useMemo(() => buildRows(providers, catalog ?? [], providerModels), [status, catalog, providerModels])
   const value = status ? `${status.active}/${status.model}` : ''
   const current = rows.find((r) => r.id === value)
-  const currentLabel = current?.label ?? status?.model ?? label ?? 'Model'
+  const name = current?.label ?? status?.model ?? label ?? 'Model'
+  // OpenAI asks that a person always sees when their own plan is in use (ADR-182).
+  const currentLabel = providers.find((p) => p.id === status?.active)?.plan && status?.model ? `ChatGPT plan: ${name}` : name
   const local = providers.find((p) => p.agent)
 
   const source = useMemo(() => {

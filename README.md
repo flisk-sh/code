@@ -176,7 +176,7 @@ Open the launch link once, then press **Sign in with Flisk** in the app, or past
 
 ### Configuration
 
-flisk-code calls one provider at a time, flisk-inference by default (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings. OpenCode Go and Nexus (Fireworks) list their own models once you save their key; the Nexus key is the Fireworks API key ([ADR-136](docs/adr/0136-nexus-fireworks-provider.md)).
+flisk-code calls one provider at a time, flisk-inference by default (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings. OpenCode Go and Nexus (Fireworks) list their own models once you save their key; the Nexus key is the Fireworks API key ([ADR-136](docs/adr/0136-nexus-fireworks-provider.md)). With ChatGPT Plus or Pro, "Continue with ChatGPT" uses your own plan instead of a key ([ADR-182](docs/adr/0182-continue-with-chatgpt.md)).
 
 In the message box, `/model` opens the model picker and `/model nexus` switches to a provider by its id or a word of its label (`/model fireworks`, `/model opencode`, `/model flisk`). A command is not a message: nothing is sent.
 
@@ -393,6 +393,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-168](docs/adr/0168-chat-ask-block-becomes-a-question-card.md) A chat task can ask with options: an `ask` block at the end of a message becomes a card
 - [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000
 - [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one
+- [ADR-182](docs/adr/0182-continue-with-chatgpt.md) "Continue with ChatGPT" lets a person use their own ChatGPT plan
 - [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
 - [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
 - [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access

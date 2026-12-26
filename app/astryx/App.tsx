@@ -902,7 +902,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
       if (!status?.ok) return failed('Could not switch model. Try again.')
       const body = status.body ?? {}
       const p = providerFor(body.providers ?? [], target)
-      if (!p) return failed(`No provider matches “${target}”. Try flisk, nexus, opencode-go or claude-local.`)
+      if (!p) return failed(`No provider matches “${target}”. Try flisk, chatgpt, nexus, opencode-go or claude-local.`)
       if (p.off) {
         setOpenModel((n) => n + 1)
         return failed(`${p.label} is off. Pick one of its models to turn it on.`)
@@ -1423,6 +1423,7 @@ const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-or
 const PROVIDER_ICON = ServerStackIcon
 
 function ProviderPanel({ status, setStatus, onSaved }) {
+  const toast = useToast()
   const providers = status?.providers ?? []
   const [tab, setTab] = useState(providers.find((p) => p.id === status?.active)?.id ?? providers[0]?.id ?? 'flisk')
   const [drafts, setDrafts] = useState({})
@@ -1439,14 +1440,17 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const [busy, setBusy] = useState(false)
   const current = providers.find((p) => p.id === tab) ?? providers[0]
   // Sign in with Flisk (ADR-170): the page in the browser and this card show the same code until the person answers there.
+  // Continue with ChatGPT (ADR-182) goes the same way, without a code. `login.at` is the route of the sign-in that is open.
   const [login, setLogin] = useState(null)
+  const loginAt = current?.plan ? '/api/chatgpt-login' : '/api/flisk-login'
+  const waiting = login?.at === loginAt ? login : null
   const signIn = async () => {
     setMessage('')
     setBusy(true)
-    const r = await call(keyFetch, '/api/flisk-login', { method: 'POST' }).catch(() => null)
+    const r = await call(keyFetch, loginAt, { method: 'POST' }).catch(() => null)
     setBusy(false)
     if (r?.body?.state !== 'waiting') { setMessage(r?.body?.error ?? 'Could not start the sign-in. Try again.'); return }
-    setLogin(r.body)
+    setLogin({ ...r.body, at: loginAt })
     window.open(r.body.url, '_blank', 'noopener')
   }
   // A key that was pasted cannot be read back, so the person says yes before a sign-in takes its place.
@@ -1456,21 +1460,35 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     actionLabel: 'Sign in',
     onAction: () => { confirm.hide(); void signIn() },
   }))
+  // OpenAI wants a clear yes before a plan is used while the person is away.
+  const askChatgpt = () => confirm.show({
+    title: 'Use your ChatGPT plan here?',
+    description: 'Your browser opens OpenAI, where you allow it. Then the tasks you start, and the scheduled tasks, Babysit PRs and Auto-Factory runs you turn on, use your ChatGPT plan, also while you are away. What they read goes to OpenAI under your account.',
+    actionLabel: 'Continue with ChatGPT',
+    actionVariant: 'primary',
+    onAction: () => { confirm.hide(); void signIn() },
+  })
   const stopSignIn = () => {
     setLogin(null)
-    call(keyFetch, '/api/flisk-login', { method: 'DELETE' }).catch(() => {})
+    call(keyFetch, loginAt, { method: 'DELETE' }).catch(() => {})
   }
   // Settings were closed while the browser page was still open: show the code again.
   useEffect(() => {
-    if (!DEMO) call(keyFetch, '/api/flisk-login').then((r) => { if (r?.body?.state === 'waiting') setLogin(r.body) }).catch(() => {})
+    if (!DEMO) for (const at of ['/api/flisk-login', '/api/chatgpt-login']) call(keyFetch, at).then((r) => { if (r?.body?.state === 'waiting') setLogin({ ...r.body, at }) }).catch(() => {})
   }, [])
   useEffect(() => {
     if (!login) return
     const timer = setInterval(async () => {
-      const r = await call(keyFetch, '/api/flisk-login').catch(() => null)
+      const r = await call(keyFetch, login.at).catch(() => null)
       if (!r?.ok || r.body?.state === 'waiting') return
       setLogin(null)
-      if (r.body?.state === 'done') onSaved()
+      if (r.body?.state === 'done') {
+        setDrafts({})
+        const plan = login.at === '/api/chatgpt-login'
+        // Without a model list nothing was switched, so Settings stays open for the person to pick one.
+        if (plan) toast({ body: r.body.active ? "You're using your ChatGPT plan" : 'Signed in to ChatGPT. Pick a model and turn on Use for chat.', uniqueID: 'plan' })
+        onSaved(!plan || r.body.active)
+      }
       else setMessage(r.body?.error ?? 'The sign-in stopped. Try again.')
     }, 1000)
     return () => clearInterval(timer)
@@ -1536,16 +1554,16 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
   const askRemoveKey = () => confirm.show({
-    title: current.signedIn ? 'Sign out of Flisk?' : `Remove the saved ${current.label} key?`,
-    description: current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
-    actionLabel: current.signedIn ? 'Sign out' : 'Remove',
+    title: current.plan ? 'Sign out of ChatGPT?' : current.signedIn ? 'Sign out of Flisk?' : `Remove the saved ${current.label} key?`,
+    description: current.plan ? 'Flisk Code stops using your plan, also for tasks that are running.' : current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
+    actionLabel: current.plan || current.signedIn ? 'Sign out' : 'Remove',
     onAction: () => { confirm.hide(); void removeKey() },
   })
   const removeKey = async () => {
     const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
     setModels((m) => ({ ...m, [tab]: undefined }))
-    if (r.body?.stillConnected) setMessage('The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
+    if (r.body?.stillConnected) setMessage(current.plan ? 'Signed out on this computer, but OpenAI did not answer. Disconnect Flisk Code in your ChatGPT settings too.' : 'The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
     onSaved(!r.body?.stillConnected)
   }
   const turnOff = async () => {
@@ -1569,6 +1587,16 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </HStack>
           <Divider />
           {current?.agent ? <Text color="secondary">{current.note} {current.off ? 'It is off. To turn it on, pick one of its models in the model picker under the message box. ' : ''}{current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
+          {current?.plan ? <>
+            <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+              <VStack gap={0}>
+                <Text type="label" weight="semibold">ChatGPT account</Text>
+                <Text type="supporting" color="secondary">{waiting ? 'Allow Flisk Code on the page in your browser.' : current.hasKey ? (status.active === current.id ? 'You\'re using your ChatGPT plan.' : 'Signed in.') : 'For ChatGPT Plus and Pro. No key to copy, and Flisk charges nothing for it.'} {current.hasKey && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Manage usage</a>}</Text>
+              </VStack>
+              {waiting ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label="Continue with ChatGPT" style={{ flexShrink: 0 }} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askChatgpt} />}
+            </HStack>
+            {waiting && <Text role="status"><a href={waiting.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
+          </> : <>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
@@ -1578,11 +1606,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
               <VStack gap={0}>
                 <Text type="label" weight="semibold">Flisk account</Text>
-                <Text type="supporting" color="secondary">{login ? 'Tick "Flisk AI" on the page in your browser, then press Allow.' : current.signedIn ? 'Signed in.' : 'Free. No key to copy.'}</Text>
+                <Text type="supporting" color="secondary">{waiting ? 'Tick "Flisk AI" on the page in your browser, then press Allow.' : current.signedIn ? 'Signed in.' : 'Free. No key to copy.'}</Text>
               </VStack>
-              {login ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askSignIn} />}
+              {waiting ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askSignIn} />}
             </HStack>
-            {login && <Text role="status">The page must show the code <strong>{login.code}</strong>. <a href={login.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
+            {waiting && <Text role="status">The page must show the code <strong>{waiting.code}</strong>. <a href={waiting.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
             <Divider />
           </>}
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
@@ -1602,17 +1630,18 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             </HStack>
           )}
           </>}
+          </>}
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden isDisabled={!!current?.off} value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden isDisabled={!!current?.off} value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels === tab} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : current?.plan ? 'Sign in to list models' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>
       {listFailed[tab] && loadingModels !== tab && <Text color="secondary">{listFailed[tab]}</Text>}
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
-        {!current?.agent && current?.hasKey && <Button label={current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={askRemoveKey} />}
+        {!current?.agent && current?.hasKey && <Button label={current.plan || current.signedIn ? 'Sign out' : 'Remove key'} variant="ghost" onClick={askRemoveKey} />}
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>

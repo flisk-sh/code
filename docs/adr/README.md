@@ -1,6 +1,6 @@
-# ADR index: ADR-0101 to ADR-0181
+# ADR index: ADR-0101 to ADR-0182
 
-Index of the Flisk Code decision records. The status is the word in each ADR file: Proposed, Accepted, Superseded by ADR-N or Rejected ([ADR-181](0181-what-an-adr-status-means.md)). `scripts/check-invariants.mjs` fails when the two differ. Updated 2026-12-25.
+Index of the Flisk Code decision records. The status is the word in each ADR file: Proposed, Accepted, Superseded by ADR-N or Rejected ([ADR-181](0181-what-an-adr-status-means.md)). `scripts/check-invariants.mjs` fails when the two differ. Updated 2026-12-26.
 
 | ADR | Title | Status | File |
 |---|---|---|---|
@@ -85,3 +85,4 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0179 | A task's worktree starts from a fresh default branch and says what it cannot hold | Accepted | [0179-worktrees-follow-the-real-repository.md](0179-worktrees-follow-the-real-repository.md) |
 | 0180 | The installed Mac app offers an update and installs it after a click | Accepted | [0180-the-mac-app-updates-itself.md](0180-the-mac-app-updates-itself.md) |
 | 0181 | An ADR status says whether the decision is in force, and one rule governs budgets | Accepted | [0181-what-an-adr-status-means.md](0181-what-an-adr-status-means.md) |
+| 0182 | "Continue with ChatGPT" lets a person use their own ChatGPT plan | Proposed | [0182-continue-with-chatgpt.md](0182-continue-with-chatgpt.md) |

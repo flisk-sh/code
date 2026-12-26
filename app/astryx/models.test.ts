@@ -217,23 +217,6 @@ test('the Mac app opens the folder chooser from the sidebar row', async () => {
   expect(app).toMatch(/message\.name == "chooseProject" \{ chooseProject\(\); return \}/)
 })
 
-test('page tells the Mac app where the sidebar ends', async () => {
-  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
-  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
-  expect(app).toContain('userContentController.add(self, name: "sidebar")')
-  expect(app).toContain('message.name == "sidebar"')
-  // guarded: nothing runs when the handler is missing (a normal browser)
-  expect(page).toContain('messageHandlers?.sidebar')
-  expect(page).toMatch(/if \(nativeSidebar\) \{/)
-  // posts a number: the right edge times the CSS zoom, 0 without a sidebar
-  expect(page).toMatch(/nativeSidebar\.postMessage\(right\)/)
-  expect(page).toMatch(/getBoundingClientRect\(\)\.right \* zoom\) : 0/)
-  // on load, on resize of the sidebar or window
-  expect(page).toContain("window.addEventListener('resize'")
-  expect(page).toContain('resizes.observe(side)')
-  expect(page).toMatch(/\n  soon\(\)\n\}/)
-})
-
 test('takeNow takes the chosen queued message and holds the rest', () => {
   const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
   const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))
@@ -560,21 +543,14 @@ test('a missing model list says why, and a sign-in asks before it replaces a pas
   expect(app).toContain('onClick={askSignIn}')
 })
 
-test('the native switcher fits in the open sidebar and the closed one keeps the title clear of it', async () => {
+test('the title is clear of the pill when the sidebar is closed, and nothing points to Flisk Browser', async () => {
   const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
-  const [css, page] = await Promise.all([read('./shell.css'), read('./agent.ts')])
-  // the page is marked only when the native sidebar handler exists
-  expect(page).toMatch(/if \(nativeSidebar\) \{\s*\n[^\n]*\n\s*document\.documentElement\.classList\.add\('fl-native'\)/)
-  // behind another window no animation frame runs: a timer reports too, and the app starts with icons only
-  expect(page).toContain('late = setTimeout(report, 200)')
-  expect(await read('../../mac/FliskCode.swift')).toMatch(/switcher = pill\n\s*fitSwitcher\(sidebarRight: 0\)/)
-  // the switcher is 82px wide with icons only and ends before the narrowest sidebar (220px)
-  const x = Number(/switcherX: CGFloat = (\d+)/.exec(await read('../../mac/FliskCode.swift'))?.[1])
-  expect(x + 82).toBeLessThan(220)
-  // closed: the 48px strip and the header's padding start the title after it
-  const pad = Number(/Expand sidebar"\]\) \.fl-chat [^{]*\{ padding-left: (\d+)px/.exec(css)?.[1])
-  expect(48 + pad).toBeGreaterThan(x + 82)
-  // sidebar-open rules unchanged
+  const [css, swift, page] = await Promise.all([read('./shell.css'), read('../../mac/FliskCode.swift'), read('./agent.ts')])
+  // the closed sidebar is 48px wide; in the Mac app the pill with the window buttons ends before x 136
+  const pads = [...css.matchAll(/Expand sidebar"\]\) \.fl-(?:chat|main)[^{]*\{ padding-left: (\d+)px/g)].map((m) => 48 + Number(m[1]))
+  expect(pads).toHaveLength(2)
+  for (const x of pads) expect(x).toBeGreaterThan(136)
+  for (const text of [swift, page]) expect(text).not.toMatch(/flisk[ ./-]*browser|openBrowser/i)
   expect(css).toContain('.fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }')
   expect(css).toContain('.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }')
 })

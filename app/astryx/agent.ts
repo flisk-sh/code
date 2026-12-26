@@ -26,44 +26,6 @@ const nativeChooser = (window as any).webkit?.messageHandlers?.chooseProject
 // Only the Mac app has a folder chooser (its menu's Choose Project Folder); a plain browser tab gets no row.
 export const chooseFolder = nativeChooser ? () => nativeChooser.postMessage('') : null
 const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
-// The Mac app fits its Code | Browser switch before the sidebar's right edge, so it is told where that is (0: no sidebar).
-const nativeSidebar = (window as any).webkit?.messageHandlers?.sidebar
-if (nativeSidebar) {
-  // fl-native marks the Mac app.
-  document.documentElement.classList.add('fl-native')
-  let sent = -1
-  let queued = false
-  let late: ReturnType<typeof setTimeout> | undefined
-  const report = () => {
-    queued = false
-    clearTimeout(late)
-    const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
-    const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
-    const right = side ? Math.round(side.getBoundingClientRect().right * zoom) : 0
-    if (right !== sent) { sent = right; nativeSidebar.postMessage(right) }
-  }
-  // WebKit runs no animation frame while the window is behind another one, so a timer reports there.
-  const soon = () => {
-    if (queued) return
-    queued = true
-    requestAnimationFrame(() => { if (queued) report() })
-    late = setTimeout(report, 200)
-  }
-  const resizes = new ResizeObserver(soon)
-  resizes.observe(document.documentElement)
-  // A resize or a toggle moves the sidebar without moving the page: watch its own box and the page's markup.
-  new MutationObserver(() => {
-    const side = document.querySelector('.fl-sidehead')?.closest('nav,aside,[class*=SideNav]')
-    if (side) resizes.observe(side)
-    // The sidebar's first appearance is reported before it is painted, so the title never starts under the switch.
-    if (side && sent <= 0) report()
-    else soon()
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-collapsed', 'aria-expanded'] })
-  window.addEventListener('resize', soon)
-  window.addEventListener('load', soon)
-  soon()
-}
-
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
 export async function exchangeLaunchToken() {
   const token = location.hash.slice(1)

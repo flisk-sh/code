@@ -137,7 +137,7 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, unmarked } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, unmarked } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WaitLine, WorkLine, WorkSay } from './Live'
@@ -203,7 +203,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
       aria-keyshortcuts="Shift+F10"
       onKeyDown={openMenuKey}
       className={picked ? 'fl-task is-picked' : 'fl-task'}
-      aria-description={picked ? 'In the selection' : task.pinned ? 'Pinned' : undefined}
+      aria-description={[picked && 'In the selection', !picked && task.pinned && 'Pinned', task.factory && 'Made by Factory'].filter(Boolean).join(', ') || undefined}
       onDoubleClick={() => onRename(task)}
       label={task.title}
       href="#"
@@ -212,7 +212,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<HStack gap={1} vAlign="center">{task.working && !task.waiting && <Spinner size="sm" label="Running" isLabelHidden />}{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.factory && <span className="fl-task-mark" role="img" aria-label="Made by Factory" title="A Factory run made this task and runs it"><Icon icon={WrenchScrewdriverIcon} size="sm" /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
+      endContent={<HStack gap={1} vAlign="center">{task.working && !task.waiting && <Spinner size="sm" label="Running" isLabelHidden />}{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}{task.pinned && <span className="fl-task-mark" title="Pinned"><PinGlyph width={12} height={12} /></span>}{(task.waiting || task.outcome) && <span className={`fl-task-mark is-${task.waiting || task.outcome === 'Needs you' ? 'you' : task.outcome === 'Goal done' ? 'done' : 'open'}`} role="img" aria-label={task.waiting ? 'Needs you' : task.outcome} title={task.stateLabel}><Icon icon={task.waiting || task.outcome === 'Needs you' ? HandRaisedIcon : task.outcome === 'Goal done' ? CheckIcon : MinusCircleIcon} size="sm" /></span>}<Text type="supporting" color="secondary">{task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
@@ -2103,6 +2103,8 @@ export function App() {
           startContent={
             <HStack gap={2} vAlign="center" className="fl-topleft">
               <Text as="h1" type="label" weight="semibold" className="fl-title" title={unmarked(agent.active?.title) || undefined}>{agent.active ? readableTitle(agent.active.title) || 'Untitled task' : 'No task selected'}</Text>
+              {/* In the header and not in the list: there every icon takes room from the task names. */}
+              {byFactory(agent.active) && <span className="fl-task-mark" role="img" aria-label="Made by Factory" title="A Factory run made this task and runs it"><Icon icon={WrenchScrewdriverIcon} size="sm" /></span>}
               {agent.active && <DropdownMenu
                 button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
                 items={[

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
-import { readableTitle, sidebarTasks } from '../web/model.js'
+import { byFactory, readableTitle, sidebarTasks } from '../web/model.js'
 import { readFileSync } from 'node:fs'
 import { putFile, takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
@@ -582,6 +582,17 @@ test('the native switcher fits in the open sidebar and the closed one keeps the 
 test('every popover opens above or below its button', async () => {
   // Astryx knows 'above' and 'below'; 'top' and 'bottom' fell back to the side and covered the button
   for (const file of ['App.tsx', 'Limits.tsx']) expect(await Bun.file(new URL(`./${file}`, import.meta.url)).text()).not.toMatch(/placement="(top|bottom)"/)
+})
+
+test('the Factory mark is in the task header, and takes no room from the names in the list', async () => {
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  expect(app.match(/title="A Factory run made this task and runs it"/g)).toHaveLength(1)
+  expect(app).toMatch(/className="fl-title"[^\n]*\n[^\n]*\n\s*\{byFactory\(agent\.active\) && /)
+  expect(app).toContain("task.factory && 'Made by Factory'")
+  // the header reads the task as the server sends it
+  expect(byFactory({ title: 'My name for it', goal: { text: '[factory:1645d433:item-1] Build' } })).toBe(true)
+  expect(byFactory({ title: 'Fix [factory:x] parsing' })).toBe(false)
+  expect(byFactory(null)).toBe(false)
 })
 
 test("a Factory's mark is not part of the title", () => {

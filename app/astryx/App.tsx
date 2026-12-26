@@ -2113,10 +2113,11 @@ export function App() {
                   { label: 'Delete', isDisabled: agent.demo, onClick: () => deleteTasks([{ ...agent.active, id: agent.activeId }]) },
                 ]}
               />}
-              {fit < 3 && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
+              {/* A folder that is gone needs no chip of its own: the branch chip says so. */}
+              {fit < 3 && !agent.active?.worktree?.missing && <FolderChip agent={agent} project={agent.demo ? 'gomoku-ai' : agent.status.project} />}
               {!agent.lost && agent.active?.canStop && <Tooltip content="Stop this task (Esc)"><Button label="Stop" variant="ghost" size="sm" isIconOnly className="s20-topbar-stop" icon={<Icon icon={StopCircleIcon} size="sm" />} onClick={agent.stop} /></Tooltip>}
               {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
-              {agent.active?.worktreeError && <Tooltip content={agent.active.worktreeError}><Badge variant="warning" label={`No worktree: editing the shared folder${agent.branch ? ` (${agent.branch})` : ''}`} /></Tooltip>}
+              {agent.active?.worktreeError && <Tooltip content={`No worktree: this task edits the shared folder${agent.branch ? ` (${agent.branch})` : ''}. ${agent.active.worktreeError}`}><Badge variant="warning" className="fl-shared" label="Shared folder" /></Tooltip>}
               {fit < 4 && <BranchChip agent={agent} />}
               {fit > 0 && <MoreMenu size="sm" label="More" items={topbarItems(fit, { report: reportBug, folder: folderLabel(agent, agent.demo ? 'gomoku-ai' : agent.status.project), openFolder: ownFolder, branch: branchLabel(agent) })} />}
             </HStack>

@@ -30,6 +30,7 @@ export function truncate(text, max = PREVIEW_MAX) {
 // A task name from the first prompt: attachments dropped, the first sentence or line, cut at a word, never mid-word.
 // The "[factory:<id>]" mark a Factory puts on its tasks is for the app, not for the reader.
 export const unmarked = (text) => String(text ?? '').replace(/^\[factory:[^\]]+\]\s*/, '')
+export const byFactory = (t) => /^\[factory:[^\]]+\]/.test(String(t?.goal?.text ?? t?.title ?? ''))
 
 export function readableTitle(text, max = 60) {
   const all = unmarked(stripAttachments(text)).replace(/[ \t]+/g, ' ')
@@ -97,7 +98,7 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         archived: t.archived === true,
         pinned: t.pinned === true,
         // A Factory run made this task and owns it (#273).
-        factory: /^\[factory:[^\]]+\]/.test(String(t.goal?.text ?? t.title ?? '')),
+        factory: byFactory(t),
         pr: prSummary(t.pullRequests),
         updatedAt,
         time: relativeTime(updatedAt, now),

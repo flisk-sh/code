@@ -8,6 +8,8 @@ const note = document.getElementById('note')!
 const form = document.getElementById('link') as HTMLFormElement
 const field = form.querySelector('input')!
 const say = (text: string) => { note.textContent = text; note.hidden = text === '' }
+// Keep the terminal secret in memory only (not persisted at rest).
+let storedSecret = ''
 // The open task's folder, and the button that offers to go there. Like a paste, it types and leaves Enter to the person.
 const go = document.getElementById('go') as HTMLButtonElement
 let folder = ''
@@ -15,7 +17,7 @@ let folder = ''
 // The launch link carries the secret as hex (app/server/terminal.ts); anything else in the address is not stored.
 const fromLink = /^#([0-9a-f]{16,128})$/i.exec(location.hash)?.[1]
 if (location.hash.length > 1) {
-  if (fromLink) localStorage.setItem(KEY, fromLink)
+  if (fromLink) storedSecret = fromLink
   history.replaceState(null, '', location.pathname)
 }
 
@@ -116,7 +118,7 @@ function connect() {
     ready = false
     ws = null
     if (!refused) return say('Shell closed. Press Enter to start a new one.')
-    localStorage.removeItem(KEY)
+    storedSecret = ''
     connect()
     say('That link was refused. Paste the "terminal:" link that the running flisk-code printed.')
   }
@@ -128,7 +130,7 @@ form.addEventListener('submit', (e) => {
   const secret = field.value.trim().split('#').pop()!
   field.value = ''
   if (!secret) return
-  localStorage.setItem(KEY, secret)
+  storedSecret = secret
   connect()
   // The first answer means the link was accepted: the form is gone, so typing goes to the shell.
   ws!.addEventListener('message', () => term.focus(), { once: true })
@@ -148,7 +150,7 @@ term.onData((data) => {
   if (data === '\r' && folder) setTimeout(() => send({ t: 'where' }), 700)
 })
 addEventListener('resize', fit)
-addEventListener('storage', (e) => { if (e.key === KEY && !ws) connect() })
+addEventListener('storage', () => { if (storedSecret && !ws) connect() })
 addEventListener('message', (e) => {
   if (e.source !== window.parent || !parents.includes(e.origin) || !ready) return
   const { type, text, from } = e.data ?? {}

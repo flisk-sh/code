@@ -25,6 +25,7 @@ export function settingsModelOptions(provider: string, models: readonly string[]
 // Why a provider's model list is missing, from the status it answered with (none: it could not be reached).
 export function listProblem(provider: string, status?: number): string {
   if (provider === 'flisk') return 'Could not load the list of models.'
+  if (provider === 'chatgpt' && (status === 401 || status === 403)) return `OpenAI did not open this plan to Flisk Code (${status}). Sign in again, or check your plan at chatgpt.com.`
   if (status === 401 || status === 403) return `The provider refused the saved key (${status}). Paste a new key.`
   if (status === 402) return 'The provider asks for payment (402): its account needs credit or a payment method. Check billing on the provider\'s site.'
   if (status === 404) return 'There is no list of models at this address (404). Check the base URL.'
@@ -58,7 +59,7 @@ const MAKERS: Array<[RegExp, string]> = [
   [/^glm/, 'zai'], [/^minimax/, 'minimax'], [/^(gemini|gemma)/, 'google'], [/^(mistral|devstral|codestral)/, 'mistral'], [/^llama/, 'meta'],
   [/^grok/, 'xai'], [/^amazon\./, 'amazon'], [/^flisk/, 'flisk'],
 ]
-const PROVIDER_MARK: Record<string, string> = { bedrock: 'amazon', 'opencode-go': 'opencode' }
+const PROVIDER_MARK: Record<string, string> = { chatgpt: 'openai', bedrock: 'amazon', 'opencode-go': 'opencode' }
 
 export function companyOf(model: string, provider: string): string {
   const id = (model.split('/').pop() ?? '').toLowerCase()
@@ -85,7 +86,7 @@ export interface Row {
   search: string
 }
 
-export interface Provider { id: string; label: string; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string; off?: boolean; pending?: boolean; canTurnOff?: boolean }
+export interface Provider { id: string; label: string; plan?: boolean; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string; off?: boolean; pending?: boolean; canTurnOff?: boolean }
 export interface CatalogModel { id: string; name: string; provider: string; providerName: string; price: string; free: boolean; model: string }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -126,7 +127,7 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], provid
     add({ id: `key/${m.provider}/${m.id}`, label, company: companyOf(m.model, m.provider), group: KEYED, provider: m.provider, providerName: m.providerName, kind: 'key', meta: m.model ? m.price : undefined })
   }
   for (const p of keyed.filter((x) => !x.hasKey)) {
-    add({ id: `add/${p.id}`, label: p.label, company: companyOf('', p.id), group: KEYED, provider: p.id, providerName: p.label, kind: 'settings', meta: 'add in Settings' })
+    add({ id: `add/${p.id}`, label: p.label, company: companyOf('', p.id), group: KEYED, provider: p.id, providerName: p.label, kind: 'settings', meta: p.plan ? 'sign in in Settings' : 'add in Settings' })
   }
   return rows
 }

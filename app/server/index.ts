@@ -4,10 +4,12 @@ import { basename, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { appendDecision, setAsideIn } from '../../packages/core/src/journal'
 import { journalBytes } from '../../packages/core/src/undo'
-import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
+import { chat, InferenceError, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
+import { chatResponses } from '../../packages/core/src/responses'
 import { FLISK_TOKEN_BUDGET, tokenBudgetFor, type ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
 import { createFileLog } from './filelog'
+import { createChatgptLogin } from './chatgpt-login'
 import { createFliskLogin, FLISK_AI_URL } from './flisk-login'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { redact as redactAll } from '../../packages/core/src/redact'
@@ -100,7 +102,7 @@ export function start(port = 0, deps: Deps = {}) {
   let settings: Settings = loadSettings(settingsPath, defaultSettings({ baseUrl: deps.baseUrl, model: deps.model }))
   const activeProvider = () => {
     const preset = presetOf(settings.active) ?? PRESETS[0]
-    return { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id] }
+    return { id: preset.id, label: preset.label, plan: preset.plan, keyFile: preset.keyFile, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id] }
   }
   // Each provider's key sits in its own 0600 file next to the flisk key (the flisk key keeps its original name).
   const keyPathFor = (keyFile: string) => (keyFile === 'key' ? keyPath : join(dirname(keyPath), keyFile))
@@ -134,6 +136,19 @@ export function start(port = 0, deps: Deps = {}) {
   // The sign-in that fills the flisk key file (ADR-170). Its sign-out token sits in its own 0600 file.
   const loginToken = join(dataDir, 'flisk-login')
   const fliskLogin = createFliskLogin({ keyPath, tokenPath: loginToken, fetch: deps.fetch })
+  // The person's ChatGPT plan (ADR-182). After the sign-in it is the active provider, on the first model OpenAI lists.
+  const chatgptRefresh = join(dataDir, 'chatgpt-refresh')
+  const chatgpt = createChatgptLogin({ keyPath: keyPathFor('chatgpt-key'), refreshPath: chatgptRefresh, accountPath: join(dataDir, 'chatgpt-account'), fetch: deps.fetch, log: (line) => filelog.write(line), models: (key) => listModels(settings.providers.chatgpt.baseUrl, key, deps.fetch), onSignedIn: (known) => {
+    // Another account may not have the model that was picked before.
+    const saved = settings.providers.chatgpt.model
+    const model = known.length && !known.includes(saved) ? known[0] : saved
+    if (!model) return
+    const next = validateSettings({ active: 'chatgpt', providers: { chatgpt: { model } } }, settings)
+    if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
+  } })
+  // A provider's key, ready to send, and the usage account it counts for.
+  const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : loadKey(keyPathFor(preset.keyFile)))
+  const accountOf = (preset: { plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : keyAccount(key, preset.label))
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -153,20 +168,21 @@ export function start(port = 0, deps: Deps = {}) {
   // Token usage per provider, account and model (ADR-145). Every call of a keyed provider is counted here.
   const filelog = createFileLog(dataDir, (line) => savedKeys().reduce((out, k) => redact(out, k), line))
   const usage = createUsage(dataDir)
-  const counted = <T extends { model: string; usage?: { input: number; output: number; cached?: number } }>(p: { id: string; label: string; model: string }, key: string, r: T): T => {
+  const counted = <T extends { model: string; usage?: { input: number; output: number; cached?: number } }>(p: { id: string; label: string; model: string; plan?: boolean }, key: string, r: T): T => {
     const u = r.usage
-    usage.record({ provider: p.id, account: keyAccount(key, p.label), model: r.model || p.model, tokens: u ? { input: u.input, output: u.output, cacheRead: u.cached ?? 0, cacheWrite: 0 } : null })
+    usage.record({ provider: p.id, account: accountOf(p, key), model: r.model || p.model, tokens: u ? { input: u.input, output: u.output, cacheRead: u.cached ?? 0, cacheWrite: 0 } : null })
     return r
   }
   // The provider and model a task starts with; it keeps them when the active provider is switched later.
   const pinNow = () => ({ provider: settings.active, model: settings.providers[settings.active].model })
   const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal, onWait }) => {
     const preset = pin ? presetOf(pin.provider) : null
-    const p = preset && pin ? { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
-    const key = loadKey(p.keyPath)
+    const p = preset && pin ? { id: preset.id, label: preset.label, plan: preset.plan, keyFile: preset.keyFile, ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
+    const key = await keyOf(p)
+    if (!key && p.plan) throw new InferenceError('auth', 'not signed in', undefined, 'signin')
     if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
     if (!p.model) throw new Error('choose a model')
-    return counted(p, key, await chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, onWait }))
+    return counted(p, key, await (p.plan ? chatResponses : chat)({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, onWait }))
   })
   const chatFn = chatFor()
   const asked = new Set<string>() // providers whose model list was read for its context windows
@@ -195,7 +211,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
-  const keyPaths = [...new Set([keyPath, loginToken, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
+  const keyPaths = [...new Set([keyPath, loginToken, chatgptRefresh, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
   const savedKeys = (): string[] => keyPaths.flatMap((path) => {
     try { return loadKey(path) || [] } catch { return [] }
   })
@@ -227,8 +243,7 @@ export function start(port = 0, deps: Deps = {}) {
       if (!context && preset && !preset.agent && !asked.has(p.baseUrl)) {
         // Read once in the background: this turn uses the default, the next one what the list says.
         asked.add(p.baseUrl)
-        const key = loadKey(keyPathFor(preset.keyFile))
-        if (key) void listModels(p.baseUrl, key, deps.fetch).catch(() => undefined)
+        void keyOf(preset).then((key) => key && listModels(p.baseUrl, key, deps.fetch)).catch(() => undefined)
       }
       return tokenBudgetFor(context, Number.isFinite(most) ? most : 0)
     },
@@ -397,7 +412,7 @@ export function start(port = 0, deps: Deps = {}) {
         if (claudeOn() && Date.now() - lastRefresh > 60_000) { lastRefresh = Date.now(); canRefresh = await claude().refreshLimits().catch(() => false) }
         return json({ ...usage.report('today'), canRefresh: claudeOn() && canRefresh })
       }
-      const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [keyAccount(k, x.label).id] : [] } catch { return [] } }))
+      const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [accountOf(x, k).id] : [] } catch { return [] } }))
       // The page also shows what the undo history takes on disk (ADR-178).
       if (used?.ok && pathname === '/api/usage' && req.method === 'GET') return json({ ...((await used.json()) as object), undoBytes: journalBytes(dataDir) })
       if (used) return used
@@ -418,6 +433,7 @@ export function start(port = 0, deps: Deps = {}) {
             // For Claude (this computer) this means the program was found. Its login is its own business.
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.id === 'flisk' && settings.providers.flisk.baseUrl === FLISK_AI_URL ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
+            ...(preset.plan ? { plan: true } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
           let keyProblem = ''
@@ -440,12 +456,18 @@ export function start(port = 0, deps: Deps = {}) {
           if (settings.providers.flisk.baseUrl !== FLISK_AI_URL) return json({ error: `sign-in works only with ${FLISK_AI_URL}` }, 400)
           if (req.method === 'POST') return json(await fliskLogin.begin())
         }
+        if (pathname === '/api/chatgpt-login') {
+          if (req.method === 'GET') return json({ ...chatgpt.state(), active: settings.active === 'chatgpt' })
+          if (req.method === 'DELETE') { chatgpt.cancel(); return json(chatgpt.state()) }
+          if (req.method === 'POST') return json(await chatgpt.begin())
+        }
         if (pathname === '/api/key' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { key?: unknown; provider?: unknown } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const preset = presetOf(body.provider ?? settings.active)
           if (!preset) return json({ error: 'unknown provider' }, 400)
           if (preset.agent) return json({ error: 'this provider uses your own Claude Code sign-in; there is no key to enter here' }, 400)
+          if (preset.plan) return json({ error: 'ChatGPT plan uses a sign-in; there is no key to enter here' }, 400)
           const file = keyPathFor(preset.keyFile)
           const old = (() => { try { return loadKey(file) } catch { return null } })()
           const fresh = String(body.key ?? '').trim()
@@ -463,6 +485,8 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/api/key' && req.method === 'DELETE') {
           const preset = presetOf(new URL(req.url).searchParams.get('provider'))
           if (!preset || preset.agent) return json({ error: 'unknown provider' }, 400)
+          srv.timeout(req, 0) // signing out waits for the other side; Bun would close a quiet request after 10 seconds
+          if (preset.plan) return json({ ok: true, ...((await chatgpt.signOut()) ? {} : { stillConnected: true }) })
           rmSync(keyPathFor(preset.keyFile), { force: true })
           return json({ ok: true, ...(preset.id === 'flisk' && !(await fliskLogin.signOut()) ? { stillConnected: true } : {}) })
         }
@@ -495,7 +519,7 @@ export function start(port = 0, deps: Deps = {}) {
           const preset = presetOf(new URL(req.url).searchParams.get('provider') ?? settings.active)
           if (!preset || !offered(preset)) return json({ error: 'unknown provider' }, 400)
           if (preset.agent) return json({ models: CLAUDE_MODELS })
-          const key = loadKey(keyPathFor(preset.keyFile))
+          const key = await keyOf(preset)
           if (!key) return json({ error: 'no key' }, 400)
           try {
             return json({ models: await listModels(settings.providers[preset.id].baseUrl, key, deps.fetch) })
@@ -508,13 +532,13 @@ export function start(port = 0, deps: Deps = {}) {
           const a = activeProvider()
           if (settings.unconfirmed) return json({ error: PICK_AGAIN }, 409)
           if (presetOf(a.id)?.agent) return json({ error: 'plain chat for this provider runs through the agent only' }, 400)
-          const key = loadKey(a.keyPath)
+          const key = await keyOf(a)
           if (!key) return json({ error: 'no key' }, 400)
           const body = (await jsonObject(req)) as { messages?: Msg[]; maxTokens?: number } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)
           if (!a.model) return json({ error: 'choose a model' }, 400)
-          const r = counted(a, key, await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch }))
+          const r = counted(a, key, await (a.plan ? chatResponses : chat)({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch }))
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
         // ?task=<id>: the task's own worktree, else the project (ADR-146).
@@ -543,7 +567,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** Where the agent key is, when --agent-api is on. */
     agentApi: api?.file ?? null,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { fliskLogin.cancel(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { fliskLogin.cancel(); chatgpt.cancel(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

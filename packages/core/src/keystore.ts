@@ -1,14 +1,19 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-// Paste-key store: one file, mode 0600, atomic write. Never log or return the key from the server.
-export function saveKey(path: string, key: string): void {
-  if (!/^[\w.-]{8,200}$/.test(key)) throw new Error('invalid key format')
+/** One secret in one file, mode 0600, atomic write. Never log or return it from the server. */
+export function writeSecret(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp`
-  writeFileSync(tmp, key, { mode: 0o600 })
+  writeFileSync(tmp, text, { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, path)
+}
+
+/** A pasted key, or one a sign-in handed over. */
+export function saveKey(path: string, key: string): void {
+  if (!/^[\w.-]{8,200}$/.test(key)) throw new Error('invalid key format')
+  writeSecret(path, key)
 }
 
 export function loadKey(path: string): string | null {

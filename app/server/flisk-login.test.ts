@@ -155,9 +155,8 @@ function openai() {
     const type = init.headers?.['content-type'] ?? ''
     const body = !init.body ? null : type.includes('json') ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body))
     seen.push({ url, body, auth: init.headers?.authorization })
-    if (url === 'https://auth.openai.com/.well-known/openid-configuration') return Response.json({ jwks_uri: 'https://auth.openai.com/jwks', revocation_endpoint: 'https://auth.openai.com/revoke' })
-    if (url === 'https://auth.openai.com/jwks') return Response.json({ keys: [{ ...rsa.publicKey.export({ format: 'jwk' }), kid: 'k1' }] })
-    if (url === 'https://auth.openai.com/revoke') return new Response('')
+    if (url === 'https://auth.openai.com/.well-known/jwks.json') return Response.json({ keys: [{ ...rsa.publicKey.export({ format: 'jwk' }), kid: 'k1' }] })
+    if (url === 'https://auth.openai.com/api/accounts/oauth/revoke') return new Response('')
     if (url === 'https://api.openai.com/v1/models') return Response.json({ models: [{ slug: 'hidden', visibility: 'hide' }, { slug: 'gpt-test', visibility: 'list', context_window: 200000 }] })
     if (url === 'https://api.openai.com/v1/responses') return s.status === 200 ? new Response(s.reply.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')) : Response.json(s.reply[0], { status: s.status })
     if (url !== 'https://auth.openai.com/api/accounts/oauth/token') throw new Error(`no network: ${url}`)
@@ -264,7 +263,7 @@ test('ChatGPT: another Flisk Code that renews first signs nobody out, and Cancel
   let go = () => {}
   o.slow = new Promise((r) => { go = r })
   const back = allow(o, await login.begin() as any, { code: 'c3' }).catch(() => null)
-  while (o.seen.at(-1)!.url !== 'https://auth.openai.com/jwks') await Bun.sleep(1)
+  while (o.seen.at(-1)!.url !== 'https://auth.openai.com/.well-known/jwks.json') await Bun.sleep(1)
   await Bun.sleep(5)
   login.cancel()
   go()

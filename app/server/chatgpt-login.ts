@@ -7,9 +7,13 @@ import { loadKey, writeSecret } from '../../packages/core/src/keystore'
 import { InferenceError } from '../../packages/core/src/provider'
 import { createLoopbackLogin, FAILED, sha256, type Attempt } from './loopback-login'
 
+// OpenAI's own addresses, as https://auth.openai.com/.well-known/openid-configuration lists them (read 2026-12-26). They are fixed
+// here, so nothing in an answer can send a token somewhere else.
 const ISSUER = 'https://auth.openai.com'
 const AUTHORIZE = `${ISSUER}/api/accounts/authorize`
 const TOKEN = `${ISSUER}/api/accounts/oauth/token`
+const REVOKE = `${ISSUER}/api/accounts/oauth/revoke`
+const KEYS = `${ISSUER}/.well-known/jwks.json`
 const RESOURCE = 'https://api.openai.com/v1'
 const PLAN = 'chatgpt.tokens.use.direct'
 const SCOPE = `openid profile email offline_access resource.invoke ${PLAN}`
@@ -25,10 +29,10 @@ function readIdToken(token: string, keys: any[], want: { clientId: string; nonce
   const json = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
   const { kid, alg } = json(head)
   const jwk = keys.find((k) => k.kid === kid)
-  if (!jwk || (alg !== 'RS256' && alg !== 'ES256')) throw new Error('unknown key')
+  if (!jwk || alg !== 'RS256') throw new Error('unknown key')
   const key = createPublicKey({ key: jwk, format: 'jwk' })
-  if (key.asymmetricKeyType !== (alg === 'RS256' ? 'rsa' : 'ec')) throw new Error('wrong key type')
-  if (!verify('sha256', Buffer.from(`${head}.${body}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'))) throw new Error('bad signature')
+  if (key.asymmetricKeyType !== 'rsa') throw new Error('wrong key type')
+  if (!verify('sha256', Buffer.from(`${head}.${body}`), key, Buffer.from(sig, 'base64url'))) throw new Error('bad signature')
   const c = json(body)
   const forUs = Array.isArray(c.aud) ? c.aud.includes(want.clientId) : c.aud === want.clientId
   if (c.iss !== ISSUER || !forUs || c.nonce !== want.nonce || !(c.exp * 1000 > Date.now()) || typeof c.sub !== 'string') throw new Error('bad claims')
@@ -47,14 +51,8 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
   const saveAccount = (a: Account) => writeSecret(opts.accountPath, JSON.stringify(a))
   let nonce = ''
 
-  // The addresses OpenAI publishes. Only its own are followed.
-  const discover = async (): Promise<{ jwks_uri: string; revocation_endpoint: string }> => {
-    const d = (await (await send(`${ISSUER}/.well-known/openid-configuration`)).json()) as { jwks_uri: string; revocation_endpoint: string }
-    for (const url of [d.jwks_uri, d.revocation_endpoint]) if (!/^https:\/\/([\w-]+\.)*openai\.com\//.test(String(url))) throw new Error('unexpected address')
-    return d
-  }
   const revoke = async (token: string, clientId: string) => {
-    try { return (await postForm((await discover()).revocation_endpoint, { token, token_type_hint: 'refresh_token', client_id: clientId })).ok } catch { return false }
+    try { return (await postForm(REVOKE, { token, token_type_hint: 'refresh_token', client_id: clientId })).ok } catch { return false }
   }
   // `expires` goes last: a save that stops half way leaves the old one, so the token is renewed again.
   const keep = (a: Account, t: { access_token: string; refresh_token: string; expires_in: number }) => {
@@ -79,7 +77,7 @@ export function createChatgptLogin(opts: { keyPath: string; refreshPath: string;
     const drop = async (why: string) => { await revoke(t.refresh_token!, clientId); return why }
     let sub: string
     try {
-      const { keys } = (await (await send((await discover()).jwks_uri)).json()) as { keys: any[] }
+      const { keys } = (await (await send(KEYS)).json()) as { keys: any[] }
       sub = readIdToken(t.id_token, keys, { clientId, nonce: mine }).sub
     } catch {
       return drop('The answer from OpenAI could not be checked, so it was not used. Try again.')

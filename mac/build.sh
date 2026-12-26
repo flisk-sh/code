@@ -15,7 +15,6 @@ version="${version#v}"
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$out/tmp"
 
 # icon, delivered from flisk-sh/flisk-emoji (its docs/adr/0003), never built here
-cp "$here"/resources/*.png "$app/Contents/Resources/"
 cp "$here/icon/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 
 # binary (bake the repo dir)

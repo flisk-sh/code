@@ -44,7 +44,7 @@ body { background: var(--color-background-body); }
 .fl-topleft { flex-wrap: nowrap; min-width: 0; }
 .fl-topleft > * { flex: none; }
 .fl-topleft > .fl-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
-/* Both header rows are 52px, the height of the floating sidebar pill: its middle, the switch's and the titles' are on one line. */
+/* Both header rows are 52px, the height of the floating sidebar pill: its middle and the titles' are on one line. */
 .fl-chat > div > div:has(> [role="toolbar"][aria-label="Task"]) { box-sizing: border-box; height: 52px; padding-block: 0; display: flex; align-items: center; }
 .fl-chat > div > div > [role="toolbar"][aria-label="Task"] { flex: 1; min-width: 0; }
 .fl-panelbar [role="tab"], .fl-panelbar nav a, .fl-panelbar nav button { font-size: 12px; }
@@ -154,7 +154,7 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 /* Spec item 2: the pill floats over the sidebar top; keep room under it */
 nav[aria-label="Side navigation"] { padding-top: 52px; }
 /* Collapsed sidebar: the pill stays put, so push the main header (not the thread under it) clear of it */
-body:has(button[aria-label="Expand sidebar"]) .fl-chat > div > div:has(> [role="toolbar"][aria-label="Task"]) { padding-left: 180px; }
+body:has(button[aria-label="Expand sidebar"]) .fl-chat > div > div:has(> [role="toolbar"][aria-label="Task"]) { padding-left: 96px; }
 body:has(button[aria-label="Expand sidebar"]) :is(.fl-usage, .fl-scheduled) { padding-top: 60px !important; }
 /* The collapsed rail is 48px wide: what would be cut off there goes, and the settings gear stays in reach. */
 body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] :is(.astryx-field, .astryx-side-nav-section > div > .astryx-text, .astryx-item:has(.fl-gear) > span:not(:has(.fl-gear))) { display: none; }
@@ -424,7 +424,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
   .fl-panelbar .astryx-tab-strip { column-gap: 0; }
   .fl-tabwrap:not(.is-on) .astryx-tab { gap: 0; padding-inline: 3px; }
 }
-body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { padding-left: 180px; }
+body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { padding-left: 96px; }
 
 /* Diffs: runs of lines that keep the file's numbers, all in one gutter. */
 .fl-diff { margin: 4px 0 8px; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
@@ -631,9 +631,7 @@ body:has(.s20-approval-room) .astryx-chat-composer [aria-label="Message input"] 
 .fl-question { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.3)); border-radius: 12px; }
 /* A long answer option wraps instead of ending in an ellipsis: on a narrow window it is the whole answer. */
 .fl-question [role="group"] button, .fl-question [role="group"] button * { white-space: normal; text-overflow: clip; overflow: visible; height: auto; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
-/* fl-native: in the Mac app the native Code | Browser switch (x 134 to 216) sits over the open sidebar at any width, and with
-   the sidebar closed the header's 180px starts the title right after it. */
-/* A narrow window has its own bar for the pill and the switch, so the header keeps its padding; the pill's button opens the
+/* A narrow window has its own bar for the pill, so the header keeps its padding; the pill's button opens the
    drawer, so the second one goes. */
 [aria-label="Mobile navigation"] button[aria-label="Open navigation"] { display: none; }
 /* The settings list is as wide as its column, not a sidebar's 260px cut off at the column's edge. */

@@ -39,6 +39,4 @@ Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Appl
 Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.
 
 Links: `flisk-code://new?q=<text>` opens New Task with the text in the message box. It is never sent by itself, since any
-page or app can open such a link. Flisk Browser uses it for "Fix in Flisk Code".
-
-App switcher: a Code | Browser pill in the title bar (⌘1, ⌘2, View menu). Browser activates or opens Flisk Browser (`si.flisk.browser`); if it is not installed a sheet links to its releases. It sits left, after the back and forward buttons, and drops the shortcut hints, then the labels, when the sidebar is narrow. Code uses the app icon; Browser the Flisk Browser app icon (`mac/resources/browser.svg`, pre-rendered to PNG).
+page or app can open such a link.

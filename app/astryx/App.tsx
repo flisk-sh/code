@@ -137,7 +137,7 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, unmarked } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, shortLinks, unmarked } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WaitLine, WorkLine, WorkSay } from './Live'
@@ -675,6 +675,7 @@ function Thread({ agent, onOpen, onPaste }) {
     <ChatMessageList>
       <FollowOwnMessage id={`${agent.activeId}:${agent.rows.findLast((r) => r.role === 'user')?.key ?? ''}`} />
       {agent.unread && <ChatSystemMessage>This thread cannot be loaded while Flisk Code is not answering.</ChatSystemMessage>}
+      {agent.opening && <div className="fl-opening"><Spinner size="sm" label="Opening the task" /></div>}
       {all.map((turn, i) => {
         const isLast = i === all.length - 1
         // The actions go under the last reply of a turn that has ended, and cover the whole reply.
@@ -1376,13 +1377,14 @@ export function Details({ agent, factory, onOpen }) {
           <Divider />
           <VStack gap={1} className="fl-card">
             <HStack><Text as="h2" type="supporting" color="secondary" className="fl-h">Goal</Text><Spacer /><Text type="supporting" color="secondary">{agent.lost && goal?.tone === 'busy' ? '' : goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</Text></HStack>
-            {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={unmarked(goal.text)} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
-            {goal?.followUps.length > 0 && <ul className="fl-asks" aria-label="Also asked">{goal.followUps.length > 3 && <li className="fl-time">+{goal.followUps.length - 3} earlier</li>}{goal.followUps.slice(-3).map((a, n) => <li key={n}>{a}</li>)}</ul>}
+            {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={<span title={unmarked(goal.text)}>{shortLinks(unmarked(goal.text))}</span>} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
+            {goal?.followUps.length > 0 && <ul className="fl-asks" aria-label="Also asked">{goal.followUps.length > 3 && <li className="fl-time">+{goal.followUps.length - 3} earlier</li>}{goal.followUps.slice(-3).map((a, n) => <li key={n} title={a}>{shortLinks(a)}</li>)}</ul>}
           </VStack>
           <Divider />
           <VStack gap={1} className="fl-card">
             <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
             {factory?.run ? <FactoryProgress factory={factory} busy={!agent.lost} /> : goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
+            {!factory?.run && goal?.checklist.length > 0 && goal.progress.done === 0 && agent.active?.state === 'idle' && <Text type="supporting" color="secondary">The agent has not marked any step as done. Its last reply may be newer than this list.</Text>}
             {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
           </VStack>
         </>

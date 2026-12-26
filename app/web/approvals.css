@@ -3010,6 +3010,13 @@ body:has(.s20-approval-room) .astryx-chat-composer [aria-label="Message input"] 
 .fl-mode-wrap { display: inline-flex; align-items: center; gap: 4px; }
 .fl-days { opacity: 0; transition: opacity 0.12s; }
 .fl-mode-wrap:hover .fl-days, .fl-mode-wrap:focus-within .fl-days, .fl-days.is-shown { opacity: 1; }
+/* Shown only when a thread takes longer than a blink, so a quick one opens without a flash. */
+.fl-opening { display: flex; justify-content: center; padding: 48px 0; animation: fl-late 0s 250ms both; }
+@keyframes fl-late { from { visibility: hidden; } to { visibility: visible; } }
+/* The list keeps its room while it loads, so the box does not jump open when the skills arrive. */
+.fl-skills.is-loading { min-height: 220px; }
+.fl-skills.is-loading .fl-skills-list { display: grid; place-content: center; }
+.fl-skills.is-loading .fl-mp-meta { display: flex; align-items: center; gap: 8px; }
 .fl-babysit { padding: 8px 12px; }
 /* A long PR title wraps; the state beside it is never cut short. */
 .fl-state { flex: none; }

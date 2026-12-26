@@ -158,7 +158,7 @@ const FOLDERS = [
 ].join('\n')
 
 // The person watches the plan to know what to expect; left to itself the model rarely writes one.
-const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
+const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed. Bring it up to date before your last message.'
 
 // Mistakes seen across long tasks: plans left open, git stash (one stash list shared by all worktrees), partial test runs
 // called a pass, sleep loops. Fixed text, so the prompt stays byte-stable. About 60 tokens.

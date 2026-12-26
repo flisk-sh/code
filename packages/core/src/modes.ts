@@ -24,7 +24,7 @@ export const TOOLS: readonly ToolDef[] = [
     // The checklist the thread shows. Claude Code has its own (TodoWrite); this is the same for every other model.
     name: 'update_plan',
     cls: 'read',
-    description: 'Show the person your plan. For any request that needs another tool, call this first with the short steps you will take, then again as steps start and finish. Send the whole list each time.',
+    description: 'Show the person your plan. For any request that needs another tool, call this first with the short steps you will take, then again as steps start and finish, and once more before your last message so that finished steps are completed. Send the whole list each time.',
     parameters: {
       type: 'object',
       properties: {

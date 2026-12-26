@@ -475,6 +475,15 @@ function tokensLabel(n) {
 // What the person asked after the first message of a task, newest last: the Goal card shows the last three (ADR-149).
 export const followUps = (messages) => (messages ?? []).filter((m) => m?.role === 'user').map((m) => String(m.content ?? '').split(/Attached (?:image|file): /)[0].trim()).slice(1).filter(Boolean)
 
+// Web addresses in a goal, short enough to read past: "repo#12" for a GitHub pull request or issue, else the host.
+export const shortLinks = (text) => String(text ?? '').replace(/https?:\/\/[^\s<>)\]]+/g, (all) => {
+  let end = all.length
+  while ('.,;:!?'.includes(all[end - 1])) end--
+  const url = all.slice(0, end)
+  const on = url.match(/^https?:\/\/github\.com\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)/)
+  return (on ? `${on[1]}#${on[2]}` : url.replace(/^https?:\/\/(?:www\.)?/, '').split(/[/?#]/)[0]) + all.slice(end)
+})
+
 /** @param {*} goal @param {string | null} [taskState] @param {*} [asks] @param {string} [failure] @param {string} [asked] */
 export function goalCard(goal, taskState = null, asks = [], failure = '', asked = '') {
   if (!goal) return null
@@ -485,10 +494,12 @@ export function goalCard(goal, taskState = null, asks = [], failure = '', asked 
   const used = count(goal.budget?.budget?.used)
   // A run that finished leaves the goal 'running'; the task being idle means nothing is working on it any more.
   // With steps still open the turn ended mid-work, mostly to ask the person: "Idle" read as "nothing left" (ADR-149).
-  const settled = goal.state === 'running' && taskState === 'idle'
+  // A failed turn puts the goal back to 'idle', but the steps it did are kept: that task has started.
+  const state = goal.state === 'idle' && (taskState === 'running' || (taskState && total > 0)) ? 'running' : goal.state
+  const settled = state === 'running' && (taskState === 'idle' || (goal.state === 'idle' && taskState !== 'running'))
   // A turn that failed for the machine (disk full, folder gone, limit) is not idle: say why (ADR-160).
   // A step nobody answered for is waiting, whatever the goal says (ADR-167).
-  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  const known = asked && !(taskState === 'stopped' && failure) ? { label: `Waiting for you: ${asked}`, tone: 'idle' } : taskState === 'stopped' && failure ? { label: `Stopped: ${failure}`, tone: 'stopped' } : settled ? (done < total ? { label: 'Waiting for you', tone: 'idle' } : { label: 'Idle', tone: 'idle' }) : state === null || state === undefined ? null : GOAL_STATE[state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''

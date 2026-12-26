@@ -655,6 +655,7 @@ export function useAgent() {
       lost: lost !== '',
       // The transcript of this task never arrived, and cannot now.
       unread: !here && lost !== '',
+      opening: !here && lost === '' && !DEMO,
       fork,
       pin,
       retry,

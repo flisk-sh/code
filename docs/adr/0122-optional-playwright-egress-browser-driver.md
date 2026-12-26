@@ -1,6 +1,6 @@
 # ADR-122: Optional Playwright as a named browser driver for the image-egress test
 
-**Status:** Proposed
+**Status:** Rejected (2026-12-26). The app keeps one test runner
 **Date:** 2026-12-02
 
 ## Context

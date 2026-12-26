@@ -76,7 +76,7 @@ Test driver: Vitest only. The image-egress test (section 7, test a) runs as a Vi
 ## 3. MVP and parity
 
 In MVP:
-- One project folder chosen by the user. One provider: flisk-inference.
+- One project folder chosen by the user. One provider: flisk-inference (others came later, such as [ADR-136](../adr/0136-nexus-fireworks-provider.md)).
 - Chat. The server shim returns a whole reply as SSE, so the UI shows it when complete. There is no token-level streaming in MVP (section 5).
 - Task list and session restore, stored as JSON in the app data dir (M1). One running task at a time.
 - Composer:

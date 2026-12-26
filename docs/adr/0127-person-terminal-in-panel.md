@@ -22,6 +22,8 @@ The risk is plain: whatever can type into this terminal can run anything as the 
 7. **Off by default.** It starts only with `--terminal`. It is not offered by the hosted product (ADR-124). macOS and Linux only.
 8. The terminal emulator in the page is `@xterm/xterm`, a dev dependency bundled like the rest of the UI (ADR-123).
 
+**Note, 2026-12-26: why the secret stays in `localStorage`.** A code scanner reports it as clear-text storage of a secret. It is kept on purpose. The secret is stored under the terminal's own origin, which the chat page cannot read. It opens a shell only on this computer and only while the app runs. A process that can read the browser's profile already runs as the person, so it can start a shell itself. Without the stored copy the panel asks for the link again after every reload. A change that removes the write but keeps the read breaks the panel (pull request 668, closed).
+
 ## Consequences
 
 - Interactive programs work for the person: `claude mcp add`, `/mcp` sign-in, `gh auth login`.

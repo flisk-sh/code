@@ -25,9 +25,9 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0119 | Approved run_command reaches same-user secrets and app data until an OS sandbox | Accepted | [0119-run-command-residual-same-user-secrets.md](0119-run-command-residual-same-user-secrets.md) |
 | 0120 | Egress and model routing: no silent fallback, first-run disclosure, backend header | Accepted | [0120-egress-model-routing-no-silent-fallback.md](0120-egress-model-routing-no-silent-fallback.md) |
 | 0121 | Host, Origin and cookie exchange for the local server | Accepted | [0121-host-origin-cookie-exchange.md](0121-host-origin-cookie-exchange.md) |
-| 0122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | [0122-optional-playwright-egress-browser-driver.md](0122-optional-playwright-egress-browser-driver.md) |
+| 0122 | Optional Playwright as a named browser driver for the image-egress test | Rejected | [0122-optional-playwright-egress-browser-driver.md](0122-optional-playwright-egress-browser-driver.md) |
 | 0123 | Astryx (React) UI as a pre-built bundle | Accepted | [0123-astryx-react-ui.md](0123-astryx-react-ui.md) |
-| 0124 | Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods | Proposed | [0124-hosted-code-flisk-si.md](0124-hosted-code-flisk-si.md) |
+| 0124 | Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods | Rejected | [0124-hosted-code-flisk-si.md](0124-hosted-code-flisk-si.md) |
 | 0125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Accepted | [0125-external-agent-behind-our-approvals.md](0125-external-agent-behind-our-approvals.md) |
 | 0126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted | [0126-co-pilot-and-autopilot.md](0126-co-pilot-and-autopilot.md) |
 | 0127 | A terminal the person can type in, on its own loopback origin | Accepted | [0127-person-terminal-in-panel.md](0127-person-terminal-in-panel.md) |

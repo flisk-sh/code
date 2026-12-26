@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { call } from '../web/api.js'
@@ -121,8 +122,8 @@ export function useBabysit(agent: any, scheduled = false) {
 export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: any; watches: any[]; titleOf?: (id: string) => string; onOpen?: (id: string) => void }) {
   return (
     <VStack gap={2} hAlign="stretch">
-      {watches.map((w) => (
-        <HStack key={w.id} gap={2} vAlign="center" hAlign="between" wrap="wrap">
+      {watches.map((w) => {
+        const row = <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
           <VStack gap={0}>
             <HStack gap={2} vAlign="center">
               <Text type="label" weight="semibold">#{w.number} {w.title ?? ''}</Text>
@@ -138,7 +139,9 @@ export function BabysitRows({ babysit, watches, titleOf, onOpen }: { babysit: an
             <Button label="Remove" size="sm" variant="ghost" onClick={() => babysit.remove(w)} />
           </HStack>
         </HStack>
-      ))}
+        // On the Scheduled page a watch is a card, like a routine there.
+        return onOpen ? <Card key={w.id} padding={3}>{row}</Card> : <div key={w.id}>{row}</div>
+      })}
     </VStack>
   )
 }

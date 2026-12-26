@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, undoQuestion, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
+import { PREVIEW_MAX, wasInterrupted, approvalCards, waitingLine, workText, followUps, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, shortLinks, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, undoQuestion, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, localLink, parallelRuns, diffSegments, langOf, bannerShows, groupLine, liveLine, waitText, attention, marks, say, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 import { fromLink, MESSAGE_LIMIT } from '../astryx/attach'
 
 describe('truncate and plural', () => {
@@ -291,6 +291,18 @@ describe('goalCard', () => {
     const ticked = { ...base, checklist: base.checklist.map((i) => ({ ...i, done: true })) }
     expect(goalCard(ticked, 'idle')).toMatchObject({ statusLabel: 'Idle', tone: 'idle' })
     expect(goalCard({ ...base, checklist: [] }, 'idle')?.statusLabel).toBe('Idle')
+  })
+
+  test('a task with steps never reads "Not started", also after a turn that failed (issue 204)', () => {
+    const back = { ...base, state: 'idle' as const }
+    expect(goalCard(back, 'running')).toMatchObject({ statusLabel: 'Working', tone: 'busy' })
+    expect(goalCard(back, 'idle')).toMatchObject({ statusLabel: 'Waiting for you', tone: 'idle' })
+    expect(goalCard({ ...back, checklist: [] }, 'idle')?.statusLabel).toBe('Not started')
+  })
+
+  test('web addresses in a goal are short, and the words around them stay', () => {
+    expect(shortLinks('Read https://github.com/o/repo/pull/12/files?x=1#d, then https://www.example.com/a/b?c=1.')).toBe('Read repo#12, then example.com.')
+    expect(shortLinks('no link')).toBe('no link')
   })
 
   test('later requests join the goal, the first message stays its text (ADR-149)', () => {

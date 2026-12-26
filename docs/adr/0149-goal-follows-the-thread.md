@@ -28,3 +28,9 @@ Option 3.
 - No new stored field and no migration. A thread reloaded after a restart shows the same follow-ups, because they come from its messages.
 - Every later message counts as a request, including short replies such as "go" or "A". They are shown as the person wrote them. The plan is still where the agent says what it will do about them.
 - A follow-up the agent never puts in its plan is still visible on the card, so the person can see it was not picked up.
+
+## Amendment, 2026-12-26 (issue 204)
+
+- A task with plan steps never says "Not started". A turn that failed puts the goal back so it can start again, but the steps it did are kept, so the card says **Waiting for you**, or **Working** while a turn runs.
+- When a turn has ended and no step is marked as done, the Progress card says so, and says that the last reply may be newer than the list. Steps are still never ticked for the agent.
+- Web addresses on the card are shortened to `repo#12` or the host name. The full text shows on hover.

@@ -123,7 +123,7 @@ What is recorded is which subagents one reply started (Claude's own, or a provid
 - **Secret-path deny list is best effort.** File access checks the resolved path against the deny list, and output redaction is best effort (ADR-117).
 - **Approval residuals.** The second-origin approval and the 0600 key file carry accepted residuals (ADR-105, ADR-106).
 - **`web_fetch`** resolves once, denies private and reserved ranges, pins the IP, and re-checks each redirect (ADR-113).
-- **Reporting.** [SECURITY.md](../SECURITY.md) asks reporters not to open a public issue. Its private reporting channel is still an owner placeholder.
+- **Reporting.** [SECURITY.md](../SECURITY.md) asks reporters not to open a public issue. It names GitHub's private vulnerability reporting, which the owner has to turn on in the repository settings.
 - **Stop and hosted models.** Stop ends a running command, aborts a model request in flight and starts nothing new. A `web_fetch` already running ends on its own.
 - **Allowed commands** (ADR-132) match the command line, not what it runs. A shell command that fetches from the network does not count as outside content.
 - **Read-only commands without a card** (docs/known-limits.md): a fixed list (`cat ls head tail grep cut sort uniq wc`; `ps` still asks because process lists show other programs' arguments, filters after `|`) on paths in the project only. `~`, `~/Library/Logs`, the app data folder and everything else still ask. The path is checked when Claude Code asks, not when the command runs, and the person's own shell aliases are not seen. Flisk Code's own `run_command` (other models) still asks for every command.

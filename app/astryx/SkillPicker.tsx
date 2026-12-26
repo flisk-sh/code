@@ -4,6 +4,7 @@
 // word, and nothing runs until sent.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Item } from '@astryxdesign/core/Item'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { Text } from '@astryxdesign/core/Text'
 import { BoltIcon, CpuChipIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
 import { DEMO } from './agent'
@@ -160,7 +161,7 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
   return (
     <div className="fl-skills-host" ref={host} onKeyDownCapture={keys}>
       {isOpen && (
-        <div className="fl-mp-split fl-skills">
+        <div className={`fl-mp-split fl-skills${skills === null && !failed ? ' is-loading' : ''}`}>
           <div className="fl-mp-rail" role="group" aria-label="Skill families">
             {railButton('all', 'All', <Squares2X2Icon width="16" height="16" />)}
             {list.map((f) => railButton(f, f, <BoltIcon width="16" height="16" />))}
@@ -171,7 +172,7 @@ export function SkillMenu({ value, forced, setForced, toggle, onCommand, childre
                 <Item density="compact" startContent={<Mark>{s.command ? <CpuChipIcon width="16" height="16" /> : <BoltIcon width="16" height="16" />}</Mark>} label={`/${s.name}`} description={<span className="fl-skill-desc">{s.unavailable ? `Cannot be used: ${s.unavailable}` : s.description}</span>} endContent={!s.command && s.source ? <Text type="supporting" color="secondary" className="fl-skill-source">{s.source}</Text> : undefined} />
               </div>
             ))}
-            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? 'Loading skills…' : query ? 'No command or skill matches.' : 'No skills or commands in the project’s .claude or in ~/.claude.'}</p>}
+            {!items.length && <p className="fl-mp-meta" role={failed ? 'alert' : undefined}>{failed ? 'Could not load your skills. Close this list and open it again.' : skills === null ? <><Spinner size="sm" aria-hidden /> Loading skills…</> : query ? 'No command or skill matches.' : 'No skills or commands in the project’s .claude or in ~/.claude.'}</p>}
           </div>
         </div>
       )}

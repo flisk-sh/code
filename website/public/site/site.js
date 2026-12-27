@@ -50,7 +50,7 @@ const once = (el, run, threshold = 0.3) => {
     });
   };
   new ResizeObserver(draw).observe(stage);
-  document.fonts?.ready.then(draw);
+  document.fonts?.ready.then(draw).catch(console.error);
 
   // A short bright dash that runs along a wire.
   const send = (path, c, live, ms) => new Promise((done) => {
@@ -81,13 +81,14 @@ const once = (el, run, threshold = 0.3) => {
   const asks = (i) => rows[i].dataset.does === 'asks';
   const card = (state) => { yes.className = `yes ${state}`; yes.textContent = state === 'up said' ? 'Yes' : 'Your yes?'; };
 
+  const held = () => document.hidden || paused || !seen;
   const go = async (first) => {
     const id = ++turn, live = () => turn === id;
     card('');
     tile?.hold(false);
     if (still()) { light(first); tell(first, asks(first) ? 'waits for your yes' : 'runs on its own'); return; }
     for (let i = first; live(); i = (i + 1) % rows.length) {
-      while ((document.hidden || paused || !seen) && live()) await wait(300);
+      while (held() && live()) await wait(300);
       if (!live()) return;
       light(-1);
       you.classList.add('hit'); await wait(110); you.classList.remove('hit');
@@ -106,7 +107,7 @@ const once = (el, run, threshold = 0.3) => {
       await wait(i === first ? 2400 : 1500);
     }
   };
-  rows.forEach((r, i) => r.addEventListener('click', () => { if (paused) pause.click(); go(i); }));
+  rows.forEach((r, i) => r.addEventListener('click', () => { if (paused) pause.click(); go(i).catch(console.error); }));
   pause.addEventListener('click', () => {
     paused = !paused;
     stage.classList.toggle('paused', paused);
@@ -114,7 +115,7 @@ const once = (el, run, threshold = 0.3) => {
     tile?.pause(paused);
   });
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe(stage);
-  const motion = () => { pause.hidden = still(); go(rows.findIndex((_, i) => asks(i))); };
+  const motion = () => { pause.hidden = still(); go(rows.findIndex((_, i) => asks(i))).catch(console.error); };
   REDUCED.addEventListener('change', motion);
   draw();
   motion();
@@ -129,7 +130,7 @@ const once = (el, run, threshold = 0.3) => {
       if (tile) { canvas.classList.add('ready'); tile.pause(paused); }
     } catch { /* the icon stays */ }
   };
-  if (document.readyState === 'complete') later(); else addEventListener('load', later);
+  if (document.readyState === 'complete') later().catch(console.error); else addEventListener('load', later);
 }
 
 // ---- real screenshots of the app in each state
@@ -183,13 +184,15 @@ once($('#duo'), () => $('#duo').classList.add('seen'), 0.5);
   const term = $('#term'), cmd = $('#cmd'), list = term.dataset.asks.split('|');
   let seen = false;
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe(term);
-  (async () => {
-    for (let i = 1; ; i = (i + 1) % list.length) {
+  const idle = () => still() || !seen || document.hidden;
+  const type = async () => {
+    for (let i = 1; term.isConnected; i = (i + 1) % list.length) {
       await wait(2600);
-      while (still() || !seen || document.hidden) await wait(500);
+      while (idle()) await wait(500);
       for (let n = 1; n <= list[i].length; n++) { cmd.textContent = list[i].slice(0, n); await wait(34); }
     }
-  })();
+  };
+  type().catch(console.error);
 }
 
 // ---- ways to install, as tabs

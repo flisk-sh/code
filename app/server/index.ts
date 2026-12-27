@@ -25,6 +25,7 @@ import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines, everyText, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
 import { createFactory } from './factory/engine'
+import { LIMITS } from './factory/gates'
 import { exec, factoryTasks, notify } from './factory/host'
 import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
@@ -160,7 +161,7 @@ export function start(port = 0, deps: Deps = {}) {
     const p = d.payload as { tool?: string; task?: string; args?: unknown; autopilot?: true; aiLogin?: string }
     // The hash names the whole payload; the detail says in short what it was, with saved keys taken out.
     const detail = p.args === undefined ? undefined : redactAll(JSON.stringify(p.args), savedKeys()).slice(0, 500)
-    appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
+    appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.tokens ? { tokens: d.tokens } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
   } })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => (p.plan ? settings.chatgptPlan === true : !p.agent || claudeOn())
@@ -331,6 +332,7 @@ export function start(port = 0, deps: Deps = {}) {
     notify: tell,
     env: process.env,
     autoStart: () => settings.factoryAutoStart !== false,
+    tokenCap: () => settings.factoryTokens,
     defaultMode: () => (settings.factoryMode === 'co' ? 'co' : 'auto'),
     tasks: factoryTasks(ask, async (task, content, images) => {
       if ((await taskOf(task))?.canStop) return { retry: true, error: 'the task is busy' }
@@ -442,7 +444,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { try { return presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), ...(process.platform === 'darwin' ? { notify: settings.notify !== false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), ...(process.platform === 'darwin' ? { notify: settings.notify !== false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, factoryTokens: settings.factoryTokens || LIMITS.tokens, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -501,7 +503,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ update: action === 'check' ? await appUpdate.check() : appUpdate.install() })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; factoryTokens?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

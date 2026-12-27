@@ -13,6 +13,7 @@ import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { TextArea } from '@astryxdesign/core/TextArea'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { AUTOPILOT_CARD_LEAD } from './autopilot-copy'
 
 // Characters that draw nothing or reorder what is drawn (controls, bidi, zero width). Newline and tab are fine.
@@ -92,6 +93,9 @@ export function view(a) {
   return { title: special?.[0] ?? toolTitle(tool), task, lead: special?.[1], labels: special?.[2] ?? ['Approve', 'Deny'], note: !special || tool === 'add_folder', blocks }
 }
 
+// The token cap typed on a plan card, in millions, as tokens. Null: not a cap the server takes.
+export const capFrom = (text) => { const n = /^\d+([.,]\d+)?$/.test(text.trim()) ? Math.round(Number(text.trim().replace(',', '.')) * 1e6) : 0; return n >= 1e5 && n <= 1e9 ? n : null }
+
 // Keys act on the focused card only. Enter alone never approves; while the note is open the same keys confirm.
 export const keyAction = (e, asking) => {
   const cmd = e.metaKey || e.ctrlKey
@@ -110,6 +114,10 @@ export const Approval = memo(function Approval({ a, decide }) {
   const [busy, setBusy] = useState(false)
   const [asking, setAsking] = useState(false)
   const [note, setNote] = useState('')
+  // A Factory plan card holds the run's token cap, which the person may change before saying yes.
+  const shownCap = a.payload?.tokenCap
+  const [million, setMillion] = useState(String(shownCap / 1e6))
+  const tokens = shownCap ? capFrom(million) : undefined
   const box = useRef(null)
   // The buttons stay in view, but a long card is approved only after its end was on screen: until then the first button goes there.
   const end = useRef(null)
@@ -135,15 +143,15 @@ export const Approval = memo(function Approval({ a, decide }) {
     if (await decide(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256, ...extra })) setBusy(false)
   }
   const toEnd = () => end.current?.scrollIntoView({ block: 'center' })
-  const approve = () => (more ? toEnd() : go('/approve'))
+  const approve = () => (more ? toEnd() : tokens !== null && go('/approve', { tokens }))
   // A plan card has three answers: with the box open only the written changes can be sent, never a plain no.
   const changes = v.labels[2]
   const send = () => (note.trim() ? go('/deny', { note }) : box.current?.querySelector('textarea')?.focus())
   const deny = () => (v.note && !asking ? setAsking(true) : go('/deny', { note: v.note ? note : undefined }))
   const press = (e) => {
     const k = keyAction(e, asking)
-    // Cmd+Backspace clears the line in the box: it sends nothing.
-    if (changes && asking && e.key === 'Backspace') return
+    // Cmd+Backspace clears the line in the box or the cap field: it sends nothing.
+    if (changes && (asking || e.target.tagName === 'INPUT') && e.key === 'Backspace') return
     if (k) e.preventDefault()
     // A held key repeats: the first press may only scroll to the end or open the note, and the repeats must not decide.
     if (e.repeat) return
@@ -162,10 +170,11 @@ export const Approval = memo(function Approval({ a, decide }) {
           {v.lead ? <Banner status="warning" title={v.title} description={v.lead} collapsible={false} /> : <Text display="block" weight="semibold">{v.title}</Text>}
           {v.task && <Text type="supporting" color="secondary" display="block">Asked by the task: {v.task}</Text>}
           {body}
+          {shownCap && <TextInput label="Token cap for this run, in millions" description="Cache reads do not count. Flisk Code tells you at 80%, and the run pauses at the cap." value={million} onChange={setMillion} width={260} isDisabled={busy || lapsed} status={tokens === null ? { type: 'error', message: 'Enter a number from 0.1 to 1000.' } : undefined} />}
           <div ref={end} />
           <VStack ref={foot} gap={2} hAlign="stretch" className="ap-foot">
           <HStack gap={2} wrap="wrap">
-            {!(changes && asking) && <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed} onClick={approve} />}
+            {!(changes && asking) && <Button label={more ? 'Read the rest ↓' : v.labels[0]} variant="primary" size="sm" isDisabled={busy || lapsed || (!more && tokens === null)} onClick={approve} />}
             {a.exact && !more && <Button label="Allow this exact command for this task" variant="secondary" size="sm" isDisabled={busy || lapsed} onClick={() => go('/approve', { always: true })} />}
             {changes && <Button label={asking ? 'Send the changes' : changes} variant={asking ? 'primary' : 'secondary'} size="sm" isDisabled={busy || lapsed || (asking && !note.trim())} onClick={() => (asking ? send() : setAsking(true))} />}
             {changes && asking

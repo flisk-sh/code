@@ -19,6 +19,10 @@ Many Factory reports are the same problem: the run stops in a state where the on
 7. At most three updates of a branch from main per item, and none while checks run. After that the person is told.
 8. The merge method is one the repository allows, squash first. The pull request template and title style are followed. A failing title check is fixed by editing the title.
 9. When a run ends, its worktrees and merged local branches are removed. A branch with commits that are not pushed stays and is listed.
+10. Amended 2026-12-27 (issue 316). The token cap is the person's. The plan card has a field for it (0.1 to 1000 million), and only the
+    approvals page can send it. A run that starts its own plan has no card, so Settings holds the cap a new run begins with; the default stays 50 million.
+    At 80% the person is told once, in the journal and by a notification. An extension adds the run's own cap, not 50 million. The run shows
+    "41.0M of 50M tokens used". Money is still not shown (ADR-145).
 
 ## Alternatives considered
 

@@ -57,6 +57,8 @@ export interface Settings {
   /** Tokens at which a task is warned, and stopped (ADR-166). Absent: the default; 0: off. */
   tokenWarn?: number
   tokenStop?: number
+  /** The token cap of a new Factory run. Unset or 0: Factory's own (ADR-177). */
+  factoryTokens?: number
   /** The most history one request may carry, in tokens. Unset or 0: what the model takes (ADR-174). */
   historyTokens?: number
   /** Names of environment variables that commands may see, besides the built-in list (ADR-175). */
@@ -113,7 +115,7 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; factoryTokens?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (input.chatgptPlan !== undefined && typeof input.chatgptPlan !== 'boolean') return { ok: false, error: 'chatgptPlan must be true or false' }
   const chatgptPlan = input.chatgptPlan ?? current.chatgptPlan === true
@@ -140,8 +142,8 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
-  const ceilings: Pick<Settings, 'tokenWarn' | 'tokenStop' | 'historyTokens'> = {}
-  for (const key of ['tokenWarn', 'tokenStop', 'historyTokens'] as const) {
+  const ceilings: Pick<Settings, 'tokenWarn' | 'tokenStop' | 'factoryTokens' | 'historyTokens'> = {}
+  for (const key of ['tokenWarn', 'tokenStop', 'factoryTokens', 'historyTokens'] as const) {
     const v = input[key] === undefined ? current[key] : input[key]
     if (v === undefined) continue
     if (!Number.isSafeInteger(v) || (v as number) < 0) return { ok: false, error: `${key} must be a whole number of tokens, 0 for off` }
@@ -165,7 +167,7 @@ export function loadSettings(path: string, fallback: Settings): Settings {
   return lost
 }
 
-function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
+function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; factoryTokens?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
   if (v.unconfirmed === true) fallback = { ...fallback, unconfirmed: true }
   const checked = validateSettings(v.unconfirmed === true ? { ...v, active: undefined } : v, fallback)
   if (checked.ok) return checked.value
@@ -182,7 +184,7 @@ function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?
   kept = active.ok ? active.value : { ...kept, unconfirmed: true }
   const flag = validateSettings({ attribution: v.attribution }, kept)
   if (flag.ok) kept = flag.value
-  for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { notify: v.notify }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }, { historyTokens: v.historyTokens }, { allowEnv: v.allowEnv }]) {
+  for (const one of [{ prePrompt: v.prePrompt }, { defaultMode: v.defaultMode }, { factoryAutoStart: v.factoryAutoStart }, { factoryMode: v.factoryMode }, { autoUpdate: v.autoUpdate }, { notify: v.notify }, { tokenWarn: v.tokenWarn }, { tokenStop: v.tokenStop }, { factoryTokens: v.factoryTokens }, { historyTokens: v.historyTokens }, { allowEnv: v.allowEnv }]) {
     const next = validateSettings(one, kept)
     if (next.ok) kept = next.value
   }

@@ -11,7 +11,7 @@ export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 export type Switch = 'off' | 'pending' | 'on'
 
 /** One decided card, for the decision log. `expired`: nobody answered in time. `withdrawn`: the asker gave up. */
-export interface Decision { approvalId: string; payloadSha256: string; decision: 'approved' | 'denied' | 'expired' | 'withdrawn'; always?: true; payload: unknown }
+export interface Decision { approvalId: string; payloadSha256: string; decision: 'approved' | 'denied' | 'expired' | 'withdrawn'; always?: true; tokens?: number; payload: unknown }
 
 export interface ApprovalOpts {
   port: number; secret: string; now?: () => number; ttlMs?: number
@@ -22,9 +22,9 @@ export interface ApprovalOpts {
   /** Hears each card's end exactly once (ADR-118). When it throws, an approval is refused and the card stays open. */
   onDecision?: (d: Decision) => void
 }
-interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; task?: string; note?: string; always?: boolean }
-/** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
-export interface Extra { note?: string; always?: boolean }
+interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; task?: string; note?: string; always?: boolean; tokens?: number }
+/** What the person added to a decision: what to do instead, "allow this exact command for this task", or the token cap of a Factory run. */
+export interface Extra { note?: string; always?: boolean; tokens?: number }
 const NOTE_MAX_CHARS = 2000
 
 const HEADERS = {
@@ -127,7 +127,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
       console.error(`the decision log could not be written: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  const tell = (id: string, r: Entry, decision: Decision['decision']) => opts.onDecision?.({ approvalId: id, payloadSha256: r.payloadSha256, decision, ...(decision === 'approved' && r.always ? { always: true } : {}), payload: r.payload })
+  const tell = (id: string, r: Entry, decision: Decision['decision']) => opts.onDecision?.({ approvalId: id, payloadSha256: r.payloadSha256, decision, ...(decision === 'approved' && r.always ? { always: true } : {}), ...(decision === 'approved' && r.tokens ? { tokens: r.tokens } : {}), payload: r.payload })
 
   function status(id: string): Status {
     const r = records.get(id)
@@ -178,7 +178,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     }
     const header = req.headers.get('x-approval-nonce') ?? ''
     if (!eq(header, opts.secret)) return json({ error: 'bad nonce' }, 403)
-    let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown; note?: unknown; always?: unknown }
+    let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown; note?: unknown; always?: unknown; tokens?: unknown }
     try { body = await req.json() } catch { return json({ error: 'bad json' }, 400) }
     if (typeof body.nonce !== 'string' || !eq(body.nonce, opts.secret)) return json({ error: 'bad nonce' }, 403)
     if (typeof body.approvalId !== 'string' || typeof body.payloadSha256 !== 'string') {
@@ -194,6 +194,12 @@ export function startApprovalServer(opts: ApprovalOpts) {
       if (!r.exact) return json({ error: 'this card cannot be allowed for the whole task' }, 400)
       r.always = true
     }
+    // Only a card that shows a cap (a Factory plan) takes another one.
+    if (want === 'approved' && body.tokens !== undefined) {
+      if (typeof (r.payload as { tokenCap?: unknown })?.tokenCap !== 'number') return json({ error: 'this card has no token cap' }, 400)
+      if (!Number.isSafeInteger(body.tokens) || (body.tokens as number) < 100_000 || (body.tokens as number) > 1_000_000_000) return json({ error: 'the token cap must be from 0.1 to 1000 million' }, 400)
+      r.tokens = body.tokens as number
+    }
     if (want === 'denied' && body.note !== undefined) {
       if (typeof body.note !== 'string' || body.note.length > NOTE_MAX_CHARS) return json({ error: `note must be text of at most ${NOTE_MAX_CHARS} characters` }, 400)
       r.note = body.note.trim() || undefined
@@ -201,7 +207,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (want === 'denied') end(body.approvalId, r, 'denied')
     else {
       // Written first: an approval that is not in the log starts nothing.
-      try { tell(body.approvalId, r, 'approved') } catch { r.always = undefined; return json({ error: 'The decision log could not be written, so nothing was approved. Check the disk, then try again.' }, 500) }
+      try { tell(body.approvalId, r, 'approved') } catch { r.always = r.tokens = undefined; return json({ error: 'The decision log could not be written, so nothing was approved. Check the disk, then try again.' }, 500) }
       r.state = 'approved'
     }
     if (want === 'approved') for (const turnOn of asked) turnOn(body.approvalId)
@@ -232,7 +238,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   })
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
-  const extra = (id: string): Extra => ({ note: records.get(id)?.note, always: records.get(id)?.always })
+  const extra = (id: string): Extra => ({ note: records.get(id)?.note, always: records.get(id)?.always, tokens: records.get(id)?.tokens })
   return { server, url: `http://127.0.0.1:${server.port}`, extra, mint, status, cancel, autopilot, aiLogin, recordCount: () => records.size }
 }
 

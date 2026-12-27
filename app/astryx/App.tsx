@@ -1682,6 +1682,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 const CEILINGS = {
   tokenWarn: { label: 'Warn at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
   tokenStop: { label: 'Stop at (million tokens)', about: 'Per task, cache reads included. 0 turns it off.', unit: 1_000_000 },
+  factoryTokens: { label: 'Factory run cap (million tokens)', about: 'Per run, cache reads not counted. The plan card can change it for one run. 0 goes back to 50.', unit: 1_000_000 },
   historyTokens: { label: 'History per request (thousand tokens)', about: 'The most of a thread that is sent to the model each time. 0 sends what the model can take.', unit: 1000 },
 }
 function ProfilePanel({ status, setStatus, onChanged }) {

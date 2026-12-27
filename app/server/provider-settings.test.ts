@@ -272,6 +272,9 @@ describe('listModels', () => {
 test('token ceilings are whole numbers from 0, kept when saved, with defaults (ADR-166)', () => {
   const base = defaultSettings()
   expect(tokenCeilings(base)).toEqual({ warn: 25_000_000, stop: 75_000_000 })
+  const run = validateSettings({ factoryTokens: 5_000_000 }, base)
+  expect(run.ok && run.value.factoryTokens).toBe(5_000_000)
+  expect(validateSettings({ factoryTokens: -1 }, base).ok).toBe(false)
   const set = validateSettings({ tokenWarn: 0, tokenStop: 5000 }, base)
   expect(set.ok && tokenCeilings(set.value)).toEqual({ warn: 0, stop: 5000 })
   for (const bad of [-1, 1.5, '100', null]) expect(validateSettings({ tokenStop: bad }, base).ok).toBe(false)

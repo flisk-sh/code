@@ -5,23 +5,20 @@ const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'ma
 // Keep the original names case-insensitive for compatibility.
 const CASE_INSENSITIVE: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '\u2014', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', euro: '€' }
 
-const NAMED: Record<string, string> = {
-  larr: '←', uarr: '↑', rarr: '→', darr: '↓', harr: '↔', lArr: '⇐', uArr: '⇑', rArr: '⇒', dArr: '⇓', hArr: '⇔',
-  trade: '™', TRADE: '™', deg: '°', cent: '¢', pound: '£', yen: '¥', curren: '¤',
-  laquo: '«', raquo: '»', lsaquo: '‹', rsaquo: '›', sbquo: '‚', bdquo: '„',
-  Agrave: 'À', Aacute: 'Á', Acirc: 'Â', Atilde: 'Ã', Auml: 'Ä', Aring: 'Å', AElig: 'Æ', Ccedil: 'Ç',
-  agrave: 'à', aacute: 'á', acirc: 'â', atilde: 'ã', auml: 'ä', aring: 'å', aelig: 'æ', ccedil: 'ç',
-  Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Euml: 'Ë', Igrave: 'Ì', Iacute: 'Í', Icirc: 'Î', Iuml: 'Ï',
-  egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë', igrave: 'ì', iacute: 'í', icirc: 'î', iuml: 'ï',
-  Ntilde: 'Ñ', Ograve: 'Ò', Oacute: 'Ó', Ocirc: 'Ô', Otilde: 'Õ', Ouml: 'Ö', Oslash: 'Ø', OElig: 'Œ',
-  ntilde: 'ñ', ograve: 'ò', oacute: 'ó', ocirc: 'ô', otilde: 'õ', ouml: 'ö', oslash: 'ø', oelig: 'œ',
-  Ugrave: 'Ù', Uacute: 'Ú', Ucirc: 'Û', Uuml: 'Ü', Yacute: 'Ý', Yuml: 'Ÿ', szlig: 'ß',
-  ugrave: 'ù', uacute: 'ú', ucirc: 'û', uuml: 'ü', yacute: 'ý', yuml: 'ÿ',
-}
+// Names whose case matters (&Eacute; is not &eacute;): each word is a name and then its character. A Map, so that
+// a name such as &valueOf; finds nothing.
+const NAMED = new Map((
+  'larr← uarr↑ rarr→ darr↓ harr↔ lArr⇐ uArr⇑ rArr⇒ dArr⇓ hArr⇔ trade™ TRADE™ deg° cent¢ pound£ yen¥ curren¤ laquo« raquo» ' +
+  'lsaquo‹ rsaquo› sbquo‚ bdquo„ AgraveÀ AacuteÁ AcircÂ AtildeÃ AumlÄ AringÅ AEligÆ CcedilÇ agraveà aacuteá acircâ atildeã ' +
+  'aumlä aringå aeligæ ccedilç EgraveÈ EacuteÉ EcircÊ EumlË IgraveÌ IacuteÍ IcircÎ IumlÏ egraveè eacuteé ecircê eumlë ' +
+  'igraveì iacuteí icircî iumlï NtildeÑ OgraveÒ OacuteÓ OcircÔ OtildeÕ OumlÖ OslashØ OEligŒ ntildeñ ograveò oacuteó ocircô ' +
+  'otildeõ oumlö oslashø oeligœ UgraveÙ UacuteÚ UcircÛ UumlÜ YacuteÝ YumlŸ szligß ugraveù uacuteú ucircû uumlü yacuteý ' +
+  'yumlÿ'
+).split(' ').map((word) => [word.slice(0, -1), word.slice(-1)]))
 
 const decode = (s: string): string =>
   s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (all, name: string) => {
-    if (name[0] !== '#') return NAMED[name] ?? CASE_INSENSITIVE[name.toLowerCase()] ?? all
+    if (name[0] !== '#') return NAMED.get(name) ?? CASE_INSENSITIVE[name.toLowerCase()] ?? all
     const code = name[1]!.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1))
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all
   })

@@ -202,6 +202,7 @@ test('HTML text decodes common named entities', () => {
 test('HTML text distinguishes entity names by case and leaves unknown names alone', () => {
   expect(htmlText('&Eacute; &eacute; &Ntilde; &ntilde; &rArr; &rarr;')).toBe('É é Ñ ñ ⇒ →')
   expect(htmlText('&unknown; &EACUTE;')).toBe('&unknown; &EACUTE;')
+  expect(htmlText('&valueOf; &toString;')).toBe('&valueOf; &toString;')
   expect(htmlText('&amp; &LT; &copy; &euro; &#233; &#x2192;')).toBe('& < © € é →')
 })
 

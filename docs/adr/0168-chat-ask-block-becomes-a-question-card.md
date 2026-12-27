@@ -26,6 +26,10 @@ model has a fixed tool list and no ask-the-user tool, so it asks in prose and th
 4. **Factory keeps its own.** In a task a Factory run owns (planner, item owner, verifier) an `ask` block is left alone: the
    Factory card logic decides, and a plan's `factory` block never makes an ask card. The prompt paragraph is the same for
    every task (one fixed prompt keeps the cache byte-stable); the client is what tells the tasks apart.
+5. Amended 2026-12-27 (issue 210). **The task waits.** While the last message is such a question and no turn runs, the server gives the task
+   the outcome "needs owner" (ADR-164) with the question, whatever `GOAL:` line the model wrote. The task list shows the hand and
+   "Needs you: <question>", and `list_tasks` and the notification (ADR-167) say the same. The next message ends it. It is read from the
+   transcript, so it holds after a restart.
 
 ## Why a convention and not a tool
 

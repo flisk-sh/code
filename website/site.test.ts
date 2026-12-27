@@ -109,3 +109,39 @@ test('install.sh asks for no password and changes no macOS setting', () => {
   expect(script).toMatch(/^sha256=[0-9a-f]{64}$/m)
   expect(read('index.html')).toContain('curl -fsSL https://code.flisk.si/site/install.sh | sh')
 })
+
+// The page's script in a stand-in page: every part of the page is a thing that accepts anything.
+test('site.js handles a promise that fails, so none is left unhandled', async () => {
+  const anything = (): any => {
+    const kept = new Map<PropertyKey, unknown>()
+    return new Proxy(function () {}, {
+      get: (_t, name) => {
+        if (kept.has(name)) return kept.get(name)
+        if (name === 'then') return undefined
+        if (name === Symbol.toPrimitive) return () => ''
+        if (name === Symbol.iterator) return [][Symbol.iterator].bind([])
+        kept.set(name, anything())
+        return kept.get(name)
+      },
+      set: (_t, name, value) => (kept.set(name, value), true),
+      apply: () => anything(),
+      construct: () => anything(),
+    })
+  }
+  const logged: unknown[] = []
+  const document = anything()
+  document.fonts = { ready: Promise.reject(new Error('the fonts did not load')) }
+  document.querySelector = (selector: string) => {
+    const el = anything()
+    if (selector === '#term') el.dataset = { asks: 'git push|rm -rf x' }
+    el.querySelector = document.querySelector
+    el.querySelectorAll = () => (selector === '#tabs' ? [anything()] : [])
+    return el
+  }
+  document.querySelectorAll = (selector: string) => (selector === '#jobs button' ? [anything()] : selector === '.table' ? [anything()] : [])
+  class Observer { observe() {} disconnect() {} }
+  const globals = { document, matchMedia: () => ({ matches: true, addEventListener() {} }), ResizeObserver: Observer, IntersectionObserver: Observer, addEventListener() {}, setTimeout: () => 0, console: { error: (e: unknown) => logged.push(e) } }
+  new Function(...Object.keys(globals), read('site/site.js'))(...Object.values(globals))
+  await Bun.sleep(10)
+  expect(logged.map((e) => (e as Error).message)).toContain('the fonts did not load')
+})

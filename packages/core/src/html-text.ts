@@ -1,7 +1,7 @@
 // The readable text of an HTML page, for web_fetch (ADR-175). One pass over the source with indexOf, no backtracking,
 // so a hostile page cannot make it slow. It is a reader, not a sanitizer: the result is only ever text.
 const SKIP = new Set(['script', 'style', 'svg', 'template', 'iframe', 'object'])
-const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'ul', 'ol', 'table', 'tr', 'pre', 'blockquote', 'form', 'dl', 'dt', 'dd', 'figure', 'hr', 'br', 'title', 'option'])
+const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'ul', 'ol', 'table', 'tr', 'pre', 'blockquote', 'form', 'dl', 'dt', 'dd', 'figure', 'hr', 'br', 'title', 'option', 'details', 'summary'])
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '\u2014', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', euro: '€' }
 
 const decode = (s: string): string =>
@@ -13,6 +13,16 @@ const decode = (s: string): string =>
 
 export const isHtml = (contentType: string | null | undefined, body: string): boolean =>
   /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '') || (!contentType && /^\s*<(?:!doctype html|html)\b/i.test(body.slice(0, 500)))
+
+function imageAlt(attributes: string): string {
+  // Match consecutive attributes so a quoted value is consumed before looking for the next name.
+  const attr = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/y
+  for (let match = attr.exec(attributes); match; match = attr.exec(attributes)) {
+    const [, name, double, single, bare] = match
+    if (name.toLowerCase() === 'alt') return decode(double ?? single ?? bare ?? '').trim().replace(/\s+/g, ' ')
+  }
+  return ''
+}
 
 export function htmlText(html: string): string {
   const lower = html.toLowerCase()
@@ -50,6 +60,9 @@ export function htmlText(html: string): string {
         const to = decode(href?.[1] ?? href?.[2] ?? href?.[3] ?? '')
         links.push(/^(?:https?:|\/|\.)/i.test(to) ? to : '')
       }
+    } else if (name === 'img' && !slash) {
+      const text = imageAlt(html.slice(open + tag[0].length, Math.min(close, open + 2000)))
+      if (text) out += `[image: ${text}]`
     } else if (/^h[1-6]$/.test(name)) out += slash ? '\n' : `\n\n${'#'.repeat(Number(name[1]))} `
     else if (name === 'li') out += slash ? '' : '\n- '
     else if (name === 'td' || name === 'th') out += slash ? ' | ' : ''

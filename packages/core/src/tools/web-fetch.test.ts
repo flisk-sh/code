@@ -194,6 +194,30 @@ test('an HTML page comes back as its text, in parts, and raw returns the source'
   expect(await get({ raw: true })).toMatchObject({ body: expect.stringContaining('<style>') })
 })
 
+test('HTML images retain nonempty alt text and omit the source', () => {
+  expect(htmlText('<img src="https://a.b/c.png" alt="Architecture diagram">')).toBe('[image: Architecture diagram]')
+  expect(htmlText("<a href='/map'><img ALT='A &amp; B'></a>")).toBe('[image: A & B] (/map)')
+  expect(htmlText('<img alt=Map>')).toBe('[image: Map]')
+  expect(htmlText('a<img alt=""><img alt="  "><img src="logo.png"><img data-alt="unused">b')).toBe('ab')
+})
+
+test('alt inside a quoted title is not an image description', () => {
+  expect(htmlText('<img title="Use alt=wrong here">')).toBe('')
+})
+
+test('a real alt after a quoted title supplies the image description', () => {
+  expect(htmlText('<img title="Use alt=wrong here" alt="Correct">')).toBe('[image: Correct]')
+  expect(htmlText(`<img title='Use alt="wrong" here' loading=lazy ALT = 'A &amp; B'>`)).toBe('[image: A & B]')
+})
+
+test('image descriptions stay within the attribute scan limit', () => {
+  expect(htmlText(`<img title="${'x'.repeat(2000)}" alt="too late">`)).toBe('')
+})
+
+test('details separate the summary, contents and surrounding text', () => {
+  expect(htmlText('Before<details><summary>More</summary>text</details>After')).toBe('Before\n\nMore\ntext\nAfter')
+})
+
 test('a hostile page is read in linear time', async () => {
   const at = Date.now()
   for (const bit of ['<script', '<!--', '<a href="', '<', '&#x', '<script>x']) htmlText(bit.repeat(200_000))

@@ -42,7 +42,10 @@ export function dispatch(argv: readonly string[], isDir: (word: string) => boole
   // A folder path is not a command word: "./serve" or "/abs/dir" starts the launcher with that folder.
   if (isPathLike(first) || (!KNOWN.has(first) && isDir(first))) return { kind: 'start', argv: [...argv] }
   if (first === 'doctor') return { kind: 'doctor', argv: rest }
-  if (first === 'help') return { kind: 'help' }
+  if (first === 'help') {
+    if (rest.length > 0) return { kind: 'usage', error: `help takes no arguments, got: ${rest[0]}` }
+    return { kind: 'help' }
+  }
   if (first === 'version') {
     if (rest.length > 0) return { kind: 'usage', error: `version takes no arguments, got: ${rest[0]}` }
     return { kind: 'version' }

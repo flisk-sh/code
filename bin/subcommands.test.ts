@@ -134,6 +134,10 @@ describe('help command and unified usage (#110)', () => {
   test('help dispatches to help', () => {
     expect(dispatch(['help'])).toEqual({ kind: 'help' })
   })
+  test('help with extra arguments is a usage error naming the first argument', () => {
+    expect(dispatch(['help', 'extra'])).toEqual({ kind: 'usage', error: 'help takes no arguments, got: extra' })
+    expect(dispatch(['help', '--extra', 'another'])).toEqual({ kind: 'usage', error: 'help takes no arguments, got: --extra' })
+  })
   test('USAGE lists every subcommand and shares the usage header with SUBCOMMAND_USAGE', () => {
     expect(USAGE.split('\n')[0]).toBe(SUBCOMMAND_USAGE.split('\n')[0])
     for (const cmd of ['start', 'doctor', 'version', 'help']) {

@@ -1938,6 +1938,39 @@ test('a task whose approval card expired is "waiting for you" and says what was 
   expect(mcpLine({ id: 't', goal: { text: 'x' }, waiting: true, asked: 'Bash: git push origin main' })).toContain('waiting for you: an approval card expired, not run: Bash: git push origin main')
 })
 
+describe('notifications (ADR-167)', () => {
+  // One turn of `ms`, with notifications after a card has waited `card` and a turn has run `turn`.
+  const turn = async (o: { card?: number; turn?: number; ms?: number; text?: string; during?: (s: any) => void }) => {
+    const told: string[] = []
+    const t: ReturnType<typeof setup> = setup({ notify: { tell: (x) => told.push(x), after: { card: o.card ?? 10_000, turn: o.turn ?? 0 } }, runTurn: async () => { o.during?.(t.sessions.get('task-1')); await Bun.sleep(o.ms ?? 1) } })
+    await t.call('/api/tasks', 'POST', { goal: { ...goalBody, text: o.text ?? goalBody.text } })
+    const s = t.sessions.get('task-1') as any
+    s.meta = () => ({ archived: false, outcome: s.outcome })
+    s.setMeta = (p: any) => { if (p.outcome !== undefined) s.outcome = p.outcome ?? undefined }
+    await t.call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+    return told
+  }
+  const says = (content: string) => (s: any) => s.append({ role: 'assistant', content })
+  const card = (id: string) => ({ id, call: { id, name: 'run_command', args: {} }, expiresAt: 0 })
+
+  test('a card that waits is told once, and not again for the ones beside it', async () => {
+    expect(await turn({ card: 5, turn: 10_000, ms: 60, during: (s) => s.pendingList.push(card('a'), card('b')) })).toEqual(['Fix the parser: waits for your approval'])
+  })
+  test('a card answered in time and a short turn say nothing', async () => {
+    expect(await turn({ turn: 10_000, ms: 20, during: (s) => s.pendingList.push(card('a')) })).toEqual([])
+  })
+  test('a long turn says how it ended', async () => {
+    expect(await turn({})).toEqual(['Fix the parser: finished'])
+    expect(await turn({ during: says('GOAL: done - merged') })).toEqual(['Fix the parser: goal done, merged'])
+    expect(await turn({ during: says('GOAL: needs owner - pick a name') })).toEqual(['Fix the parser: needs you, pick a name'])
+    expect(await turn({ during: (s) => { s.expiredAsk = () => 'Bash: git push' } })).toEqual(['Fix the parser: waits for your approval'])
+    expect(await turn({ during: () => { throw new Error('boom') } })).toEqual(['Fix the parser: stopped, turn failed'])
+  })
+  test("Factory's own tasks are left to Factory", async () => {
+    expect(await turn({ text: '[factory:r1] do it' })).toEqual([])
+  })
+})
+
 describe('task draft', () => {
   test('task draft survives restart, and is gone after send or task delete', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'drafts-'))

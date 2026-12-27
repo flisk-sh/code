@@ -5,17 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flisk Code: a coding agent that asks before it changes anything</title>
 <meta name="description" content="Flisk Code is a lean coding agent that runs on your machine, works in your project folder, asks before it writes or runs anything, and can undo its file changes.">
-<meta name="theme-color" content="#161616">
+<meta name="theme-color" content="#fcfbf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10110f" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://code.flisk.si/">
 <link rel="icon" type="image/svg+xml" href="/site/media/icon.svg">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Flisk Code: a coding agent that asks first">
 <meta property="og:description" content="Runs on your machine, stays in your folder, waits for your OK, and can undo.">
 <meta property="og:url" content="https://code.flisk.si/">
-<meta property="og:image" content="https://code.flisk.si/site/media/og.jpg?v=3">
+<meta property="og:image" content="https://code.flisk.si/site/media/og.jpg?v=4">
 <meta name="twitter:card" content="summary_large_image">
 <!-- data-flisk-bar-font: the bar uses the page's font, so no visitor is sent to Google Fonts -->
 <link rel="stylesheet" href="https://flisk.si/assets/fonts/flisk-sans.css?v=1">
+<link rel="preload" href="/site/fonts/handjet.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site/site.css" data-flisk-bar-font>
 <script src="/site/site.js" defer></script>
 <script src="https://flisk.si/assets/bar.js" data-product="Flisk Code" data-icon="code" data-text="It asks first. Then it codes." data-accent="#3b9cff" defer></script>
@@ -24,119 +26,119 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top">
-<a class="brand" href="/">Flisk Code</a>
-<nav aria-label="Site">
-<a class="wide" href="#modes">Modes</a>
-<a href="#safety">Safety</a>
-<a href="#install">Install</a>
-<a href="https://github.com/flisk-sh/code">GitHub</a>
-<a href="/signin">Sign in</a>
-</nav>
-</header>
+<header class="nav"><div class="in">
+<a class="brand" href="/"><img src="/site/media/icon.svg" alt="" width="26" height="26">Flisk Code</a>
+<nav aria-label="Site"><a href="#modes">Modes</a><a href="#undo">Undo</a><a href="#safety">Safety</a><a href="#install">Install</a><a href="https://github.com/flisk-sh/code">GitHub</a></nav>
+<div class="right"><a class="quiet" href="/signin">Sign in</a><a class="btn sm" href="#install">Get the app</a></div>
+</div></header>
 
 <main id="main">
-<section class="hero">
-<div class="pitch">
-<h1><span>It asks first.</span> <span>Then it codes.</span></h1>
-<p class="lede">A coding agent that runs on your machine. It shows you each change and command, and waits for your yes.</p>
-<p class="actions"><a class="button" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a><a class="quiet" href="#install">Install from source</a></p>
+<section class="hero"><div class="wrap"><div class="stage" id="stage"><svg class="wires" aria-hidden="true"></svg>
+<div class="copy"><h1>It asks first. <span class="px">Then it codes.</span></h1>
+<p class="lead">A coding agent that runs on your machine. It shows you each change and command, and waits for your yes.</p>
+<div class="acts"><a class="btn" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a><a class="btn alt" href="#install">Install from source</a></div></div>
+<div class="flow">
+<div class="node"><span class="ball" id="you"><svg width="36" height="36" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8.5A2.5 2.5 0 0 1 7.5 6h19A2.5 2.5 0 0 1 29 8.5v12a2.5 2.5 0 0 1-2.5 2.5H15l-6.5 5.5V23h-1A2.5 2.5 0 0 1 5 20.5z"/><path d="M11 12h12M11 17h7"/></svg></span><b>Your task</b><span class="cap">plain words</span></div>
+<span class="key" id="key"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 3.5h4l1.5 2h6.9v7.5H1.8z"/></svg><span>your folder</span></span>
+<div class="obj"><canvas id="tile" role="img" aria-label="A stack of glass tiles with the Flisk Code mark, a slash between two brackets"></canvas><span class="yes" id="yes" aria-hidden="true">Your yes?</span></div>
 </div>
+<div class="say"><p id="say"><b>Edit files:</b> waits for your yes</p><button type="button" id="pause" hidden>Pause</button></div>
+<ul class="kinds" id="kinds">
+<li style="--c:light-dark(#2f6fe4,#7db0ff)"><button class="kind" type="button" data-does="runs"><span class="led"></span><span class="nm">Read files<i>runs</i></span><span class="drift" aria-hidden="true"><span>index.html</span><span>package.json</span><span>README.md</span><span>src/</span></span></button></li>
+<li style="--c:light-dark(#1a8f73,#5fd3b4)"><button class="kind" type="button" data-does="runs"><span class="led"></span><span class="nm">Search the project<i>runs</i></span><span class="drift" aria-hidden="true"><span>"opening hours"</span><span>TODO</span><span>/price_\d+/</span></span></button></li>
+<li style="--c:light-dark(#7a56e0,#b59cff)"><button class="kind" type="button" data-does="runs"><span class="led"></span><span class="nm">Look at Git<i>runs</i></span><span class="drift" aria-hidden="true"><span>git status</span><span>git diff</span><span>git log</span></span></button></li>
+<li style="--c:light-dark(#15869c,#5fcbe0)"><button class="kind" type="button" data-does="runs"><span class="led"></span><span class="nm">Start helpers<i>runs, read only</i></span><span class="drift" aria-hidden="true"><span>helper 1</span><span>helper 2</span><span>helper 3</span><span>helper 4</span></span></button></li>
+<li style="--c:light-dark(#c2417f,#ff8fc0)"><button class="kind asks" type="button" data-does="asks"><span class="led"></span><span class="nm">Edit files<i>asks you</i></span><span class="drift" aria-hidden="true"><span>+6 index.html</span><span>+96 styles.css</span><span>-1 app.js</span></span></button></li>
+<li style="--c:light-dark(#b5660b,#f2b04e)"><button class="kind asks" type="button" data-does="asks"><span class="led"></span><span class="nm">Run commands<i>asks you</i></span><span class="drift" aria-hidden="true"><span>npm test</span><span>npm run build</span><span>git commit</span></span></button></li>
+<li style="--c:light-dark(#c4432c,#ff8d77)"><button class="kind asks" type="button" data-does="asks"><span class="led"></span><span class="nm">Open web pages<i>asks you</i></span><span class="drift" aria-hidden="true"><span>developer.mozilla.org</span><span>nodejs.org</span></span></button></li>
+</ul>
+</div></div></section>
 
-<div class="stage" id="stage" data-state="waiting">
+<section class="alt"><div class="wrap" id="try"><h2>The real app, <em>waiting</em></h2>
+<div class="shot" id="shotbox" data-state="waiting">
 <picture>
-<source media="(max-width: 1099px)" srcset="/site/media/phone-waiting.webp" width="780" height="1086">
-<img id="shot" src="/site/media/window-waiting.webp" width="2200" height="1584" fetchpriority="high" alt="Flisk Code has stopped to ask. A card shows the exact change to index.html, with Approve and Deny buttons.">
+<source media="(max-width: 760px)" srcset="/site/media/phone-waiting.webp" width="780" height="1086">
+<img id="shot" src="/site/media/window-waiting.webp" width="2200" height="1584" loading="lazy" alt="Flisk Code has stopped to ask. A card shows the exact change to index.html, with Approve and Deny buttons.">
 </picture>
 <button class="spot approve" type="button" data-set="approved" aria-label="Approve the change"></button>
 <button class="spot deny" type="button" data-set="denied" aria-label="Deny the change"></button>
 <button class="spot undo" type="button" data-set="undone" aria-label="Undo the change"></button>
 </div>
+<div class="status"><p id="status" role="status">Press Approve or Deny in the picture.</p><button class="again" type="button" data-set="waiting">Start over</button></div>
+<p class="note">Pictures of the real app, with a sample project and a scripted test model.</p></div></section>
 
-<div class="say">
-<p class="status"><span id="status" role="status">Press Approve or Deny.</span> <button class="again" type="button" data-set="waiting">Start over</button></p>
-<p class="fine">Pictures of the real app, with a sample project and a scripted test model.</p>
+<section><div class="wrap" id="modes"><h2>You decide what runs<br><em>on its own</em></h2>
+<div class="board" id="board">
+<div class="jobs" id="jobs"><p class="cap">Mode</p>
+<button type="button" data-mode="copilot" aria-pressed="true"><b>Co-pilot</b><small>asks before each change</small></button>
+<button type="button" data-mode="autopilot" aria-pressed="false"><b>Autopilot</b><small>asks almost never</small></button>
+<button type="button" data-mode="babysit" aria-pressed="false"><b>Babysit PRs</b><small>until the checks are green</small></button>
+<button type="button" data-mode="cofactory" aria-pressed="false"><b>Co-Factory</b><small>a goal, with you at each merge</small></button>
+<button type="button" data-mode="autofactory" aria-pressed="false"><b>Auto-Factory</b><small>a goal, with one approval</small></button>
 </div>
-</section>
+<div class="tables">
+<div class="table" id="mode-copilot"><h3>Co-pilot</h3><p class="cap">The default for every task</p>
+<ol><li class="runs"><b>Read files and search</b><span class="ticks"></span><span class="res">runs</span></li><li class="asks"><b>Write or edit files</b><span class="ticks"></span><span class="res">asks you</span></li><li class="asks"><b>Shell commands</b><span class="ticks"></span><span class="res">asks you</span></li><li class="asks"><b>Open a web page</b><span class="ticks"></span><span class="res">asks you</span></li></ol>
+<p class="note">Deny a step and you can say what to do instead. An approval works once and expires after 10 minutes.</p></div>
+<div class="table" id="mode-autopilot"><h3>Autopilot</h3><p class="cap">Picked per task, after one confirmation</p>
+<ol><li class="runs"><b>Read files and search</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Write or edit files</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Shell commands</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Open a web page</b><span class="ticks"></span><span class="res">runs</span></li><li class="asks"><b>Destructive commands</b><span class="ticks"></span><span class="res">asks you</span></li></ol>
+<p class="note">It stays on after a restart, until you turn it off. With your own Claude Code, Claude's web fetch and search still ask.</p></div>
+<div class="table" id="mode-babysit"><h3>Babysit PRs</h3><p class="cap">Watches the pull requests of one task</p>
+<ol><li class="runs"><b>Failed checks</b><span class="ticks"></span><span class="res">fixes</span></li><li class="runs"><b>Merge conflicts</b><span class="ticks"></span><span class="res">fixes</span></li><li class="runs"><b>Review comments</b><span class="ticks"></span><span class="res">fixes</span></li><li class="never"><b>Merging</b><span class="ticks"></span><span class="res">never</span></li></ol>
+<p class="note">For 1, 3 or 7 days, while the app is open. It runs as Autopilot, so it needs the same confirmation.</p></div>
+<div class="table" id="mode-cofactory"><h3>Co-Factory</h3><p class="cap">Your message is a goal</p>
+<ol><li class="asks"><b>The plan</b><span class="ticks"></span><span class="res">asks you</span></li><li class="runs"><b>Code and pull requests</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Checks and a second review</b><span class="ticks"></span><span class="res">runs</span></li><li class="asks"><b>Each merge</b><span class="ticks"></span><span class="res">asks you</span></li></ol>
+<p class="note">It also asks before it adds a new check or changes the scope.</p></div>
+<div class="table" id="mode-autofactory"><h3>Auto-Factory</h3><p class="cap">Your message is a goal</p>
+<ol><li class="asks"><b>The plan</b><span class="ticks"></span><span class="res">asks once</span></li><li class="runs"><b>Code and pull requests</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Checks and a second review</b><span class="ticks"></span><span class="res">runs</span></li><li class="runs"><b>Merging what passes</b><span class="ticks"></span><span class="res">runs</span></li></ol>
+<p class="note">A check that gives no clear answer is not a pass, so that change is not merged.</p></div>
+</div></div></div></section>
 
-<section class="modes wrap" id="modes">
-<div>
-<h2>You decide what runs on its own</h2>
-<p>Co-pilot is the default. Deny a step and you can say what to do instead. An approval works once and expires after 10 minutes.</p>
-<p>Autopilot needs one confirmation per launch, and is never saved.</p>
-</div>
-<table>
-<caption class="hidden">What each mode does without asking</caption>
-<thead><tr><th scope="col"><span class="hidden">Action</span></th><th scope="col">Co-pilot</th><th scope="col">Autopilot</th></tr></thead>
-<tbody>
-<tr><th scope="row">Read files</th><td>Runs</td><td>Runs</td></tr>
-<tr><th scope="row">Write or edit files</th><td class="asks">Asks you</td><td>Runs</td></tr>
-<tr><th scope="row">Shell commands</th><td class="asks">Asks you</td><td>Runs, but asks before a short list of destructive ones</td></tr>
-<tr><th scope="row">Open a web page</th><td class="asks">Asks you</td><td class="asks">Asks you</td></tr>
-</tbody>
-</table>
-<div class="goals">
-<h3>Three more modes work toward a goal</h3>
-<dl>
-<div><dt>Babysit PRs</dt><dd>Watches a task's pull requests and fixes failed checks, merge conflicts and review comments. It never merges. It runs as Autopilot, so it needs the same confirmation.</dd></div>
-<div><dt>Co-Factory</dt><dd>Your message is a goal. It plans, then asks you at each merge.</dd></div>
-<div><dt>Auto-Factory</dt><dd>Your message is a goal. You approve the plan once, then it merges what passes its checks.</dd></div>
-</dl>
-</div>
-</section>
+<section class="alt"><div class="wrap" id="undo"><h2>One press takes<br><em>the files back</em></h2>
+<div class="duo" id="duo"><div><h3>What the task changed</h3><ul class="card"><li style="--i:0"><span class="ext">js</span>app.js<span>+214</span></li><li style="--i:1"><span class="ext">css</span>styles.css<span>+96</span></li><li style="--i:2"><span class="ext">html</span>index.html<span>+2 -1</span></li></ul></div>
+<span class="arrow" aria-hidden="true">→</span>
+<div class="glow"><h3>After Undo</h3><div class="paper"><p class="cap">Undo, an example</p><p class="r">app.js <span>back</span></p><p class="r">styles.css <span>back</span></p><p class="r">index.html <span>back</span></p><div class="sum"><span class="cap">Changes left</span><b>0</b></div></div></div></div>
+<p class="note">For the whole task, its last turn or one file. Undo covers file writes. It can't take back a shell command or a web request.</p>
+<div class="fee"><h3><span>Some commands</span> always ask.</h3><div class="term" id="term" data-asks="git push --force|rm -rf reports|terraform destroy|git reset --hard|dropdb shop"><i>$</i> <span id="cmd">git push --force</span><u></u><b>waits for your yes</b></div><p class="note">Also in Autopilot. It is a seat belt, not a sandbox: a script can still do these things unseen.</p></div></div></section>
 
-<section class="whole">
-<div class="wrap">
-<h2>Your tasks, your files, your plan</h2>
-<p>Tasks on the left, the work in the middle, Git on the right. When a task ends you see what changed.</p>
-<img src="/site/media/preview.webp" width="2560" height="1600" loading="lazy" alt="Flisk Code with a list of tasks, a finished Gomoku game task, three changed files with an Undo button, and a completed plan">
-<p class="fine">The real app, with a sample project and a scripted test model.</p>
-</div>
-</section>
+<section><div class="wrap"><h2>Your tasks, your files,<br><em>your plan</em></h2><p class="lead">Tasks on the left, the work in the middle, Git on the right. When a task ends you see what changed.</p>
+<div class="shot whole"><img src="/site/media/preview.webp" width="2560" height="1600" loading="lazy" alt="Flisk Code with a list of tasks, a finished Gomoku game task, three changed files with an Undo button, and a completed plan"></div>
+<p class="note">The real app, with a sample project and a scripted test model.</p></div></section>
 
-<section class="safety wrap" id="safety">
-<h2>Strict where it counts</h2>
-<dl>
-<div><dt>Your folder</dt><dd>File tools work in the folder you start it from.</dd></div>
-<div><dt>Loopback only</dt><dd>The server binds to 127.0.0.1, with a one-time launch link.</dd></div>
-<div><dt>Separate approvals</dt><dd>You decide on a second local page with its own secret.</dd></div>
-<div><dt>Undo per task</dt><dd>File writes are journaled. Shell commands and web fetches are not covered.</dd></div>
-<div><dt>Key stays put</dt><dd>One file, mode 0600. The app never shows it back.</dd></div>
-<div><dt>Known limits</dt><dd>Approved commands are not sandboxed. <a href="https://github.com/flisk-sh/code/blob/main/docs/known-limits.md">Read the limits</a>.</dd></div>
-</dl>
-</section>
+<section class="alt"><div class="wrap"><h2>Choose your model.<br><em>It never switches silently</em></h2>
+<ul class="makers">
+<li><span class="logo"><img src="/site/logos/inference.svg" alt=""></span><div>Flisk Inference<span>the default, sign in with Flisk</span></div></li>
+<li><span class="logo"><img src="/site/logos/claudecode.svg" alt=""></span><div>Your own Claude Code<span>on this computer, with its own sign-in</span></div></li>
+<li><span class="logo"><img src="/site/logos/opencode.svg" alt=""></span><div>OpenCode Go<span>with your key</span></div></li>
+<li><span class="logo"><img src="/site/logos/fireworks.svg" alt=""></span><div>Nexus (Fireworks)<span>with your key</span></div></li>
+<li><span class="logo"><img src="/site/logos/openrouter.svg" alt=""></span><div>OpenRouter<span>with your key and its address</span></div></li>
+<li><span class="logo" aria-hidden="true">+</span><div>Another address<span>any server in the OpenAI format</span></div></li>
+</ul></div></section>
 
-<section class="models wrap">
-<h2>Choose your model</h2>
-<div>
-<p>flisk-inference by default. OpenCode Go and Nexus (Fireworks) are one key away, or use your own Claude Code and its sign-in.</p>
-<p>It never switches models silently.</p>
-</div>
-</section>
+<section><div class="wrap" id="safety"><h2>Strict <em>where it counts</em></h2>
+<div class="trio"><div class="three">
+<div><h3>On your machine</h3><ul class="card"><li>Server<span>127.0.0.1 only</span></li><li>Launch link<span>works once</span></li><li>Approvals<span>a second local page</span></li><li>Your key<span>one file, mode 0600</span></li></ul><p>File tools work in the folder you start it from. The app never shows your key back.</p></div>
+<div><h3>What Undo covers</h3><ul class="card"><li>File changes<span class="g">yes</span></li><li>One turn, or one file<span class="g">yes</span></li><li>Shell commands<span class="b">no</span></li><li>Web pages it opened<span class="b">no</span></li></ul><p>File writes are kept in a journal on your disk, up to 200 MB for each task.</p></div>
+<div><h3>Known limits</h3><ul class="card"><li>Approved commands<span class="b">not sandboxed</span></li><li>What it reads<span>goes to your model</span></li><li>Mac app<span class="b">not notarized</span></li><li>Stage<span>early software</span></li></ul><p><a href="https://github.com/flisk-sh/code/blob/main/docs/known-limits.md">Read all the limits</a> before you use it on work that matters.</p></div>
+</div></div>
+<div class="strip"><div><b>10 min</b><p>for each approval<span>then the card expires</span></p></div><div><b>1 use</b><p>and it is spent<span>the next change asks again</span></p></div><div><b>16</b><p>helpers in one call, at most<span>they read, they never write</span></p></div></div>
+</div></section>
 
-<section class="install wrap" id="install">
-<h2>Run it</h2>
-<p class="lede">Early software. You need a provider key or sign-in.</p>
-<div class="ways">
-<div>
-<h3>Mac app</h3>
-<p>For macOS 13 and later. Paste this in Terminal. It downloads the app, checks it, puts it in Applications and opens it. <a href="/site/install.sh">Read the script</a>.</p>
-<div class="command"><code>curl -fsSL https://code.flisk.si/site/install.sh | sh</code><button type="button" data-copy>Copy</button></div>
-<p>Or <a href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">download the zip</a>. Apple has not notarized the app, so move it to Applications, then run this once:</p>
-<div class="command"><code>xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"</code><button type="button" data-copy>Copy</button></div>
-</div>
-<div>
-<h3>From source</h3>
-<p>For macOS and Linux. You need <a href="https://bun.sh">Bun</a>. Get it, then start it from your project.</p>
+<section class="alt"><div class="wrap" id="install"><h2>Run it <span class="px">here</span></h2><p class="lead">Early software. You need a Flisk sign-in, a provider key or your own Claude Code.</p>
+<div class="dark" id="ways"><div class="tabs" id="tabs" hidden></div>
+<div class="way" data-tab="Mac app"><h3>Mac app</h3><p>For macOS 13 and later. Paste this in Terminal. It downloads the app, checks it, puts it in Applications and opens it. <a href="/site/install.sh">Read the script</a>.</p>
+<div class="command"><code>curl -fsSL https://code.flisk.si/site/install.sh | sh</code><button type="button" data-copy>Copy</button></div></div>
+<div class="way" data-tab="Mac zip"><h3>Mac zip</h3><p><a href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download the zip</a>. Apple has not notarized the app, so move it to Applications, then run this once:</p>
+<div class="command"><code>xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"</code><button type="button" data-copy>Copy</button></div></div>
+<div class="way" data-tab="From source"><h3>From source</h3><p>For macOS and Linux. You need <a href="https://bun.sh">Bun</a>. Get it, then start it from your project.</p>
 <div class="command"><code>git clone https://github.com/flisk-sh/code ~/flisk-code</code><button type="button" data-copy>Copy</button></div>
-<div class="command"><code>cd ~/your-project &amp;&amp; bun ~/flisk-code/bin/flisk-code.ts</code><button type="button" data-copy>Copy</button></div>
-<p>Or <a href="https://github.com/flisk-sh/code/blob/main/README.md#install-on-macos">build the Mac app yourself</a> (needs Xcode command-line tools).</p>
-<div class="command"><code>cd ~/flisk-code &amp;&amp; ./mac/build.sh --release</code><button type="button" data-copy>Copy</button></div>
-</div>
-</div>
-</section>
-</main>
+<div class="command"><code>cd ~/your-project &amp;&amp; bun ~/flisk-code/bin/flisk-code.ts</code><button type="button" data-copy>Copy</button></div></div>
+<div class="way" data-tab="Build the app"><h3>Build the app</h3><p>From the source folder, with the Xcode command-line tools and Bun. <a href="https://github.com/flisk-sh/code/blob/main/README.md#install-on-macos">More on building it</a>.</p>
+<div class="command"><code>cd ~/flisk-code &amp;&amp; ./mac/build.sh --release</code><button type="button" data-copy>Copy</button></div></div>
+</div></div></section>
 
-<footer class="own wrap">This page’s typeface, Flisk Sans, loads from GitHub (raw.githubusercontent.com), which receives your IP address when your browser fetches it. Part of <a href="https://flisk.sh">Flisk</a>. Open source, MIT license. <a href="https://github.com/flisk-sh/code">GitHub</a> <a href="https://discord.gg/qMu5Xn8Kaq">Discord</a></footer>
+<section class="end"><div class="wrap"><div><h2>Say yes<br><em>to each change.</em></h2><div class="acts"><a class="btn" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a><a class="btn alt" href="https://github.com/flisk-sh/code">Open source, MIT</a></div>
+<p class="note">This page’s text typeface, Flisk Sans, loads from GitHub (raw.githubusercontent.com), which receives your IP address when your browser fetches it.</p></div><div class="badge"><img src="/site/media/icon.svg" alt="" width="200" height="200"></div></div></section>
+</main>
 </body>
 </html>

@@ -294,6 +294,11 @@ test('ChatGPT in the app: signing in makes it the active provider, its token goe
     expect(text).not.toMatch(/access\.\d|refresh\.\d/)
     return { status: r.status, body: JSON.parse(text) }
   }
+  // Off until the setting turns it on: not listed, not startable, not selectable.
+  const listed = async () => (await call('/api/status')).body.providers.some((p: any) => p.id === 'chatgpt')
+  expect([await listed(), (await call('/api/chatgpt-login', 'POST')).status, (await call('/api/models?provider=chatgpt')).status, (await call('/api/settings', 'PUT', { active: 'chatgpt' })).status]).toEqual([false, 400, 400, 400])
+  expect((await call('/api/settings', 'PUT', { chatgptPlan: true })).status).toBe(200)
+  expect(await listed()).toBe(true)
   await allow(o, (await call('/api/chatgpt-login', 'POST')).body)
   expect((await call('/api/chatgpt-login')).body).toEqual({ state: 'done', active: true })
   const status = (await call('/api/status')).body

@@ -96,6 +96,8 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 
 ## Continue with ChatGPT (ADR-182)
 
+Off by default (`chatgptPlan` in the settings file), because the second row was never seen working.
+
 | Check | ChatGPT plan |
 | --- | --- |
 | The button asks first, opens the browser, and after the answer the plan is the active provider and the model button names it | `[~]` 2026-12-26 Chromium with a stand-in for OpenAI |

@@ -97,6 +97,15 @@ describe('settings file', () => {
     expect(got.providers['opencode-go'].model).toBe('big-model')
     expect(got.providers['claude-local']).toEqual(base.providers['claude-local'])
   })
+  test('the ChatGPT plan stays chosen only while its setting is on, also next to an invalid entry (ADR-182)', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'ps-')), 'provider.json')
+    const load = (chatgptPlan: boolean) => {
+      writeFileSync(path, JSON.stringify({ active: 'chatgpt', chatgptPlan, providers: { 'claude-local': { model: 'a-model-no-longer-listed' } } }))
+      return loadSettings(path, base)
+    }
+    expect(load(true)).toMatchObject({ active: 'chatgpt', chatgptPlan: true })
+    expect(load(false)).toMatchObject({ active: 'flisk', unconfirmed: true })
+  })
 })
 
 describe('listModels', () => {

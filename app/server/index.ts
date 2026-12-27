@@ -163,7 +163,7 @@ export function start(port = 0, deps: Deps = {}) {
     appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
   } })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
-  const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
+  const offered = (p: (typeof PRESETS)[number]) => (p.plan ? settings.chatgptPlan === true : !p.agent || claudeOn())
   const approvalsLink = `${approval.url}/#${approvalSecret}`
   // Token usage per provider, account and model (ADR-145). Every call of a keyed provider is counted here.
   const filelog = createFileLog(dataDir, (line) => savedKeys().reduce((out, k) => redact(out, k), line))
@@ -425,7 +425,7 @@ export function start(port = 0, deps: Deps = {}) {
         }
         if (pathname === '/api/status' && req.method === 'GET') {
           const a = activeProvider()
-          const providers = PRESETS.map((preset) => ({
+          const providers = PRESETS.filter((p) => !p.plan || offered(p)).map((preset) => ({
             id: preset.id,
             label: preset.label,
             baseUrl: settings.providers[preset.id].baseUrl,
@@ -459,6 +459,7 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/api/chatgpt-login') {
           if (req.method === 'GET') return json({ ...chatgpt.state(), active: settings.active === 'chatgpt' })
           if (req.method === 'DELETE') { chatgpt.cancel(); return json(chatgpt.state()) }
+          if (!settings.chatgptPlan) return json({ error: 'Continue with ChatGPT is turned off' }, 400)
           if (req.method === 'POST') return json(await chatgpt.begin())
         }
         if (pathname === '/api/key' && req.method === 'PUT') {

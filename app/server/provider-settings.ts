@@ -69,6 +69,8 @@ export interface Settings {
   factoryMode?: 'auto' | 'co'
   /** Rebuild from a newer main and relaunch while nothing is working. Absent: on. */
   autoUpdate?: boolean
+  /** Offers "Continue with ChatGPT" (ADR-182). Absent: off, because no sign-in with a real plan was ever seen working. */
+  chatgptPlan?: true
   /** The saved file was damaged, so `active` is only the default: nothing is sent until the person picks a provider (ADR-172). */
   unconfirmed?: true
 }
@@ -109,9 +111,12 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
-  if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
+  if (input.chatgptPlan !== undefined && typeof input.chatgptPlan !== 'boolean') return { ok: false, error: 'chatgptPlan must be true or false' }
+  const chatgptPlan = input.chatgptPlan ?? current.chatgptPlan === true
+  const chosen = presetOf(active)
+  if (!chosen || (chosen.plan && !chatgptPlan)) return { ok: false, error: 'unknown provider' }
   if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
   const attribution = input.attribution ?? current.attribution !== false
   if (input.prePrompt !== undefined && input.prePrompt !== null && (typeof input.prePrompt !== 'string' || input.prePrompt.length > PRE_PROMPT_MAX)) return { ok: false, error: `prePrompt must be text of at most ${PRE_PROMPT_MAX} characters, or null for the default` }
@@ -142,7 +147,7 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
   if (!Array.isArray(allowEnv) || allowEnv.length > 50 || !allowEnv.every((n) => typeof n === 'string')) return { ok: false, error: 'allowEnv must be a list of at most 50 variable names' }
   const refused = allowEnv.map(envNameRefusal).find(Boolean)
   if (refused) return { ok: false, error: refused }
-  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings, ...(allowEnv.length ? { allowEnv: [...new Set(allowEnv as string[])] } : {}), ...(current.unconfirmed && input.active === undefined ? { unconfirmed: true } : {}) } }
+  return { ok: true, value: { active, providers, attribution, prePrompt, defaultMode, factoryAutoStart, factoryMode, autoUpdate, ...ceilings, ...(chatgptPlan ? { chatgptPlan: true as const } : {}), ...(allowEnv.length ? { allowEnv: [...new Set(allowEnv as string[])] } : {}), ...(current.unconfirmed && input.active === undefined ? { unconfirmed: true } : {}) } }
 }
 
 /** The saved settings. A damaged file is set aside, and then `unconfirmed` holds until the person picks a provider. */
@@ -156,7 +161,7 @@ export function loadSettings(path: string, fallback: Settings): Settings {
   return lost
 }
 
-function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
+function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; chatgptPlan?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, fallback: Settings): Settings {
   if (v.unconfirmed === true) fallback = { ...fallback, unconfirmed: true }
   const checked = validateSettings(v.unconfirmed === true ? { ...v, active: undefined } : v, fallback)
   if (checked.ok) return checked.value
@@ -166,6 +171,8 @@ function settingsFrom(v: { unconfirmed?: unknown; active?: unknown; attribution?
     const one = validateSettings({ providers: { [id]: fields } }, kept)
     if (one.ok) kept = one.value
   }
+  const plan = validateSettings({ chatgptPlan: v.chatgptPlan }, kept)
+  if (plan.ok) kept = plan.value
   const active = validateSettings({ active: v.active }, kept)
   // The chosen provider is not one this version knows: the default must not take its place unseen.
   kept = active.ok ? active.value : { ...kept, unconfirmed: true }

@@ -6,6 +6,8 @@
 
 Albert approved building this on 2026-12-26 (step 4 of flisk-sh/chat ADR 0030). It becomes Accepted when Albert has agreed to OpenAI's Sign in with ChatGPT terms, which bind whoever ships the app, and one real sign-in has worked.
 
+**2026-12-27:** Albert agreed to the terms, but there is no paid ChatGPT plan to test with, and none will be bought. No sign-in has ever been seen working. So the provider is off by default: it is hidden until `"chatgptPlan": true` is in the settings file. The code stays for later. It is turned on for everybody when one real sign-in and one answer have worked.
+
 ## Context
 
 Many people already pay for ChatGPT Plus or Pro and expect to use that here. Until now they needed an API key, which is billed separately. OpenAI now lets open-source apps that run on the person's own computer use the person's plan ([rules](https://developers.openai.com/siwc/token-sharing-open-source), read 2026-12-26). Flisk Code is such an app. Flisk Chat is a hosted site and is not.
@@ -31,4 +33,4 @@ Many people already pay for ChatGPT Plus or Pro and expect to use that here. Unt
 
 - OpenAI decides which models, countries and plans work, and can change it. The app shows its answer.
 - Any program running as the same user can read the files. ADR-106 accepts this.
-- Tested against a stand-in for OpenAI only. A real sign-in needs a person with ChatGPT Plus or Pro.
+- Tested against a stand-in for OpenAI. A real try on 2026-12-26 reached OpenAI's consent page, but the account had no fitting plan: OpenAI answered `invalid_grant`, and the next time its page allowed only an upgrade. The app now names that reason. A sign-in that works is still untested. It needs a person with ChatGPT Plus or Pro.

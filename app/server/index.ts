@@ -66,6 +66,8 @@ export interface Deps {
   approvalTtlMs?: number
   /** Overrides for tests: the gh program that finds pull requests. */
   gh?: string
+  /** Overrides for tests: runs the programs of the self-update. */
+  exec?: typeof exec
   /** Project folder the agent may read and write. Defaults to the working directory. */
   projectRoot?: string
   /** Port for the approval origin; 0 picks a free one. */
@@ -341,9 +343,10 @@ export function start(port = 0, deps: Deps = {}) {
   })
   // Self-update: with nothing working, rebuild from a newer main and ask the Mac app (which reads this line) to relaunch.
   const selfRoot = join(import.meta.dir, '..', '..')
-  const runs = async () => (((await ask('GET', '/api/factory', undefined)).body as { runs?: { state: string }[] }).runs ?? [])
+  // Factory answers its own routes: ask() reaches only the task routes.
+  const runs = async () => ((await (await factory.handle(new Request('http://127.0.0.1/api/factory')))!.json()) as { runs: { state: string }[] }).runs
   const working = async () => (((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { canStop?: boolean }[] }).tasks ?? []).some((t) => t.canStop)
-  const update = { exec, enabled: () => settings.autoUpdate !== false, announce: (line: string) => console.log(line) }
+  const update = { exec: deps.exec ?? exec, fetch: deps.fetch, enabled: () => settings.autoUpdate !== false, announce: (line: string) => console.log(line) }
   const selfUpdate = createSelfUpdate({ ...update, repo: selfRoot, runs, working })
   // The finished Mac app says where it is and which version it has. A checkout does not: it rebuilds from main instead.
   const [bundle, version] = [process.env.FLISK_APP_BUNDLE, process.env.FLISK_APP_VERSION]

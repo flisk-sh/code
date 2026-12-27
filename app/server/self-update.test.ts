@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createAppUpdate, createSelfUpdate, INSTALL_LINE, INSTALLER_URL, isNewer, readRelease, RELAUNCH_LINE, shouldUpdate } from './self-update'
+import { start } from './index'
+import { type AppUpdateView, createAppUpdate, createSelfUpdate, INSTALL_LINE, INSTALLER_URL, isNewer, readRelease, RELAUNCH_LINE, shouldUpdate } from './self-update'
 
 const idle = { enabled: true, newer: true, runs: [{ state: 'done' }, { state: 'stopped' }], working: false }
 
@@ -141,4 +142,31 @@ describe('the installed app (ADR-180)', () => {
       if (name === 'another file') expect(t.ran).toEqual([])
     })
   }
+
+  test('in the running server: the click ends at the line for the app, so the server can tell that nothing works', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'app-update-server-'))
+    const before = [process.env.FLISK_APP_BUNDLE, process.env.FLISK_APP_VERSION]
+    Object.assign(process.env, { FLISK_APP_BUNDLE: join(dir, 'Flisk Code.app'), FLISK_APP_VERSION: '0.4.0' })
+    const said: string[] = []
+    const log = spyOn(console, 'log').mockImplementation((line) => { said.push(String(line)) })
+    const s = start(0, {
+      dataDir: join(dir, 'data'), keyPath: join(dir, 'key'), projectRoot: dir, keepThreads: true,
+      exec: async (argv) => ({ code: 0, out: argv.includes('CFBundleIdentifier') ? 'sh.flisk.code' : argv.includes('CFBundleShortVersionString') ? '0.5.0' : '', err: '' }),
+      fetch: (async (url: string) => new Response(url === INSTALLER_URL ? `version=0.5.0\nsha256=${sum}\n` : zip)) as unknown as typeof fetch,
+    })
+    const update = async (action?: string) => ((await (await fetch(`${s.url}/api/app-update`, { method: action ? 'POST' : 'GET', headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: action && JSON.stringify({ action }) })).json()) as { update: AppUpdateView }).update
+    try {
+      expect((await update('check')).latest).toBe('0.5.0')
+      await update('install')
+      for (let i = 0; i < 400 && !said.includes(INSTALL_LINE) && !(await update()).problem; i++) await Bun.sleep(5)
+      expect(await update()).toMatchObject({ step: 'waiting' })
+      expect((await update()).problem).toBeUndefined()
+      expect(said).toContain(INSTALL_LINE)
+    } finally {
+      log.mockRestore()
+      s.server.stop(true)
+      await s.shutdown()
+      for (const [i, k] of ['FLISK_APP_BUNDLE', 'FLISK_APP_VERSION'].entries()) if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]
+    }
+  })
 })

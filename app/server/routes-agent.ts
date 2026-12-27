@@ -129,6 +129,8 @@ export interface AgentRouteDeps {
   schedule?: (text: string) => string | void
   /** A `/loop` message: makes its routine and says what to tell the model, or why it is refused. `undo` takes the routine back when nothing was sent. */
   loop?: (content: string) => { note: string; undo(): void } | { refused: string } | null
+  /** Tells the person on their desktop that a task waits for them or has ended (ADR-167). `after`: how long a card waits, and a turn runs, first. */
+  notify?: { tell: (text: string) => void; after?: { card: number; turn: number } }
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -438,6 +440,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     task.stopped = false
     task.failure = undefined
     task.session.setFailure?.(undefined)
+    const told = watchTurn(task)
     try {
       const finished = deps.runTurn ? await deps.runTurn(task.id) : true
       task.ended = finished === false || task.stopped ? 'halted' : 'ok'
@@ -476,8 +479,35 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       // Every turn that ran replaces the outcome, so an old "done" never outlives it.
       const outcome = outcomeOf(replies)
       if (task.session.messages.length > transcriptBefore && (outcome || task.session.meta?.().outcome)) task.session.setMeta?.({ outcome })
+      told()
     }
     return json(sum(task), 201)
+  }
+
+  // Notifications of one turn (ADR-167). A person who is looking answers a card at once and sees a short turn end, so only a card
+  // that has waited and a turn that took a while are told. Factory tells about its own tasks. Returns what to call at the end.
+  function watchTurn(task: TaskRecord): () => void {
+    if (!deps.notify || task.goal.text.startsWith('[factory:')) return () => {}
+    const { tell, after = { card: 20_000, turn: 60_000 } } = deps.notify
+    const say = (what: string) => tell(`${(task.session.meta?.().title ?? task.goal.text).replace(/\s+/g, ' ').slice(0, 80)}: ${what}`)
+    const began = Date.now()
+    const seen = new Map<string, number>()
+    const timer = setInterval(() => {
+      const waiting = task.session.pending()
+      for (const { id } of waiting) if (!seen.has(id)) seen.set(id, Date.now())
+      // One card says it for all that wait with it.
+      if (!waiting.some(({ id }) => Date.now() - seen.get(id)! >= after.card)) return
+      for (const { id } of waiting) seen.set(id, Infinity)
+      say('waits for your approval')
+    }, Math.min(after.card, 5000))
+    timer.unref?.()
+    return () => {
+      clearInterval(timer)
+      if (task.stopped || Date.now() - began < after.turn) return
+      const s = sum(task)
+      const { outcome } = s
+      say(s.failure ? `stopped, ${s.failure}` : s.waiting ? 'waits for your approval' : outcome ? `${{ done: 'goal done', 'not done': 'goal not done', 'needs owner': 'needs you' }[outcome.state]}${outcome.note ? `, ${outcome.note}` : ''}` : task.ended === 'halted' ? 'stopped before it was done' : 'finished')
+    }
   }
 
   // A line "Schedule: every 10 minutes: task" (or "/loop 10m task") in the reply makes a routine, so what a skill repeats is on Scheduled.

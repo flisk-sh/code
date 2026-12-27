@@ -87,7 +87,7 @@ describe('approval card', () => {
   test('the cards for Autopilot, Claude (this computer) and another folder keep their texts and buttons', () => {
     const auto = card('p', { tool: 'Bash', autopilot: true, args: {} })
     expect(words(auto)).toContain('Turn on Autopilot?')
-    expect(words(auto)).toContain('web fetch and search still ask.')
+    expect(words(auto)).toMatch(/installing packages.*deleting folders, force-pushing and destroying infrastructure.*web fetch and search\./)
     expect(words(auto)).toContain('Commands are not sandboxed: they can read and send anything your account can. It stays on after a restart or crash, and tasks left in Autopilot stay in it, until you switch them back to Co-pilot or turn Autopilot off in Settings, Profile.')
     expect(view(auto)).toMatchObject({ labels: ['Turn on Autopilot', 'Keep Co-pilot'], note: false })
     const claude = view(card('c', { aiLogin: true, args: {} }))
@@ -146,6 +146,10 @@ describe('approval card', () => {
   test('the Autopilot menu line says what still asks (issue #135, ADR-148)', () => {
     expect(AUTOPILOT_SUB).toContain('without asking')
     expect(AUTOPILOT_SUB).toContain('web fetch and search still ask')
+    expect(AUTOPILOT_SUB).toContain('Destructive commands')
+    const asked = card('w', { tool: 'Bash', args: { command: 'rm -rf src' }, why: 'It deletes a folder and everything in it.' })
+    expect(words(asked)).toContain('Autopilot asks before this one. It deletes a folder and everything in it.')
+    expect(words(bash({ command: 'rm -rf src' }))).not.toContain('Autopilot asks')
     expect(readFileSync(new URL('../astryx/App.tsx', import.meta.url), 'utf8')).toContain('sub: AUTOPILOT_SUB')
   })
 })

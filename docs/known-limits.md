@@ -32,7 +32,7 @@ Off until you pick one of its models in the model picker and confirm on the appr
 - **An approved command can see the run's hook token.** With it, it can raise extra approval cards in that run. It cannot approve them.
 - **Your Claude settings do not apply:** no user or project settings, hooks, permissions, skills, `CLAUDE.md` or `AGENTS.md`. Only one MCP server passed explicitly via `--mcp <name>` is forwarded to Claude; user/project `.mcp.json` files are ignored. Managed settings still apply; if they turn hooks off, the run is refused.
 - Tools: Read, Glob, Grep, Edit, Write, Bash, Agent, TodoWrite, Workflow, Monitor, TaskStop, WebFetch and WebSearch. Background commands (`run_in_background`, Monitor) and background subagents are allowed, and each command or tool call they make is judged as in the foreground: the same card, or the same read-only path. Starting a subagent, TodoWrite and TaskStop need no card.
-- **WebFetch and WebSearch always ask, also in Autopilot.** An address or query can carry what Claude read out of the machine, and a web page can talk it into that. Long text, and domain lists over 50 entries or the card size, are refused. This is the one exception to Autopilot allowing every call (ADR-148).
+- **WebFetch and WebSearch always ask, also in Autopilot.** An address or query can carry what Claude read out of the machine, and a web page can talk it into that. Long text, and domain lists over 50 entries or the card size, are refused. This and the short list of ADR-183 are the exceptions to Autopilot allowing every call (ADR-148).
 - **A Workflow can run from `scriptPath`**: a plain file inside the project or an allowed skill folder, after the real path is resolved (a link out, a secret file and `.git` are refused). A relative path counts from the folder Claude Code runs in; without that folder it is refused. Saved workflows (`name`) are refused.
 - **Still not allowed:** isolation (worktrees) for subagents, other tools, and any argument not listed. A background command or subagent can outlive the turn; Stop ends the run, but Flisk Code does not track processes left behind.
 - **An approved command can leave processes running** after the turn ends or after Stop, for example with a trailing `&`. Flisk Code does not track or stop them. Read the command on the card.
@@ -72,18 +72,19 @@ Typing `/name` loads that skill's or command's text from the project's `.claude/
 
 ### Modes
 
-Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page, which is remembered across restarts ([ADR-126](adr/0126-co-pilot-and-autopilot.md), [ADR-163](adr/0163-autopilot-survives-restart.md)). There is no read-only mode.
+Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, except a short list of destructive commands ([ADR-183](adr/0183-autopilot-asks-before-destructive-commands.md)), after one confirmation on the approvals page, which is remembered across restarts ([ADR-126](adr/0126-co-pilot-and-autopilot.md), [ADR-163](adr/0163-autopilot-survives-restart.md)). There is no read-only mode.
 
 In Autopilot:
 
-- **A shell command is not sandboxed and nobody reads it first.** It can read and send anything your account can: keys, other projects, the network. This holds for Claude's `Bash` above all, and for `run_command`. Text in a file or a web page can talk the model into it.
-- **Nothing asks** ([ADR-148](adr/0148-autopilot-allows-every-call.md)): not another folder, a web page, a connector, your MCP server or a loaded skill. Text from any of them can lead to a command without a card. Use Co-pilot when reading content you do not trust.
+- **A shell command is not sandboxed, and apart from the short list below nobody reads it first.** It can read and send anything your account can: keys, other projects, the network. This holds for Claude's `Bash` above all, and for `run_command`. Text in a file or a web page can talk the model into it.
+- **Nothing else asks** ([ADR-148](adr/0148-autopilot-allows-every-call.md)): not another folder, a web page, a connector, your MCP server or a loaded skill. Text from any of them can lead to a command without a card. Use Co-pilot when reading content you do not trust.
 - **Refusals cover the file tools, not commands.** A command can write outside the project, into `.git` or `.claude`, or read secret files.
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
 - **One confirmation covers every launch after it** (ADR-163). It is a file, `~/.flisk-code/autopilot`, which a command or another program of yours can write, like `ai-login`. The first screen says that it is on and since when, and Settings, Profile turns it off for every task. Tasks come back in the mode they were left in, so after a crash Autopilot tasks go on without asking. The main page can switch any task to Autopilot without asking again.
-- **The one exception:** Claude's own WebFetch and WebSearch still ask. `web_fetch`, the tool of every other model, does not.
+- **Claude's own WebFetch and WebSearch still ask.** `web_fetch`, the tool of every other model, does not.
+- **Destructive commands ask, when they are written out** ([ADR-183](adr/0183-autopilot-asks-before-destructive-commands.md)): deleting a folder, a force push, `git reset --hard`, destroying infrastructure and a few more. This is a seat belt against a slip, not a wall. A script, a git alias, a program that deletes by itself, or text built to hide the command runs without a card.
 - **Stop** works for every model. For a hosted model it aborts the request in flight and kills a running command; another tool call already running, such as `web_fetch`, ends on its own. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 
 ### Model and provider

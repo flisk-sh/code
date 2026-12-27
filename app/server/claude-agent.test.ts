@@ -338,6 +338,22 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false, false])
   })
 
+  test('in autopilot, a destructive command asks and a denied one does not run (ADR-183)', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, [{ tool: 'Bash', input: { command: 'mkdir keep && touch keep/a.txt' } }, { tool: 'Bash', input: { command: 'cd . && rm -rf keep' } }])
+    const asked = await a.nextCard()
+    expect(asked.payload).toMatchObject({ tool: 'Bash', args: { command: 'cd . && rm -rf keep' }, why: 'It deletes a folder and everything in it.' })
+    // The main page names the same payload the approvals page signs.
+    const listed = ((await (await a.api(`/api/approvals?task=${id}`)).json()) as any).approvals
+    expect(listed.map((x: any) => x.payloadSha256)).toEqual([asked.payloadSha256])
+    await a.decide(asked, '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('keep/a.txt'))).toBe(true)
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false])
+  })
+
   test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
     mkdirSync(at('.claude'))
     writeFileSync(at('.env'), 'A=1')

@@ -855,6 +855,27 @@ describe('TaskAgent hosted turns', () => {
     expect(cards).toBe(0)
   })
 
+  test('autopilot asks before a destructive command and says why, and a yes to the exact command holds (ADR-183)', async () => {
+    const opened: any[] = []
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: (p) => String(opened.push(p)), status: () => 'approved', extra: () => ({ always: true }), autopilot: () => 'on' }, pollMs: 1 }, 'task-rm', 'autopilot')
+    const ask = (argv: string[]) => (agent as any).awaitApproval({ id: 'x', name: 'run_command', args: { argv } })
+    expect(await ask(['rm', '-rf', 'node_modules'])).toBe('auto')
+    expect(await ask(['git', 'push', '--force'])).toBe(true)
+    expect(opened).toEqual([{ task: 'task-rm', tool: 'run_command', args: { argv: ['git', 'push', '--force'] }, why: expect.stringContaining('force-pushes') }])
+    expect(await ask(['git', 'push', '--force'])).toBe(true)
+    expect(await ask(['make', 'deploy'])).toBe('auto')
+    expect(opened).toHaveLength(1)
+    // The project's own list.
+    mkdirSync(join(taintRoot, '.flisk'), { recursive: true })
+    writeFileSync(join(taintRoot, '.flisk', 'ask'), 'make deploy\n')
+    expect(await ask(['make', 'deploy'])).toBe(true)
+    rmSync(join(taintRoot, '.flisk'), { recursive: true })
+    // Co-pilot asks as before, with the same payload as before.
+    agent.setMode('ask')
+    await ask(['rm', '-rf', 'src'])
+    expect(opened.at(-1)).toEqual({ task: 'task-rm', tool: 'run_command', args: { argv: ['rm', '-rf', 'src'] } })
+  })
+
   test('autopilot answers a call to the person\'s MCP server (ADR-148)', async () => {
     let cards = 0
     const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'denied', autopilot: () => 'on' }, pollMs: 1 }, 'task-mcp', 'ask')

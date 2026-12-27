@@ -1,7 +1,7 @@
 // The readable text of an HTML page, for web_fetch (ADR-175). One pass over the source with indexOf, no backtracking,
 // so a hostile page cannot make it slow. It is a reader, not a sanitizer: the result is only ever text.
 const SKIP = new Set(['script', 'style', 'svg', 'template', 'iframe', 'object'])
-const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'ul', 'ol', 'table', 'tr', 'pre', 'blockquote', 'form', 'dl', 'dt', 'dd', 'figure', 'hr', 'br', 'title', 'option'])
+const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'ul', 'ol', 'table', 'tr', 'pre', 'blockquote', 'form', 'dl', 'dt', 'dd', 'figure', 'hr', 'br', 'title', 'option', 'details', 'summary'])
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '\u2014', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', euro: '€' }
 
 const decode = (s: string): string =>
@@ -50,6 +50,10 @@ export function htmlText(html: string): string {
         const to = decode(href?.[1] ?? href?.[2] ?? href?.[3] ?? '')
         links.push(/^(?:https?:|\/|\.)/i.test(to) ? to : '')
       }
+    } else if (name === 'img' && !slash) {
+      const alt = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(html.slice(open, Math.min(close, open + 2000)))
+      const text = decode(alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? '').trim().replace(/\s+/g, ' ')
+      if (text) out += `[image: ${text}]`
     } else if (/^h[1-6]$/.test(name)) out += slash ? '\n' : `\n\n${'#'.repeat(Number(name[1]))} `
     else if (name === 'li') out += slash ? '' : '\n- '
     else if (name === 'td' || name === 'th') out += slash ? ' | ' : ''

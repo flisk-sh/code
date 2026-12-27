@@ -787,16 +787,20 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
 
   test('hooks missing on the round that reopens the session after Allowed folder: one retry, then it finishes (ADR-160)', async () => {
     const other = repo()
-    configure({ noHooksOnCall: 3 })
+    writeFileSync(at('a.txt'), 'x')
+    // The start without hooks asks for a call before its output can stop it, as a fast one does.
+    configure({ noHooksOnCall: 3, earlyCall: { tool_name: 'Read', tool_input: { file_path: at('a.txt') } } })
     const a = app()
     await a.autopilot()
     const id = await a.task('ask')
-    const turn = a.send(id, steps(other))
+    // What ran before the folder card does not stop the retry.
+    const turn = a.send(id, [{ tool: 'Read', input: { file_path: at('a.txt') } }, ...steps(other)])
     await a.decide(await a.nextCard(), '/approve')
     for (let i = 0; i < 2; i++) await a.decide(await a.nextCard(), '/approve')
     expect((await turn).status).toBe(201)
     // preflight, first run, reopen without hooks (stopped before any prompt reached the model), reopen again
     expect(jsonl('calls.jsonl')).toHaveLength(4)
+    expect(JSON.parse(readFileSync(join(fakeDir, 'early.json'), 'utf8')).hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('hooks did not load') })
     expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
   })
 

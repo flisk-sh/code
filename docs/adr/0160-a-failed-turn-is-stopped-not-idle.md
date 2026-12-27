@@ -29,6 +29,9 @@ tasks failed every message for hours while their branch still existed.
    not say which start failed, and the real cause inside Claude Code is not known (the test uses the fake program).
    Claude Code stops that round before the prompt reaches the model, so it is started once more; a second miss fails as before. The
    first run of a turn is not retried.
+   Amended 2026-12-27: a tool call that arrives before the prompt's hook has answered is refused. Such a call could get
+   there before the output that stops the round, was allowed, and then counted as work done, which switched the retry off.
+   Work done before the folder was allowed no longer switches it off either.
 5. **The weekly limit needs no change.** Since #185 the limit is remembered per account, no turn starts before it ends,
    and the message says when it resets. Only the "idle" display (2) was wrong.
 

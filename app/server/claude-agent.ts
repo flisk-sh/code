@@ -395,8 +395,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     }
   }
 
-  /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
-  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
+  /** One claude process. Null means the session must be started again: the person allowed another folder, or that new start had no hooks. */
+  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean; retry?: boolean }): Promise<string | null> {
     const root = t.root ?? o.root
     const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders], readRoots: linkedRoots((t.skillFolders ?? []).map(safeReal).filter((d) => existsSync(d))) }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
@@ -459,6 +459,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
         return { decision: 'deny', reason }
       }
       if (over.signal.aborted) return no('the run is over')
+      // The prompt's hook always answers before the model is asked. A call without it can get here before the output that stops the run.
+      if (!hooked) return no('the approval hooks did not load')
       if (body.session_id !== sessionId || body.permission_mode !== INIT_MODE) return no('this request is not from the run that was started')
       if (!/^[\w-]{1,128}$/.test(id) || seen.has(id)) return no('missing or repeated tool call id')
       seen.add(id)
@@ -703,7 +705,16 @@ export function createClaudeAgent(o: ClaudeOpts) {
       const rest = (f: keyof Tokens) => Math.max(0, spent.reduce((n, u) => n + u.tokens[f], 0) - live[f])
       t.onUsage?.({ input: rest('input'), output: rest('output'), cacheRead: rest('cacheRead'), cacheWrite: rest('cacheWrite') })
     }
-    if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
+    if (end.failure === REOPEN && !closing && !t.signal.aborted) {
+      done.retry ??= true
+      return null
+    }
+    // The round that resumes the session with the new folder can start without its hooks (the log shows it right after
+    // "Allowed folder"). It is stopped before any of its calls is allowed, so one more start is safe, whatever ran before the folder (ADR-160).
+    if (done.retry && !hooked && end.failure === noHooks() && !closing && !t.signal.aborted) {
+      done.retry = false
+      return null
+    }
     const why = closing ? 'closed' : t.signal.aborted ? 'stopped' : limited ? 'limit' : end.why
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
     // Silence after a good answer (waiting for background work) ends the turn; it is not a failure. Cutting a running command short is.
@@ -774,17 +785,9 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (t.signal.aborted) return stopped()
       // Every further round needs another folder allowed by the person. What ran counts for the whole turn.
       const done = { ran: false, acted: false }
-      // The round that resumes the session with the new folder can start without its hooks (the log shows it right after
-      // "Allowed folder"). Claude Code stops it before the prompt reaches the model, so one more start is safe (ADR-160).
-      let again = true
       for (let turn = t; ; turn = { ...t, images: undefined, prompt: reopened(t.folders) }) {
-        try {
-          const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
-          if (answer !== null) return answer
-        } catch (e) {
-          if (turn === t || !again || !(e instanceof AgentError) || e.hint !== `${noHooks()}.`) throw e
-          again = false
-        }
+        const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
+        if (answer !== null) return answer
       }
     } catch (e) {
       // Closed before anything ran: say it was closed, not that it failed.

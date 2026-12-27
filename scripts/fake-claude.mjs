@@ -74,6 +74,8 @@ if (config.orphanNotice && args.includes('--resume')) {
   await Bun.sleep(200)
 }
 const submitted = config.noHooks || config.noHooksOnCall === nth ? {} : await hook('UserPromptSubmit', { prompt })
+// earlyCall: the start without its prompt hook asks for this call before it prints anything; early.json holds the answer.
+if (config.earlyCall && config.noHooksOnCall === nth) writeFileSync(join(dir, 'early.json'), JSON.stringify(await hook('PreToolUse', { ...config.earlyCall, tool_use_id: 'toolu_early' })))
 init()
 if (submitted === null || submitted.decision === 'block') {
   emit({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: 'UserPromptSubmit operation blocked by hook' })

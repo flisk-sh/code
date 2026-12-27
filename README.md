@@ -225,7 +225,7 @@ Everything the agent does happens in your folder, and anything that changes it w
     </td>
     <td width="50%" valign="top">
       <b>🛡 Permission gate</b><br/>
-      Co-pilot waits for your approval on every write and every shell call. Autopilot runs them without asking.
+      Co-pilot waits for your approval on every write and every shell call. Autopilot runs them without asking, except a short list of destructive commands.
     </td>
   </tr>
   <tr>
@@ -259,9 +259,9 @@ The composer has two modes. The default is **Co-pilot**. Read tools are `read_fi
 | Mode | Reads | Writes (`write_file`, `edit_file`) | Shell (`run_command`) |
 | --- | --- | --- | --- |
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
-| Autopilot | run automatically | run without asking | run without asking |
+| Autopilot | run automatically | run without asking | run without asking, except a short list of destructive commands |
 
-Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or press **Turn off Autopilot** in Settings, Profile, which deletes `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included; the one exception is Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)). Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
+Autopilot needs one confirmation on the approvals page. It is remembered: after a restart Autopilot is still on for the tasks you left in it, until you switch them to Co-pilot or press **Turn off Autopilot** in Settings, Profile, which deletes `~/.flisk-code/autopilot` ([ADR-163](docs/adr/0163-autopilot-survives-restart.md)). In Autopilot nothing asks, `web_fetch` included, with two exceptions: Claude's own WebFetch and WebSearch ([ADR-148](docs/adr/0148-autopilot-allows-every-call.md)), and a short list of destructive commands such as `rm -rf`, `git push --force` and `terraform destroy` ([ADR-183](docs/adr/0183-autopilot-asks-before-destructive-commands.md)). A project adds commands to that list in `.flisk/ask`. Path and secret refusals hold in both modes, but commands are not sandboxed ([known limits](docs/known-limits.md)).
 
 ![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
 
@@ -370,7 +370,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-145](docs/adr/0145-token-usage-per-account.md) Token usage is counted per provider, account and model
 - [ADR-146](docs/adr/0146-a-worktree-and-branch-for-each-task.md) A task can work in a git worktree and branch of its own
 - [ADR-147](docs/adr/0147-prod-loc-cap-16250.md) The production line cap goes from 16000 to 16250
-- [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no exceptions by tool and no taint
+- [ADR-148](docs/adr/0148-autopilot-allows-every-call.md) Autopilot allows every call, with no taint; its exceptions are in ADR-130 and ADR-183
 - [ADR-149](docs/adr/0149-goal-follows-the-thread.md) The Goal card follows the thread: later requests under the goal, "Waiting for you" while steps are open
 - [ADR-150](docs/adr/0150-prod-loc-cap-16500.md) The production line cap goes from 16250 to 16500
 - [ADR-151](docs/adr/0151-ui-bundles-stay-committed.md) The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses
@@ -394,6 +394,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-169](docs/adr/0169-prod-loc-cap-21000.md) The production line cap goes from 19500 to 21000
 - [ADR-170](docs/adr/0170-sign-in-with-flisk.md) "Sign in with Flisk" gets the key, so nobody has to paste one
 - [ADR-182](docs/adr/0182-continue-with-chatgpt.md) "Continue with ChatGPT" lets a person use their own ChatGPT plan
+- [ADR-183](docs/adr/0183-autopilot-asks-before-destructive-commands.md) Autopilot asks before a short list of destructive commands
 - [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
 - [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
 - [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access

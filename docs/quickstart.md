@@ -90,7 +90,7 @@ The composer has two modes. The default is **Co-pilot**.
 | Mode | Reads | Writes (`write_file`, `edit_file`) | Shell (`run_command`) |
 |---|---|---|---|
 | Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
-| Autopilot | run automatically | run without asking | run without asking |
+| Autopilot | run automatically | run without asking | run without asking, except a short list of destructive commands |
 
 Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The first time you pick **Autopilot**, confirm it on the approvals page (the `approvals:` link in your terminal; in the macOS app, Shift-Command-A). The confirmation is remembered across restarts. Read the [Autopilot limits](known-limits.md#modes) first.
 

@@ -672,7 +672,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       id: p.id,
       tool: p.call.name,
       args: p.call.args,
-      payloadSha256: payloadHash({ task: task.id, tool: p.call.name, args: p.call.args }),
+      payloadSha256: payloadHash({ task: task.id, tool: p.call.name, args: p.call.args, ...(p.why ? { why: p.why } : {}) }),
       expiresAt: p.expiresAt,
       status: deps.approvals.status(p.id),
     }))

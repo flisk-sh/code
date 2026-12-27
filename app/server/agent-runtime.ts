@@ -898,7 +898,7 @@ export class TaskAgent implements AgentSession {
       if (row) Object.assign(row, now), this.keep()
       else this.say((row = { role: 'tool', notice: true, ...now }))
     }
-    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, onWait }).finally(() => {
+    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)({ ...req, session: this.id, onWait }).finally(() => {
       if (!row) return
       Object.assign(row, { content: `${why}. Waited ${Math.ceil(waited / 1000)} s.`, waitUntil: undefined })
       this.keep()

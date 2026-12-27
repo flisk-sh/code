@@ -176,14 +176,14 @@ export function start(port = 0, deps: Deps = {}) {
   }
   // The provider and model a task starts with; it keeps them when the active provider is switched later.
   const pinNow = () => ({ provider: settings.active, model: settings.providers[settings.active].model })
-  const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal, onWait }) => {
+  const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal, session, onWait }) => {
     const preset = pin ? presetOf(pin.provider) : null
     const p = preset && pin ? { id: preset.id, label: preset.label, plan: preset.plan, keyFile: preset.keyFile, ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
     const key = await keyOf(p)
     if (!key && p.plan) throw new InferenceError('auth', 'not signed in', undefined, 'signin')
     if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
     if (!p.model) throw new Error('choose a model')
-    return counted(p, key, await (p.plan ? chatResponses : chat)({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, onWait }))
+    return counted(p, key, await (p.plan ? chatResponses : chat)({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, session, onWait }))
   })
   const chatFn = chatFor()
   const asked = new Set<string>() // providers whose model list was read for its context windows

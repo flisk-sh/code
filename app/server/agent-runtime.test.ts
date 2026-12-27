@@ -343,7 +343,7 @@ describe('TaskAgent failed turns', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-pin-'))
     let active = { provider: 'a', model: 'm1' }
     const used: string[] = []
-    const chatFor = (pin: { provider: string; model: string }): ChatFn => async () => { used.push(`${pin.provider}/${pin.model}`); return says('ok') }
+    const chatFor = (pin: { provider: string; model: string }): ChatFn => async (req) => { used.push(`${pin.provider}/${pin.model} ${req.session}`); return says('ok') }
     const opts = { chat: scripted([]), chatFor, pinNow: () => active, root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
     const agent = createAgentRuntime(opts).openSession('t-pin', 'ask', goal)
     agent.append({ role: 'user', content: 'one' })
@@ -354,7 +354,7 @@ describe('TaskAgent failed turns', () => {
     const [back] = createAgentRuntime(opts).restore()
     back!.session.append({ role: 'user', content: 'three' })
     await back!.session.run()
-    expect(used).toEqual(['a/m1', 'a/m1', 'a/m1'])
+    expect(used).toEqual(['a/m1 t-pin', 'a/m1 t-pin', 'a/m1 t-pin'])
     rmSync(dataDir, { recursive: true, force: true })
   })
 

@@ -19,6 +19,24 @@ test('apiUrl adds /v1 once, even when the saved base already ends in it', () => 
   expect(apiUrl('https://opencode.ai/inference/openai/v1', 'chat/completions')).toBe('https://opencode.ai/inference/openai/v1/chat/completions')
   expect(apiUrl('https://x/v1/', '/models')).toBe('https://x/v1/models')
 })
+test('OpenCode gets the task as its session id, and no other provider does', async () => {
+  const headers = async (baseUrl: string, session?: string) => {
+    let sent: any
+    await chat({ baseUrl, key: 'k-12345678', model: 'm', messages: [], session, fetch: (async (_u: any, i: any) => { sent = i.headers; return new Response('{"choices":[{"message":{"content":"ok"}}]}') }) as unknown as typeof fetch })
+    return sent
+  }
+  expect(await headers('https://opencode.ai/zen/go', 'task-1')).toMatchObject({ 'x-opencode-session': 'task-1', 'user-agent': 'flisk-code' })
+  expect((await headers('https://opencode.ai/zen/go'))['x-opencode-session']).toMatch(/^[\w-]{36}$/)
+  for (const other of ['https://x', 'https://opencode.ai.example.com']) expect(Object.keys(await headers(other, 'task-1'))).toEqual(['content-type', 'authorization'])
+})
+test('a used-up free model is said at once, not retried as a rate limit', async () => {
+  let calls = 0
+  const f = (async () => { calls++; return Response.json({ type: 'error', error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached.' } }, { status: 429, headers: { 'retry-after': '4055' } }) }) as unknown as typeof fetch
+  const e = await chat({ baseUrl: 'https://opencode.ai/inference/openai/v1', key: 'k-12345678', model: 'm-free', messages: [], fetch: f }).catch((x) => x)
+  expect(e).toMatchObject({ kind: 'client', status: 429, reason: 'free' })
+  expect(explainInference(e)).toContain('free use of this model is used up')
+  expect(calls).toBe(1)
+})
 test('parses text and tool calls, caps max_tokens', async () => {
   const seen: any = {}
   const r = await chat({

@@ -16,8 +16,9 @@ export const isHtml = (contentType: string | null | undefined, body: string): bo
 
 function imageAlt(attributes: string): string {
   // Match consecutive attributes so a quoted value is consumed before looking for the next name.
-  const attr = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/gy
-  for (const [, name, double, single, bare] of attributes.matchAll(attr)) {
+  const attr = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/y
+  for (let match = attr.exec(attributes); match; match = attr.exec(attributes)) {
+    const [, name, double, single, bare] = match
     if (name.toLowerCase() === 'alt') return decode(double ?? single ?? bare ?? '').trim().replace(/\s+/g, ' ')
   }
   return ''

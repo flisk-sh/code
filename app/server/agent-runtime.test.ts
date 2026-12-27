@@ -391,6 +391,30 @@ describe('TaskAgent failed turns', () => {
     expect(used).toEqual(['m1', 'm2'])
   })
 
+  test('after any failure a newly picked model takes the task, and the old thinking stays behind', async () => {
+    let active = { provider: 'a', model: 'm1' }
+    const used: string[] = []
+    let n = 0
+    const chatFor = (pin: { provider: string; model: string }): ChatFn => async (req) => {
+      used.push(`${pin.model} ${req.messages.some((m) => m.reasoning_content === 'hm')}`)
+      if (++n === 3) throw Object.assign(new Error('inference 401'), { name: 'InferenceError', kind: 'auth', status: 401 })
+      return { ...says('ok'), reasoning: 'hm' }
+    }
+    const agent = createAgentRuntime({ chat: scripted([]), chatFor, pinNow: () => active, root: taintRoot, dataDir: mkdtempSync(join(tmpdir(), 'agent-rt-moved-')), approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }).openSession('t-moved', 'ask', goal)
+    const turn = async (content: string) => { agent.append({ role: 'user', content }); await agent.run() }
+    await turn('one')
+    await turn('two')
+    await expect(turn('three')).rejects.toThrow('401')
+    await turn('again') // nothing else was picked: the task stays
+    active = { provider: 'b', model: 'm2' }
+    await turn('more') // picked, but nothing failed
+    n = 2
+    await expect(turn('fails')).rejects.toThrow('401')
+    active = { provider: 'c', model: 'm3' }
+    await turn('last')
+    expect(used).toEqual(['m1 false', 'm1 true', 'm1 true', 'm1 true', 'm1 true', 'm1 true', 'm3 false'])
+  })
+
   test('a failure at step 3 keeps steps 1 and 2, their taint, and the running flag was on disk first', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-fail-'))
     const file = join(dataDir, 'threads', 't-fail.json')

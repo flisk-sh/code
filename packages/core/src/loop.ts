@@ -53,7 +53,7 @@ const CUT_NOTE = '\n[the rest was cut to fit]'
 export const IMAGE_TOKENS = 1000
 export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number => {
   const images = Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0
-  return Math.ceil(textChars(m) / 4) + images * IMAGE_TOKENS + Math.ceil((m.tool_calls ? JSON.stringify(m.tool_calls).length : 0) / 4)
+  return Math.ceil(textChars(m) / 4) + images * IMAGE_TOKENS + Math.ceil((m.tool_calls ? JSON.stringify(m.tool_calls).length : 0) / 4) + Math.ceil((m.reasoning_content?.length ?? 0) / 4)
 }
 
 // Fits messages into an estimated token budget for one request. Leading system messages and the
@@ -170,7 +170,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
       const sumUp = o.lastStep !== undefined && step === o.maxSteps && step > 1
       reply = await untilStopped(sumUp ? ask([...messages, { role: 'user', content: o.lastStep! }], []) : ask(messages, specs), o.signal)
       if (sumUp && reply) {
-        add({ role: 'assistant', content: reply.text })
+        add({ role: 'assistant', content: reply.text, ...thinking(reply) })
         return { text: reply.text, stopReason: 'max_steps', steps: step, messages, taint }
       }
     } catch (e) {
@@ -180,7 +180,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
     }
     if (reply === null) return { text, stopReason: 'stopped', steps: step, messages, taint }
     text = reply.text
-    const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
+    const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...thinking(reply), ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
     add(assistant)
     if (reply.toolCalls.length === 0) return { text, stopReason: reply.cut ? 'cut' : reply.filtered ? 'filtered' : 'done', steps: step, messages, taint }
 
@@ -283,6 +283,9 @@ type AssistantMsg = Msg & { tool_calls?: WireCall[] }
 function wireCall(call: ToolCall): WireCall {
   return { id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }
 }
+
+// DeepSeek and Kimi refuse the next request of a tool turn when their own thinking does not come back with it.
+const thinking = (r: Reply) => (r.reasoning ? { reasoning_content: r.reasoning } : {})
 
 function toolMsg(call: ToolCall, content: string): Msg {
   return { role: 'tool', content, tool_call_id: call.id }

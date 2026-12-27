@@ -221,8 +221,15 @@ const MAX_TITLE_CHARS = 200
 const STOP_KINDS: Record<string, { kind: string }> = { limit: { kind: 'rate-limit' }, 'not-started': { kind: 'not-started' } }
 
 /** A few words for why a failed turn stopped, shown beside "Stopped" in the task list and by list_tasks (ADR-160). */
+// What the task list says about a failed model request. The thread has the whole sentence.
+const FAILURES: Record<string, string> = {
+  credit: 'no credit left', quota: 'usage limit used up', free: 'free use is used up', plan: 'usage limit used up', account: 'provider account paused',
+  key: 'API key refused', auth: 'API key refused', access: 'no access to this model', 'plan-off': 'no access to this model', signin: 'signed out',
+  model: 'model not found', 'no-model': 'no model chosen', context: 'thread too long', size: 'request too large', timeout: 'model too slow',
+  'rate-limit': 'rate limited', server: 'provider error', network: 'provider not reached',
+}
 export function failureOf(err: unknown): string {
-  const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown } | null
+  const e = err as { code?: unknown; message?: unknown; hint?: unknown; name?: unknown; kind?: unknown; reason?: unknown } | null
   const text = String(e?.hint ?? e?.message ?? '')
   if (e?.code === 'ENOSPC' || /\bENOSPC\b|no space left on device/i.test(text)) return 'disk full'
   const low = text.match(/disk is almost full \((\d+ MB) free\)/)
@@ -234,6 +241,7 @@ export function failureOf(err: unknown): string {
     return `Claude limit used up${at ? `, resets ${at.slice(0, 40)}` : ''}`
   }
   if (/^Claude Code did not answer/.test(text)) return 'Claude Code did not answer'
+  if (e?.name === 'InferenceError') return FAILURES[String(e.reason)] ?? FAILURES[String(e.kind)] ?? 'turn failed'
   return e?.name === 'AgentError' ? text.replace(/\.$/, '').slice(0, 80) : 'turn failed'
 }
 
@@ -411,6 +419,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const code = (err as { code?: unknown }).code
       if (code === 'enhance-unavailable') return json({ error: (err as Error).message, code }, 409)
       if (code === 'no-key') return json({ error: 'Add a key for the chosen model first.', code }, 409)
+      const e = err as { name?: string; hint?: unknown }
+      if (e.name === 'InferenceError') return json({ error: explainInference(e), code: 'enhance-failed' }, 502)
+      if (e.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'enhance-failed' }, 502)
       throw err
     }
   }

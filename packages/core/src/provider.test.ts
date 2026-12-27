@@ -19,6 +19,26 @@ test('apiUrl adds /v1 once, even when the saved base already ends in it', () => 
   expect(apiUrl('https://opencode.ai/inference/openai/v1', 'chat/completions')).toBe('https://opencode.ai/inference/openai/v1/chat/completions')
   expect(apiUrl('https://x/v1/', '/models')).toBe('https://x/v1/models')
 })
+test('apiUrl keeps another API version and cuts a pasted endpoint back to its base', () => {
+  expect(apiUrl('https://api.z.ai/api/paas/v4', 'chat/completions')).toBe('https://api.z.ai/api/paas/v4/chat/completions')
+  expect(apiUrl('https://generativelanguage.googleapis.com/v1beta/openai/', 'models')).toBe('https://generativelanguage.googleapis.com/v1beta/openai/models')
+  expect(apiUrl('https://x/v1/chat/completions', 'models')).toBe('https://x/v1/models')
+  expect(apiUrl('https://x/openai', 'models')).toBe('https://x/openai/v1/models')
+})
+test('the thinking of a reply comes back out, and what goes in fits the provider', async () => {
+  const seen: any = {}
+  const ok = { choices: [{ message: { content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: 'ok' }], reasoning_content: 'hm' } }] }
+  const messages = [{ role: 'system', content: 'a' }, { role: 'system', content: 'b' }, { role: 'user', content: 'q' }, { role: 'assistant', content: 'one', reasoning_content: 'why' }, { role: 'assistant', content: 'two' }] as const
+  const send = (model: string, baseUrl = 'https://x', tools = [{ name: 't', description: 'd', parameters: {} }]) => chat({ ...base, baseUrl, model, tools, messages: [...messages], fetch: fake(200, ok, seen) })
+  expect(await send('deepseek-v4-pro')).toMatchObject({ text: 'ok', reasoning: 'hm' })
+  expect(seen.body.messages).toEqual([{ role: 'system', content: 'a\n\nb' }, messages[2], messages[3], { role: 'assistant', content: 'two', reasoning_content: ' ' }])
+  await send('kimi-k3')
+  expect(seen.body.messages.at(-1)).toEqual({ role: 'assistant', content: 'two' }) // only DeepSeek gets the filler
+  expect(seen.body.max_tokens).toBe(1024)
+  await send('gpt-6.2-sol', 'https://api.openai.com/v1')
+  expect(seen.body).toMatchObject({ max_completion_tokens: 1024 })
+  expect(seen.body.max_tokens).toBeUndefined()
+})
 test('OpenCode gets the task as its session id, and no other provider does', async () => {
   const headers = async (baseUrl: string, session?: string) => {
     let sent: any
@@ -61,6 +81,8 @@ test('keystore writes 0600, loads, rejects loose perms and bad format', () => {
   expect(statSync(p).mode & 0o777).toBe(0o600)
   expect(loadKey(p)).toBe('fi-abcdef12345')
   expect(() => saveKey(p, 'bad key!')).toThrow()
+  for (const k of ['a+b/c=:d', `ey.${'x'.repeat(900)}`]) { saveKey(p, k); expect(loadKey(p)).toBe(k) }
+  saveKey(p, 'fi-abcdef12345')
   expect(redact('token fi-abcdef12345 here', 'fi-abcdef12345')).not.toContain('abcdef')
   expect(readFileSync(p, 'utf8')).toBe('fi-abcdef12345')
 })
@@ -109,6 +131,40 @@ test('the sentence follows the status and known error codes, never the body', as
   const s = sequence([429, { error: { code: 'insufficient_quota' } }])
   expect(explainInference(await chat({ ...base, fetch: s.f }).catch((e) => e))).toContain('no credit left (429)')
   expect(s.calls.n).toBe(1) // waiting does not bring credit
+})
+test('a used-up plan, a refused model and a paused account are named at once, not called a bad key or a rate limit', async () => {
+  const cases: [number, unknown, string, string][] = [
+    [429, { type: 'error', error: { type: 'GoUsageLimitError', metadata: { limitName: '5 hour' } } }, 'quota', 'usage limit of this plan'],
+    [429, { error: { type: 'insufficient_quota', code: 'project_spend_limit_exceeded' } }, 'quota', 'usage limit of this plan'],
+    [429, { error: { code: 'credit_balance_exhausted' } }, 'credit', 'no credit left'],
+    [403, { type: 'error', error: { type: 'EntitlementError' } }, 'access', 'does not let this key use this model'],
+    [403, {}, 'access', 'does not let this key use this model'],
+    [401, { type: 'error', error: { type: 'ModelError' } }, 'model', 'does not know this model'],
+    [412, {}, 'account', 'paused this account'],
+    [408, {}, 'timeout', 'in time'],
+    [400, { error: { message: "This model's maximum context length is 131072 tokens" } }, 'context', 'longer than the model can read'],
+    [400, [{ error: { message: 'Prompt is too long' } }], 'context', 'longer than the model can read'],
+    [200, { error: { code: 402, message: 'x' } }, 'credit', 'no credit left'],
+  ]
+  for (const [status, body, reason, words] of cases) {
+    const s = sequence([status, body])
+    const e = await chat({ ...base, fetch: s.f }).catch((x) => x)
+    expect([status, e.reason, s.calls.n]).toEqual([status, reason, 1])
+    expect(explainInference(e)).toContain(words)
+  }
+})
+test('a rate limit that lasts longer than all the waits together is said at once, with its length', async () => {
+  let n = 0
+  const f = (async () => { n++; return new Response('{}', { status: 429, headers: { 'retry-after': '7200' } }) }) as unknown as typeof fetch
+  const e = await chat({ ...base, fetch: f }).catch((x) => x)
+  expect([n, e.kind]).toEqual([1, 'rate-limit'])
+  expect(explainInference(e)).toContain('wait 2 hours')
+})
+test('a tool call without an id gets one, and arguments sent as an object are read', async () => {
+  const r = await chat({ ...base, fetch: fake(200, { choices: [{ message: { tool_calls: [{ function: { name: 'a', arguments: { path: 'x' } } }, { id: '', function: { name: 'b' } }] } }] }) })
+  expect(r.toolCalls[0]).toMatchObject({ name: 'a', args: { path: 'x' } })
+  expect(r.toolCalls.every((c) => c.id.startsWith('call_'))).toBe(true)
+  expect(r.toolCalls[0]!.id).not.toBe(r.toolCalls[1]!.id)
 })
 test('a request that timed out after it was sent is not sent again', async () => {
   let n = 0

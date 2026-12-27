@@ -6,7 +6,7 @@ import { call } from './api.js'
 export const KEY_STATES = Object.freeze(['no-key', 'saving', 'saved', 'error'])
 
 // Mirrors saveKey() in packages/core/src/keystore.ts. The parity test in key-screen.test.ts reads that file.
-export const KEY_PATTERN = /^[\w.-]{8,200}$/
+export const KEY_PATTERN = /^(?!https?:)[\x21-\x7e]{8,4096}$/
 
 export const MESSAGES = Object.freeze({
   noKey: 'No key saved yet. Paste your key to continue.',

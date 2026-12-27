@@ -937,8 +937,8 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
       if (!model && p.agent) model = String(p.models?.[0] ?? '')
       if (!model) {
         const list = await call(keyFetch, `/api/models?provider=${encodeURIComponent(p.id)}`)
-        if (!list?.ok) console.error('model list failed', p.id, list)
-        model = list?.ok ? String(list.body?.models?.[0] ?? '') : ''
+        if (!list?.ok) { console.error('model list failed', p.id, list); return failed(listProblem(p.id, list?.body?.status)) }
+        model = String(list.body?.models?.[0] ?? '')
       }
       if (!model) return failed(`${p.label} listed no models. Open the picker and choose one.`)
       const saved = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: p.id, providers: { [p.id]: { model } } }) })

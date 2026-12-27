@@ -541,6 +541,7 @@ test('settings scroll under their header, a provider with no model does not take
 
 test('a missing model list says why, and a sign-in asks before it replaces a pasted key', async () => {
   expect(listProblem('nexus', 401)).toContain('refused the saved key')
+  expect(listProblem('nexus', 403)).toContain('plan and region')
   expect(listProblem('nexus', 402)).toContain('billing')
   expect(listProblem('nexus', 404)).toContain('base URL')
   expect(listProblem('nexus', 500)).not.toContain('key')

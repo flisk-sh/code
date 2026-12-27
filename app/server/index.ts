@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { appendDecision, setAsideIn } from '../../packages/core/src/journal'
 import { journalBytes } from '../../packages/core/src/undo'
-import { chat, InferenceError, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
+import { apiUrl, chat, explainInference, InferenceError, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import { chatResponses } from '../../packages/core/src/responses'
 import { FLISK_TOKEN_BUDGET, tokenBudgetFor, type ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -37,12 +37,12 @@ import { createAppUpdate, createSelfUpdate, shouldUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
 import { AGENT_NOTE, CLAUDE_MODELS, contextOf, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
-type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string }; ended?: 'ok' | 'halted'; /** The step whose approval card expired unanswered. */ asked?: string; cancelled?: boolean; lastStop?: string }
+type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string; reason?: string }; ended?: 'ok' | 'halted'; /** The step whose approval card expired unanswered. */ asked?: string; cancelled?: boolean; lastStop?: string }
 
 /** How a turn that Babysit or a routine started really ended. `retry`: nothing was wrong with the work, so ask again later. */
 export function turnEnd(sent: { ok: boolean; body: SentTurn }): { error?: string; retry?: boolean; asked?: string } {
   const { body } = sent
-  if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.kind === 'not-started' }
+  if (!sent.ok) return { error: body.error ?? 'The message was not sent.', retry: body.code === 'busy' || body.code === 'no-key' || body.detail?.kind === 'rate-limit' || body.detail?.reason === 'quota' || body.detail?.kind === 'not-started' }
   const asked = body.asked ? { asked: body.asked } : {}
   if (body.ended !== 'halted') return asked
   if (body.cancelled) return { error: 'You stopped the turn.' }
@@ -149,6 +149,7 @@ export function start(port = 0, deps: Deps = {}) {
     const next = validateSettings({ active: 'chatgpt', providers: { chatgpt: { model } } }, settings)
     if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
   } })
+  const onFlisk = () => apiUrl(settings.providers.flisk.baseUrl, '') === apiUrl(FLISK_AI_URL, '')
   // A provider's key, ready to send, and the usage account it counts for.
   const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : loadKey(keyPathFor(preset.keyFile)))
   const accountOf = (preset: { plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : keyAccount(key, preset.label))
@@ -184,7 +185,7 @@ export function start(port = 0, deps: Deps = {}) {
     const key = await keyOf(p)
     if (!key && p.plan) throw new InferenceError('auth', 'not signed in', undefined, 'signin')
     if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
-    if (!p.model) throw new Error('choose a model')
+    if (!p.model) throw new InferenceError('client', 'no model chosen', undefined, 'no-model')
     return counted(p, key, await (p.plan ? chatResponses : chat)({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, session, onWait }))
   })
   const chatFn = chatFor()
@@ -246,7 +247,7 @@ export function start(port = 0, deps: Deps = {}) {
       if (!context && preset && !preset.agent && !asked.has(p.baseUrl)) {
         // Read once in the background: this turn uses the default, the next one what the list says.
         asked.add(p.baseUrl)
-        void keyOf(preset).then((key) => key && listModels(p.baseUrl, key, deps.fetch)).catch(() => undefined)
+        void keyOf(preset).then((key) => (key ? listModels(p.baseUrl, key, deps.fetch) : Promise.reject(new Error('no key')))).catch(() => asked.delete(p.baseUrl)) // asked again by the next turn
       }
       return tokenBudgetFor(context, Number.isFinite(most) ? most : 0)
     },
@@ -439,7 +440,7 @@ export function start(port = 0, deps: Deps = {}) {
             model: settings.providers[preset.id].model,
             // For Claude (this computer) this means the program was found. Its login is its own business.
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
-            ...(preset.id === 'flisk' && settings.providers.flisk.baseUrl === FLISK_AI_URL ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
+            ...(preset.id === 'flisk' && onFlisk() ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
             ...(preset.plan ? { plan: true } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
@@ -460,7 +461,7 @@ export function start(port = 0, deps: Deps = {}) {
           if (req.method === 'GET') return json(fliskLogin.state())
           if (req.method === 'DELETE') { fliskLogin.cancel(); return json(fliskLogin.state()) }
           // The key is made for inference.flisk.si, so it is never fetched for another address.
-          if (settings.providers.flisk.baseUrl !== FLISK_AI_URL) return json({ error: `sign-in works only with ${FLISK_AI_URL}` }, 400)
+          if (!onFlisk()) return json({ error: `sign-in works only with ${FLISK_AI_URL}` }, 400)
           if (req.method === 'POST') return json(await fliskLogin.begin())
         }
         if (pathname === '/api/chatgpt-login') {
@@ -478,7 +479,8 @@ export function start(port = 0, deps: Deps = {}) {
           if (preset.plan) return json({ error: 'ChatGPT plan uses a sign-in; there is no key to enter here' }, 400)
           const file = keyPathFor(preset.keyFile)
           const old = (() => { try { return loadKey(file) } catch { return null } })()
-          const fresh = String(body.key ?? '').trim()
+          // Copied with its header or quotes.
+          const fresh = String(body.key ?? '').trim().replace(/^(?:authorization:\s*)?bearer\s+/i, '').replace(/^(['"])(.*)\1$/, '$2')
           try {
             saveKey(file, fresh) // saveKey checks the key format
           } catch {
@@ -556,7 +558,7 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/') return serveFile('astryx.html', pageHeaders)
         return json({ error: 'not found' }, 404)
       } catch (e) {
-        return json({ error: savedKeys().reduce((out, k) => redact(out, k), (e as Error).message) }, 400)
+        return json({ error: savedKeys().reduce((out, k) => redact(out, k), e instanceof InferenceError ? explainInference(e) : (e as Error).message) }, 400)
       }
     },
   })

@@ -26,7 +26,8 @@ export function settingsModelOptions(provider: string, models: readonly string[]
 export function listProblem(provider: string, status?: number): string {
   if (provider === 'flisk') return 'Could not load the list of models.'
   if (provider === 'chatgpt' && (status === 401 || status === 403)) return `OpenAI did not open this plan to Flisk Code (${status}). Sign in again, or check your plan at chatgpt.com.`
-  if (status === 401 || status === 403) return `The provider refused the saved key (${status}). Paste a new key.`
+  if (status === 403) return 'The provider does not let this key in (403). Check that your plan and region include it, or paste another key.'
+  if (status === 401) return `The provider refused the saved key (${status}). Paste a new key.`
   if (status === 402) return 'The provider asks for payment (402): its account needs credit or a payment method. Check billing on the provider\'s site.'
   if (status === 404) return 'There is no list of models at this address (404). Check the base URL.'
   if (status) return `The provider could not send its list of models (${status}). Try again later.`

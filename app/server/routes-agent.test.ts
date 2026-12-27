@@ -5,6 +5,7 @@ import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload, createAgentRuntime } from './agent-runtime'
 import { allEntries, journaledWrite } from '../../packages/core/src/journal'
 import { execFileSync } from 'node:child_process'
+import { InferenceError } from '../../packages/core/src/provider'
 import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
@@ -489,6 +490,17 @@ describe('/api/undo', () => {
     expect((await call('/api/undo')).status).toBe(400)
     expect((await call('/api/undo?task=ghost')).status).toBe(404)
   })
+})
+
+test('Prettify and the task list say why the model did not answer', async () => {
+  const err = new InferenceError('client', 'inference 429', 429, 'quota')
+  const { call } = setup({ enhance: async () => { throw err }, runTurn: async () => { throw err } })
+  const r = await call('/api/enhance', 'POST', { text: 'fix it' })
+  expect(r.status).toBe(502)
+  expect(((await r.json()) as { error: string }).error).toContain('usage limit of this plan')
+  await call('/api/tasks', 'POST', { goal: goalBody })
+  await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+  expect(await (await call('/api/tasks')).text()).toContain('usage limit used up')
 })
 
 test('a failed inference turn carries only status and kind in detail', async () => {
@@ -1920,6 +1932,7 @@ describe('how a turn the server started really ended', () => {
     expect(turnEnd({ ok: true, body: { ended: 'ok' } })).toEqual({})
     expect(turnEnd({ ok: false, body: { error: 'limited', code: 'turn-failed', detail: { kind: 'rate-limit' } } })).toEqual({ error: 'limited', retry: true })
     expect(turnEnd({ ok: false, body: { error: 'x', code: 'busy' } }).retry).toBe(true)
+    expect(turnEnd({ ok: false, body: { error: 'x', code: 'turn-failed', detail: { kind: 'client', reason: 'quota' } } }).retry).toBe(true)
     expect(turnEnd({ ok: false, body: { error: 'x', code: 'agent-failed', detail: { kind: 'not-started' } } }).retry).toBe(true)
     expect(turnEnd({ ok: false, body: { error: 'x', code: 'turn-failed' } }).retry).toBe(false)
     expect(turnEnd({ ok: true, body: { ended: 'halted', lastStop: 'limit' } }).retry).toBe(true)

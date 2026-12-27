@@ -33,7 +33,7 @@ function usageOf(u: any): Usage | undefined {
 
 /** What a refused plan request means for the person: a 401 is the sign-in, another refusal without a known code is the plan. */
 function planError(e: unknown): unknown {
-  if (e instanceof InferenceError && e.kind === 'auth' && (!e.reason || e.reason === 'key')) e.reason = e.status === 401 ? 'signin' : 'plan-off'
+  if (e instanceof InferenceError && e.kind === 'auth' && (!e.reason || e.reason === 'key' || e.reason === 'access')) e.reason = e.status === 401 ? 'signin' : 'plan-off'
   return e
 }
 

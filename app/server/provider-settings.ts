@@ -6,7 +6,7 @@ import { checkBaseUrl } from '../../bin/args'
 import { readState } from '../../packages/core/src/journal'
 import { envNameRefusal } from '../../packages/core/src/env'
 import { readDefinition } from '../../packages/core/src/claude-code'
-import { apiUrl } from '../../packages/core/src/provider'
+import { apiUrl, clientHeaders } from '../../packages/core/src/provider'
 import claudeLocal from '../connectors/claude-local.json'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { FLISK_PROVIDER_LABEL } from '../astryx/models'
@@ -34,7 +34,8 @@ export const PRESETS: readonly ProviderPreset[] = [
   { id: 'flisk', label: FLISK_PROVIDER_LABEL, baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
   // Nexus routes Claude Code and other tools to Fireworks models; its key is a Fireworks API key (ADR-130).
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
-  { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
+  // Its chat completions address, which serves every Go model, also those that speak another API: opencode.ai/docs/console/harnesses.
+  { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: '', keyFile: 'opencode-key' },
   { id: 'chatgpt', label: 'ChatGPT plan', baseUrl: 'https://api.openai.com/v1', model: '', keyFile: 'chatgpt-key', plan: true },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
@@ -82,7 +83,7 @@ export interface Settings {
 export const DEFAULT_MODES = ['ask', 'autopilot', 'babysit', 'factory-co', 'factory-auto'] as const
 export type DefaultMode = (typeof DEFAULT_MODES)[number]
 
-const MODEL_PATTERN = /^[\w./:-]{0,120}$/
+const MODEL_PATTERN = /^[\w./:@+-]{0,120}$/
 
 export function presetOf(id: unknown): ProviderPreset | null {
   return PRESETS.find((p) => p.id === id) ?? null
@@ -111,7 +112,9 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   const url = checkBaseUrl(presetOf(id)?.plan ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
-  return { ok: true, value: { baseUrl: url.value, model } }
+  // The Go address that Flisk Code saved up to 0.6.0. OpenCode's docs no longer name it.
+  const old = id === 'opencode-go' && /^https:\/\/opencode\.ai\/zen\/go(?:\/v1)?$/.test(url.value)
+  return { ok: true, value: { baseUrl: old ? presetOf(id)!.baseUrl : url.value, model } }
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
@@ -208,9 +211,9 @@ const NON_CHAT_MODEL_RE = /(?:^|[-_/:])(embed(?:ding)?|rerank(?:er)?)(?:[-_/:]|$
 
 function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown }): boolean {
   const id = String(m.id ?? '')
-  if (!/^[\w./:-]{1,120}$/.test(id)) return false
+  if (!/^[\w./:@+-]{1,120}$/.test(id)) return false
   if (m.supports_chat === false) return false
-  if (typeof m.type === 'string' && /^(embed|rerank)/i.test(m.type)) return false
+  if (typeof m.type === 'string' && /^(embed|rerank|image|video|audio|speech|realtime|transcri|moderation|decision)/i.test(m.type)) return false
   return !NON_CHAT_MODEL_RE.test(id)
 }
 
@@ -222,7 +225,7 @@ export const contextOf = (baseUrl: string, model: string): number | undefined =>
 
 export async function listModels(baseUrl: string, key: string, f: typeof fetch = fetch): Promise<string[]> {
   const res = await f(apiUrl(baseUrl, 'models'), {
-    headers: { authorization: `Bearer ${key}` },
+    headers: { authorization: `Bearer ${key}`, ...clientHeaders(baseUrl) },
     redirect: 'error',
     signal: AbortSignal.timeout(15000),
   })
@@ -231,7 +234,9 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
   // A ChatGPT plan lists `models` with a `slug`; those not for a picker say so.
   const body = raw.models && !raw.data ? { data: raw.models.filter((m) => m.visibility === 'list').map((m) => ({ ...m, id: m.slug }) as NonNullable<typeof raw.data>[number]) } : raw
   for (const m of body.data ?? []) {
-    const size = CONTEXT_FIELDS.map((f) => (m as Record<string, unknown>)[f]).find((v) => Number.isSafeInteger(v) && (v as number) > 0)
+    const all = m as Record<string, unknown>
+    // OpenCode puts it under `limit`.
+    const size = [...CONTEXT_FIELDS.map((f) => all[f]), (all.limit as { context?: unknown } | undefined)?.context].find((v) => Number.isSafeInteger(v) && (v as number) > 0)
     if (size) contexts.set(`${baseUrl} ${String(m.id)}`, size as number)
   }
   return (body.data ?? []).filter(isChatModel).map((m) => String(m.id)).slice(0, 500)
@@ -242,12 +247,12 @@ export interface CatalogEntry { id: string; name: string; provider: string; prov
 // flisk-inference's public model catalog. No key is sent: paid entries run on the user's own provider key,
 // saved on inference.flisk.si, so Flisk Code only lists them. Text fields are capped; anything odd is dropped.
 export async function listCatalog(baseUrl: string, f: typeof fetch = fetch): Promise<CatalogEntry[]> {
-  const res = await f(`${baseUrl}/v1/catalog`, { redirect: 'error', signal: AbortSignal.timeout(15000) })
+  const res = await f(apiUrl(baseUrl, 'catalog'), { redirect: 'error', signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw new Error(`catalog answered ${res.status}`)
   const body = (await res.json()) as { data?: Array<Record<string, unknown>> }
   const s = (v: unknown, n: number) => String(v ?? '').slice(0, n)
   return (body.data ?? [])
     .map((m) => ({ id: s(m.id, 120), name: s(m.name, 80), provider: s(m.provider, 40), providerName: s(m.providerName, 40), description: s(m.description, 240), price: s(m.price, 8), free: m.free === true, model: s(m.model, 120) }))
-    .filter((m) => /^[\w./:-]{1,120}$/.test(m.id) && m.name !== '')
+    .filter((m) => /^[\w./:@+-]{1,120}$/.test(m.id) && m.name !== '')
     .slice(0, 200)
 }

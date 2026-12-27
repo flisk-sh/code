@@ -27,6 +27,18 @@ export function isPathLike(word: string): boolean {
 
 const KNOWN = new Set(['start', 'doctor', 'version', 'help'])
 
+/** One insertion, deletion, substitution or adjacent transposition: keep hints conservative. */
+function oneEditAway(word: string, command: string): boolean {
+  const [short, long] = word.length <= command.length ? [word, command] : [command, word]
+  if (long.length - short.length > 1) return false
+  let i = 0
+  while (i < short.length && short[i] === long[i]) i++
+  if (short.length !== long.length) return short.slice(i) === long.slice(i + 1)
+  if (i === short.length) return false
+  return short.slice(i + 1) === long.slice(i + 1) ||
+    (short[i] === long[i + 1] && short[i + 1] === long[i] && short.slice(i + 2) === long.slice(i + 2))
+}
+
 /**
  * Chooses a subcommand from launcher argv (without the runtime and script entries).
  * No command word, or a leading flag, means start, so the old invocations keep working.
@@ -47,7 +59,9 @@ export function dispatch(argv: readonly string[], isDir: (word: string) => boole
     if (rest.length > 0) return { kind: 'usage', error: `version takes no arguments, got: ${rest[0]}` }
     return { kind: 'version' }
   }
-  return { kind: 'usage', error: `unknown command: ${first}` }
+  const nearby = [...KNOWN].filter((command) => oneEditAway(first, command))
+  const hint = nearby.length === 1 ? `. Did you mean ${nearby[0]}?` : ''
+  return { kind: 'usage', error: `unknown command: ${first}${hint}` }
 }
 
 export type VersionResult = { ok: true; version: string } | { ok: false; error: string }

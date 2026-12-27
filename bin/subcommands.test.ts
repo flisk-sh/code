@@ -55,6 +55,20 @@ describe('dispatch unknown words', () => {
   })
 })
 
+describe('nearby command hints', () => {
+  test.each([
+    ['docter', 'doctor'], ['verison', 'version'], ['hep', 'help'], ['sttart', 'start'],
+  ])('suggests a nearby command for %s', (word, command) => {
+    expect(dispatch([word])).toEqual({ kind: 'usage', error: `unknown command: ${word}. Did you mean ${command}?` })
+  })
+  test('preserves distant unknown commands and paths', () => {
+    expect(dispatch(['serve'])).toEqual({ kind: 'usage', error: 'unknown command: serve' })
+    expect(dispatch(['doc'])).toEqual({ kind: 'usage', error: 'unknown command: doc' })
+    expect(dispatch(['docter'], () => true)).toEqual({ kind: 'start', argv: ['docter'] })
+    expect(dispatch(['./docter'])).toEqual({ kind: 'start', argv: ['./docter'] })
+  })
+})
+
 describe('exit codes', () => {
   test('ok is 0, check failure is 1, usage is 2', () => {
     expect(EXIT).toEqual({ ok: 0, fail: 1, usage: 2 })

@@ -131,7 +131,7 @@ export function explainInference(e: { kind?: unknown; status?: unknown; reason?:
     case 'key': return `The model provider rejected the API key${s}. Check the key in Settings.`
     case 'timeout': return 'The model did not finish its answer in time. The request was not sent again, because the provider may already have charged for it.'
     case 'empty': return 'The model sent an empty reply. Send again, or pick another model.'
-    case 'free': return `The free use of this model is used up for now${s}. Pick a model without “free” in its name, or another provider: this task moves to it. With an OpenCode Go subscription, set the OpenCode Go base URL in Settings to https://opencode.ai/zen/go.`
+    case 'free': return `The free use of this model is used up for now${s}. Pick a model without “free” in its name, or another provider: this task moves to it. With an OpenCode Go subscription, set the OpenCode Go base URL in Settings to https://opencode.ai/inference/go/openai/v1.`
     case 'quota': return `The usage limit of this plan or key is used up for now${s}. Check your usage at the provider, or pick another model: this task moves to it.`
     case 'access': return `The model provider does not let this key use this model${s}. Check that your plan and region include it and that the key in Settings is right, or pick another model: this task moves to it.`
     case 'account': return `The model provider has paused this account${s}. Check the account and its billing at the provider, or pick another model: this task moves to it.`

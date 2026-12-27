@@ -48,6 +48,12 @@ describe('validateProvider', () => {
     expect(validateProvider({ baseUrl: 'https://opencode.ai/zen/go/' }, base.providers.flisk)).toEqual({ ok: true, value: { baseUrl: 'https://opencode.ai/zen/go', model: 'flisk-wolf-chat' } })
     expect(validateProvider({ baseUrl: 'http://127.0.0.1:8080' }, base.providers.flisk).ok).toBe(true)
   })
+  test('the old OpenCode Go address moves to the documented one, and any other stays', () => {
+    const at = (baseUrl: string, id: string) => (validateProvider({ baseUrl }, { baseUrl: '', model: '' }, id) as { value: { baseUrl: string } }).value.baseUrl
+    for (const old of ['https://opencode.ai/zen/go', 'https://opencode.ai/zen/go/v1/']) expect(at(old, 'opencode-go')).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(at('https://opencode.ai/inference/openai/v1', 'opencode-go')).toBe('https://opencode.ai/inference/openai/v1')
+    expect(at('https://opencode.ai/zen/go', 'nexus')).toBe('https://opencode.ai/zen/go')
+  })
   test('refuses a model id with spaces or quotes', () => {
     expect(validateProvider({ model: 'a b' }, base.providers.flisk).ok).toBe(false)
     expect(validateProvider({ model: '"x"' }, base.providers.flisk).ok).toBe(false)
@@ -72,7 +78,7 @@ describe('defaultSettings', () => {
   test('launcher flags set the flisk provider only', () => {
     const s = defaultSettings({ baseUrl: 'http://127.0.0.1:9000', model: 'x-model' })
     expect(s.providers.flisk).toEqual({ baseUrl: 'http://127.0.0.1:9000', model: 'x-model' })
-    expect(s.providers['opencode-go'].baseUrl).toBe('https://opencode.ai/zen/go')
+    expect(s.providers['opencode-go'].baseUrl).toBe('https://opencode.ai/inference/go/openai/v1')
   })
 })
 
@@ -81,7 +87,7 @@ describe('settings file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
     expect(loadSettings(path, base)).toEqual(base)
-    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', autoUpdate: true, notify: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    const next = { active: 'opencode-go', attribution: true, prePrompt: null, defaultMode: 'ask', factoryAutoStart: true, factoryMode: 'auto', autoUpdate: true, notify: true, providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: 'big-model' } } }
     saveSettings(path, next)
     expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
@@ -90,7 +96,7 @@ describe('settings file', () => {
   test('one invalid provider entry is dropped; the other saved choices are kept', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
-    const saved = { active: 'opencode-go', providers: { 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' }, 'claude-local': { baseUrl: '', model: 'a-model-no-longer-listed' } } }
+    const saved = { active: 'opencode-go', providers: { 'opencode-go': { baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: 'big-model' }, 'claude-local': { baseUrl: '', model: 'a-model-no-longer-listed' } } }
     writeFileSync(path, JSON.stringify(saved))
     const got = loadSettings(path, base)
     expect(got.active).toBe('opencode-go')
@@ -264,7 +270,7 @@ describe('listModels', () => {
     expect(models).toEqual(['kimi-k3', 'glm-5p3'])
   })
   test('leaves out what cannot chat, keeps ids with @ or +, and reads the context from limit', async () => {
-    const f = (async () => Response.json({ data: [{ id: '@cf/meta/llama', type: 'chat', limit: { context: 131072 } }, { id: 'a+b' }, ...['image', 'video', 'speech', 'transcription', 'decision'].map((type) => ({ id: `x-${type}`, type }))] })) as unknown as typeof fetch
+    const f = (async () => Response.json({ data: [{ id: '@cf/meta/llama', type: 'chat', limit: { context: 131072 } }, { id: 'a+b' }, ...['image', 'video', 'speech', 'realtime', 'transcription', 'decision'].map((type) => ({ id: `x-${type}`, type }))] })) as unknown as typeof fetch
     expect(await listModels('https://x.example', 'k', f)).toEqual(['@cf/meta/llama', 'a+b'])
     expect(contextOf('https://x.example', '@cf/meta/llama')).toBe(131072)
     expect(validateProvider({ model: '@cf/meta/llama' }, { baseUrl: 'https://x.example', model: '' }).ok).toBe(true)

@@ -34,7 +34,8 @@ export const PRESETS: readonly ProviderPreset[] = [
   { id: 'flisk', label: FLISK_PROVIDER_LABEL, baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
   // Nexus routes Claude Code and other tools to Fireworks models; its key is a Fireworks API key (ADR-130).
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
-  { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
+  // Its chat completions address, which serves every Go model, also those that speak another API: opencode.ai/docs/console/harnesses.
+  { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: '', keyFile: 'opencode-key' },
   { id: 'chatgpt', label: 'ChatGPT plan', baseUrl: 'https://api.openai.com/v1', model: '', keyFile: 'chatgpt-key', plan: true },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
@@ -111,7 +112,9 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   const url = checkBaseUrl(presetOf(id)?.plan ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
-  return { ok: true, value: { baseUrl: url.value, model } }
+  // The Go address that Flisk Code saved up to 0.6.0. OpenCode's docs no longer name it.
+  const old = id === 'opencode-go' && /^https:\/\/opencode\.ai\/zen\/go(?:\/v1)?$/.test(url.value)
+  return { ok: true, value: { baseUrl: old ? presetOf(id)!.baseUrl : url.value, model } }
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
@@ -210,7 +213,7 @@ function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown 
   const id = String(m.id ?? '')
   if (!/^[\w./:@+-]{1,120}$/.test(id)) return false
   if (m.supports_chat === false) return false
-  if (typeof m.type === 'string' && /^(embed|rerank|image|video|audio|speech|transcri|moderation|decision)/i.test(m.type)) return false
+  if (typeof m.type === 'string' && /^(embed|rerank|image|video|audio|speech|realtime|transcri|moderation|decision)/i.test(m.type)) return false
   return !NON_CHAT_MODEL_RE.test(id)
 }
 

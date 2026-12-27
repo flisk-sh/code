@@ -10,9 +10,9 @@ export function writeSecret(path: string, text: string): void {
   renameSync(tmp, path)
 }
 
-/** A pasted key, or one a sign-in handed over. */
+/** A pasted key, or one a sign-in handed over: any printable text without spaces, since some providers use long tokens or `+/=:`. */
 export function saveKey(path: string, key: string): void {
-  if (!/^[\w.-]{8,200}$/.test(key)) throw new Error('invalid key format')
+  if (!/^(?!https?:)[\x21-\x7e]{8,4096}$/.test(key)) throw new Error('invalid key format')
   writeSecret(path, key)
 }
 

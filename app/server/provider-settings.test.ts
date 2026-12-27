@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_MODELS, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, tokenCeilings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, contextOf, DEFAULT_PRE_PROMPT, defaultSettings, listModels, loadSettings, prePromptOf, PRE_PROMPT_MAX, PRESETS, saveSettings, tokenCeilings, validateProvider, validateSettings } from './provider-settings'
 
 const COLUMN_LABEL: Record<string, string> = {
   flisk: 'Flisk inference',
@@ -262,6 +262,12 @@ describe('listModels', () => {
       )) as unknown as typeof fetch
     const models = await listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)
     expect(models).toEqual(['kimi-k3', 'glm-5p3'])
+  })
+  test('leaves out what cannot chat, keeps ids with @ or +, and reads the context from limit', async () => {
+    const f = (async () => Response.json({ data: [{ id: '@cf/meta/llama', type: 'chat', limit: { context: 131072 } }, { id: 'a+b' }, ...['image', 'video', 'speech', 'transcription', 'decision'].map((type) => ({ id: `x-${type}`, type }))] })) as unknown as typeof fetch
+    expect(await listModels('https://x.example', 'k', f)).toEqual(['@cf/meta/llama', 'a+b'])
+    expect(contextOf('https://x.example', '@cf/meta/llama')).toBe(131072)
+    expect(validateProvider({ model: '@cf/meta/llama' }, { baseUrl: 'https://x.example', model: '' }).ok).toBe(true)
   })
   test('a refusal carries the status, so the page can say why', async () => {
     const fakeFetch = (async () => new Response('{}', { status: 402 })) as unknown as typeof fetch

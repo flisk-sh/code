@@ -82,6 +82,8 @@ test('PUT key stores it without echoing; chat uses it and redacts it from output
   const r = await (await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).json()
   expect(sentAuth).toBe('Bearer fi-secret123456')
   expect(JSON.stringify(r)).not.toContain('fi-secret123456')
+  await call('/api/key', 'PUT', { key: 'Bearer "fi-secret123456"' })
+  expect(readFileSync(keyPath, 'utf8')).toBe('fi-secret123456')
 })
 test('a JSON body that is not an object is a 400 with a clear message, not a raw TypeError', async () => {
   const raw = (path: string, body: string) =>

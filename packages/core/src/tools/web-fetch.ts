@@ -57,11 +57,12 @@ export type WebFetchResult =
     }
   | { ok: false; reason: string; hops: Hop[] }
 
+// GitHub's API and others refuse a request that does not name its client.
 // The app's transport: connects to the pinned IP, with the URL's own name for Host, SNI and the certificate check.
 export const pinnedFetch: FetchFn = ({ url, ip }) =>
   new Promise((resolve, reject) => {
     const name = url.hostname.replace(/^\[|\]$/g, '')
-    const options = { host: ip, port: url.port || undefined, path: `${url.pathname}${url.search}`, servername: isIP(name) ? undefined : name, headers: { host: url.host, 'accept-encoding': 'identity' }, agent: false, signal: AbortSignal.timeout(20_000) }
+    const options = { host: ip, port: url.port || undefined, path: `${url.pathname}${url.search}`, servername: isIP(name) ? undefined : name, headers: { host: url.host, 'user-agent': 'flisk-code', 'accept-encoding': 'identity' }, agent: false, signal: AbortSignal.timeout(20_000) }
     const req = (url.protocol === 'https:' ? https : http)(options, (res) => {
       const status = res.statusCode ?? 0
       if (REDIRECT_STATUS.has(status)) res.destroy()

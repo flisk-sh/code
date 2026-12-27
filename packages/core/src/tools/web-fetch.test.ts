@@ -172,13 +172,13 @@ test('a body that throws mid-stream is reported, not thrown', async () => {
 })
 
 test('the app transport connects to the pinned IP and keeps the URL host name', async () => {
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (q) => new Response(`${q.headers.get('host')} ${new URL(q.url).search}`) })
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (q) => new Response(`${q.headers.get('host')} ${q.headers.get('user-agent')} ${new URL(q.url).search}`) })
   const url = new URL(`http://name.invalid:${server.port}/p?x=1`)
   const r = await pinnedFetch({ url, ip: '127.0.0.1' })
   let body = ''
   for await (const c of r.body!) body += Buffer.from(c).toString()
   server.stop(true)
-  expect([r.status, body]).toEqual([200, `${url.host} ?x=1`])
+  expect([r.status, body]).toEqual([200, `${url.host} flisk-code ?x=1`])
 })
 
 test('an HTML page comes back as its text, in parts, and raw returns the source', async () => {

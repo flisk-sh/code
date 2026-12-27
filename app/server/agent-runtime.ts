@@ -257,6 +257,8 @@ export class TaskAgent implements AgentSession {
   private waitingFrom = 0
   /** The step whose approval card expired, until the person's next message asks it again (ADR-167). */
   private unasked?: string
+  /** The model that was picked when a turn last failed. Another one now is the person's answer to that. */
+  private pickedThen?: string
   /** Steps whose approval card is open now, saved so that a restart can name them. */
   private asking: string[] = []
   private readonly cards = new Map<string, Card>()
@@ -487,6 +489,7 @@ export class TaskAgent implements AgentSession {
         const e = err as { code?: unknown; name?: string; hint?: unknown; kind?: unknown; status?: unknown }
         // With no key nothing ran, and the caller takes the message back. The cause stays in the row: the page's notice is gone after the next message.
         const hint = e.name === 'AgentError' && typeof e.hint === 'string' ? ` ${e.hint}` : e.name === 'InferenceError' ? ` ${explainInference(e)}` : ''
+        this.pickedThen = JSON.stringify(this.o.pinNow?.())
         if (e.code !== 'no-key') this.say({ role: 'assistant', content: `This turn failed. What is above is kept. Send a message to continue.${hint}` })
         throw err
       } finally {
@@ -745,15 +748,26 @@ export class TaskAgent implements AgentSession {
     }
   }
 
+  private repin(): void {
+    const from = JSON.stringify(this.startedWith)
+    this.startedWith = this.o.pinNow?.()
+    // One model's thinking means nothing to another, and some refuse the field.
+    if (from !== JSON.stringify(this.startedWith)) this.history = this.history.map(({ reasoning_content: _, ...m }) => m)
+    this.keep()
+  }
+
   private async runAsking(askAgain: string): Promise<boolean> {
     // A full disk fails commands and saves with no visible reason (ADR-162): do not start, and say so.
     const free = (this.o.freeBytes ?? freeBytes)(this.o.dataDir)
     if (free !== undefined && free < MIN_FREE_BYTES) throw new AgentError(`The disk is almost full (${Math.floor(free / 1048576)} MB free), so this turn did not start. Free some space, then send your message again.`)
     await this.restoreFolder()
+    // Another model was picked after the last turn failed: that is the answer to it, whatever the failure was.
+    if (this.pickedThen && this.o.pinNow && this.pickedThen !== JSON.stringify(this.o.pinNow())) this.repin()
     const stuck = this.problem() ?? this.o.blocked?.(this.startedWith)
     if (stuck) throw new AgentError(stuck)
     // Pinned at the first turn. A model that refused for its limit is left for the picked one, or every resend meets it again.
-    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(this task moves to it|hit your .*limit)/s.test(m.content)))) { this.startedWith = this.o.pinNow(); this.keep() }
+    if (this.o.pinNow && (!this.startedWith || this.messages.slice(-3).some((m) => m.role === 'assistant' && /^This turn failed.*(this task moves to it|hit your .*limit)/s.test(m.content)))) this.repin()
+    this.pickedThen = undefined
     const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external, askAgain)
     const snapshot = [...this.history]
@@ -846,6 +860,8 @@ export class TaskAgent implements AgentSession {
     this.stopped = result.stopReason === 'done' ? undefined : result.stopReason
     if (result.stopReason === 'done') return true
     const note = { role: 'assistant' as const, content: this.meter.stopped ? this.meter.stopNote() : STOP_NOTES[result.stopReason] }
+    // These two notes say to pick another model.
+    if (result.stopReason === 'filtered' || result.stopReason === 'repeat') this.pickedThen = JSON.stringify(this.o.pinNow?.())
     this.history.push(note)
     this.say(note)
     return false

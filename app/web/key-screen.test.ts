@@ -68,17 +68,17 @@ describe('validateKey', () => {
   test('rejects too-short, illegal-character and too-long keys as malformed', () => {
     expect(validateKey('short')).toEqual({ ok: false, code: 'malformed' })
     expect(validateKey('has space in it')).toEqual({ ok: false, code: 'malformed' })
-    expect(validateKey('bad/slash/characters')).toEqual({ ok: false, code: 'malformed' })
-    expect(validateKey('a'.repeat(201))).toEqual({ ok: false, code: 'malformed' })
+    expect(validateKey('https://not-a-key.example')).toEqual({ ok: false, code: 'malformed' })
+    expect(validateKey('a'.repeat(4097))).toEqual({ ok: false, code: 'malformed' })
   })
 
   test('accepts a well-formed key and returns it trimmed', () => {
     expect(validateKey('  sk-abc_def.12345  \n')).toEqual({ ok: true, key: 'sk-abc_def.12345' })
   })
 
-  test('accepts the boundary lengths 8 and 200', () => {
+  test('accepts the boundary lengths 8 and 4096', () => {
     expect(validateKey('a'.repeat(8)).ok).toBe(true)
-    expect(validateKey('a'.repeat(200)).ok).toBe(true)
+    expect(validateKey('a'.repeat(4096)).ok).toBe(true)
   })
 
   test('failure results never contain any part of the input', () => {

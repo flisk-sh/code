@@ -107,7 +107,7 @@ export interface LaunchEnv {
   env?: { FLISK_INFERENCE_URL?: string | undefined; FLISK_KEY_FILE?: string | undefined }
 }
 
-const MODEL_RE = /^[A-Za-z0-9._:/-]{1,100}$/
+const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,100}$/
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /**

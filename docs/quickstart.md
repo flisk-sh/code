@@ -60,7 +60,7 @@ chmod 600 ~/.flisk-code/openrouter-key
 bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key
 ```
 
-Key rules: 8 to 200 characters from letters, digits, `_`, `.` and `-`. Anything else is refused as an invalid key.
+Key rules: 8 to 4,096 printable characters without spaces. A `Bearer ` in front and quotes around it are taken off. Anything else is refused as an invalid key.
 
 **There is no environment variable.** `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report text of `scripts/m0-gates.mjs`.
 

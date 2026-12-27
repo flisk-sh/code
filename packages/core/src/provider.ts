@@ -43,6 +43,13 @@ export function apiUrl(baseUrl: string, path: string): string {
   return `${base.endsWith('/v1') ? base : `${base}/v1`}/${path.replace(/^\/+/, '')}`
 }
 
+// OpenCode Go refuses a request without a session id (400 MissingSessionID) and asks each client to name itself:
+// https://opencode.ai/docs/go/. No other provider is sent either.
+const NO_TASK: string = crypto.randomUUID()
+function clientHeaders(url: string, session = NO_TASK): Record<string, string> {
+  return URL.parse(url)?.hostname === 'opencode.ai' ? { 'user-agent': 'flisk-code', 'x-opencode-session': session } : {}
+}
+
 export const MAX_TOKENS_CAP = 8192
 export const DEFAULT_MAX_TOKENS = 1024
 export const DEFAULT_TIMEOUT_MS = 60_000
@@ -55,7 +62,7 @@ const RATE_LIMIT_BACKOFF_MS = 1000
 export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol' | 'upstream'
 
 /** What exactly was wrong, when the status or a known error code says it. */
-export type InferenceReason = 'credit' | 'size' | 'context' | 'model' | 'key' | 'timeout' | 'empty' | 'filtered' | 'plan' | 'plan-off' | 'signin'
+export type InferenceReason = 'credit' | 'size' | 'context' | 'model' | 'key' | 'timeout' | 'empty' | 'filtered' | 'plan' | 'plan-off' | 'signin' | 'free'
 
 // Messages never include the key or the response body (a body may echo the key).
 export class InferenceError extends Error {
@@ -78,6 +85,7 @@ const CODES: Record<string, InferenceReason> = {
   model_not_found: 'model', model_not_available: 'model', invalid_model: 'model', model_decommissioned: 'model',
   request_too_large: 'size', payload_too_large: 'size',
   invalid_api_key: 'key', api_key_revoked: 'key',
+  FreeUsageLimitError: 'free', // OpenCode's free models
   // A ChatGPT plan (ADR-182).
   subscription_sharing_usage_limit_exceeded: 'plan', subscription_sharing_user_not_eligible: 'plan-off', subscription_sharing_invalid_user: 'signin',
 }
@@ -91,6 +99,8 @@ export interface ChatOpts {
   baseUrl: string; key: string; model: string; messages: Msg[]; tools?: ToolSpec[]
   maxTokens?: number; timeoutMs?: number; attempts?: number
   fetch?: typeof fetch
+  /** The task this request belongs to. Sent to OpenCode only. */
+  session?: string
   /** Aborts the request (and any retry wait): the Stop button. */
   signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
@@ -110,6 +120,7 @@ export function explainInference(e: { kind?: unknown; status?: unknown; reason?:
     case 'key': return `The model provider rejected the API key${s}. Check the key in Settings.`
     case 'timeout': return 'The model did not finish its answer in time. The request was not sent again, because the provider may already have charged for it.'
     case 'empty': return 'The model sent an empty reply. Send again, or pick another model.'
+    case 'free': return `The free use of this model is used up for now${s}. Pick a model without “free” in its name, or another provider: this task moves to it. With an OpenCode Go subscription, set the OpenCode Go base URL in Settings to https://opencode.ai/zen/go.`
     case 'plan': return 'Your ChatGPT plan has no usage left for Flisk Code right now. See or change its limit at https://chatgpt.com/settings/usage, or pick another model: this task moves to it.'
     case 'plan-off': return 'OpenAI does not let this ChatGPT account use its plan here: it needs Plus or Pro, and a region and workspace that allow it. Pick another model: this task moves to it.'
     case 'signin': return 'Your ChatGPT sign-in has ended. Open Settings, Providers, ChatGPT plan, and press Continue with ChatGPT, or pick another model: this task moves to it.'
@@ -135,8 +146,8 @@ async function statusError(res: Response): Promise<InferenceError> {
   const msg = `inference ${status}`
   const reason = codeIn(await res.json().catch(() => undefined)) ?? STATUS_REASON[status]
   if (status === 401 || status === 403) return new InferenceError('auth', msg, status, reason)
-  // No credit, or a plan that is used up, is not a rate limit: waiting does not help.
-  if (status === 429 && reason !== 'credit' && reason !== 'plan') return new InferenceError('rate-limit', msg, status)
+  // No credit, or a plan or free allowance that is used up, is not a rate limit: waiting does not help.
+  if (status === 429 && !['credit', 'plan', 'free'].includes(reason ?? '')) return new InferenceError('rate-limit', msg, status)
   if (status >= 500) return new InferenceError('server', msg, status)
   return new InferenceError('client', msg, status, reason)
 }
@@ -190,7 +201,7 @@ export async function send(o: ChatOpts, body: unknown, path = 'chat/completions'
     try {
       const res = await f(apiUrl(o.baseUrl, path), {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}` },
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}`, ...clientHeaders(o.baseUrl, o.session) },
         body: JSON.stringify(body),
         redirect: 'error', // a redirect could resend the bearer key to another host
         signal: ctl.signal,

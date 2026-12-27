@@ -14,6 +14,15 @@ const decode = (s: string): string =>
 export const isHtml = (contentType: string | null | undefined, body: string): boolean =>
   /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '') || (!contentType && /^\s*<(?:!doctype html|html)\b/i.test(body.slice(0, 500)))
 
+function imageAlt(attributes: string): string {
+  // Match consecutive attributes so a quoted value is consumed before looking for the next name.
+  const attr = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/gy
+  for (const [, name, double, single, bare] of attributes.matchAll(attr)) {
+    if (name.toLowerCase() === 'alt') return decode(double ?? single ?? bare ?? '').trim().replace(/\s+/g, ' ')
+  }
+  return ''
+}
+
 export function htmlText(html: string): string {
   const lower = html.toLowerCase()
   let out = ''
@@ -51,8 +60,7 @@ export function htmlText(html: string): string {
         links.push(/^(?:https?:|\/|\.)/i.test(to) ? to : '')
       }
     } else if (name === 'img' && !slash) {
-      const alt = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(html.slice(open, Math.min(close, open + 2000)))
-      const text = decode(alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? '').trim().replace(/\s+/g, ' ')
+      const text = imageAlt(html.slice(open + tag[0].length, Math.min(close, open + 2000)))
       if (text) out += `[image: ${text}]`
     } else if (/^h[1-6]$/.test(name)) out += slash ? '\n' : `\n\n${'#'.repeat(Number(name[1]))} `
     else if (name === 'li') out += slash ? '' : '\n- '

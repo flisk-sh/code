@@ -201,6 +201,19 @@ test('HTML images retain nonempty alt text and omit the source', () => {
   expect(htmlText('a<img alt=""><img alt="  "><img src="logo.png"><img data-alt="unused">b')).toBe('ab')
 })
 
+test('alt inside a quoted title is not an image description', () => {
+  expect(htmlText('<img title="Use alt=wrong here">')).toBe('')
+})
+
+test('a real alt after a quoted title supplies the image description', () => {
+  expect(htmlText('<img title="Use alt=wrong here" alt="Correct">')).toBe('[image: Correct]')
+  expect(htmlText(`<img title='Use alt="wrong" here' loading=lazy ALT = 'A &amp; B'>`)).toBe('[image: A & B]')
+})
+
+test('image descriptions stay within the attribute scan limit', () => {
+  expect(htmlText(`<img title="${'x'.repeat(2000)}" alt="too late">`)).toBe('')
+})
+
 test('details separate the summary, contents and surrounding text', () => {
   expect(htmlText('Before<details><summary>More</summary>text</details>After')).toBe('Before\n\nMore\ntext\nAfter')
 })

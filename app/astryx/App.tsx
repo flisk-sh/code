@@ -1787,6 +1787,16 @@ function ProfilePanel({ status, setStatus, onChanged }) {
           <Switch label="Update itself" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
+      {status?.notify !== undefined && <Card variant="muted" padding={3}>
+        <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
+          <VStack gap={1}>
+            <Text type="label" weight="semibold">Notifications</Text>
+            <Text type="supporting" color="secondary">Your Mac tells you when a task or a Factory run waits for you, stops or finishes. A turn under a minute ends quietly.</Text>
+            {failNote('notify')}
+          </VStack>
+          <Switch label="Notifications" isLabelHidden value={status.notify} onChange={(v) => change('notify', v, status.notify)} />
+        </HStack>
+      </Card>}
       <Card variant="muted" padding={3}>
         <VStack gap={2}>
           {Object.entries(CEILINGS).map(([key, { label, about, unit }]) => (

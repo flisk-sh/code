@@ -20,6 +20,11 @@ was listed as "idle", like a task that finished, so the step was lost without an
 3. **The next message asks again.** The turn gets a note that the step was not run and should be asked again unless the
    message says otherwise. The note is sent once. A turn that throws keeps the step for the retry.
 4. **Expired cards stay dead.** Nothing approves an expired card (it still answers 410). The answer is a message.
+5. Amended 2026-12-27 (issues 208, 220). **The Mac says so.** A notification with the task's title is sent when a card has waited 20 seconds,
+   and when a turn of a minute or more ends: goal done, needs you, stopped and why, or finished. Someone who is looking at the
+   task answers sooner, so they are not disturbed. A turn the person stopped says nothing, and Factory's own tasks are left to Factory, which
+   already told about its runs. One switch in Settings turns all of it off. The same `osascript` as before sends it, so nothing is added to the app;
+   other systems get none.
 
 ## Consequences
 

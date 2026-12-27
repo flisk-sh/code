@@ -261,6 +261,7 @@ export function start(port = 0, deps: Deps = {}) {
       return (turn) => claude().run(model, turn)
     },
   })
+  const tell = deps.keepThreads ? (text: string) => { if (settings.notify !== false) notify(text) } : undefined
   const agent = createAgentRoutes({
     schedule: (text) => { const l = parseLoop(`/loop ${text}`, Date.now()); if (l && !('refused' in l)) routines.ensure(l.prompt, l.schedule) },
     // /loop <interval> <task> makes a routine on the Scheduled page; the model is told, and does the task once.
@@ -290,6 +291,7 @@ export function start(port = 0, deps: Deps = {}) {
     pullRequests: createPullRequests({ repo: deps.projectRoot ?? process.cwd(), gh: deps.gh }).for,
     // Claude on this computer answers through its own program: no tools, no session.
     enhance: async (text) => (settings.unconfirmed ? Promise.reject(new AgentError(PICK_AGAIN)) : settings.active === 'claude-local' ? cleanEnhanced(await claude().enhance(text, ENHANCER_SYSTEM)) : enhancePrompt(chatFn, text)),
+    notify: tell && { tell },
     log: (line) => {
       const clean = savedKeys().reduce((out, k) => redact(out, k), line)
       console.error(clean)
@@ -326,7 +328,7 @@ export function start(port = 0, deps: Deps = {}) {
     projectRoot: deps.projectRoot ?? process.cwd(),
     exec,
     approve: approval,
-    notify: deps.keepThreads ? notify : undefined,
+    notify: tell,
     env: process.env,
     autoStart: () => settings.factoryAutoStart !== false,
     defaultMode: () => (settings.factoryMode === 'co' ? 'co' : 'auto'),
@@ -440,7 +442,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { try { return presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), ...(process.platform === 'darwin' ? { notify: settings.notify !== false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -499,7 +501,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ update: action === 'check' ? await appUpdate.check() : appUpdate.install() })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; prePrompt?: unknown; defaultMode?: unknown; factoryAutoStart?: unknown; factoryMode?: unknown; autoUpdate?: unknown; notify?: unknown; tokenWarn?: unknown; tokenStop?: unknown; historyTokens?: unknown; allowEnv?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)

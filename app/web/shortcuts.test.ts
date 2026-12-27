@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ACTIONS, buildKeymap, canonicalCombo, combosFor, DEFAULT_BINDINGS, eventCombo, findConflicts, KEYMAP, parseCombo, resolve, ShortcutError } from './shortcuts.js'
-import { escAction, overlayOpen, wireZoom, FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
+import { composing, escAction, shortcutKey, overlayOpen, wireZoom, FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
 
 const ev = (key: string, extra: Record<string, boolean> = {}) => ({
   key,
@@ -476,6 +476,22 @@ describe('escAction', () => {
     expect(escAction(esc({ isContentEditable: true }), on)).toBeNull()
     expect(escAction(esc(), { ...on, menuOpen: true })).toBeNull()
     expect(escAction(esc(), { ...on, canStop: false })).toBeNull()
+  })
+})
+
+describe('keys from other alphabets and input methods', () => {
+  test('a letter of another alphabet counts as the Latin one on its key; Latin layouts keep theirs', () => {
+    expect(shortcutKey({ key: 'т', code: 'KeyN' })).toBe('n')
+    expect(shortcutKey({ key: 'В', code: 'KeyD' })).toBe('d')
+    expect(shortcutKey({ key: 'N', code: 'KeyN' })).toBe('n')
+    expect(shortcutKey({ key: 'n', code: 'KeyL' })).toBe('n') // Dvorak
+    expect(shortcutKey({ key: 'Escape', code: 'Escape' })).toBe('escape')
+    expect(shortcutKey({ key: 'х', code: 'BracketLeft' })).toBe('х')
+  })
+  test('an Enter that picks a word is not a submit, also as Safari sends it', () => {
+    expect(composing({ nativeEvent: { isComposing: true } })).toBe(true)
+    expect(composing({ nativeEvent: { isComposing: false }, keyCode: 229 })).toBe(true)
+    expect(composing({ nativeEvent: { isComposing: false }, keyCode: 13 })).toBe(false)
   })
 })
 

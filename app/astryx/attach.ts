@@ -148,6 +148,15 @@ export function draftsToStore(drafts: Drafts): StoredDrafts {
   return Object.fromEntries(Object.entries(drafts).map(([k, d]) => [serverKey(k), { text: d.text, files: d.files.length || d.lost || 0 }]))
 }
 
+/** The slots whose saved draft is out of date. A slot that is gone is saved as empty. */
+export function draftChanges(now: StoredDrafts, known: StoredDrafts): [string, { text: string; files: number }][] {
+  const none = { text: '', files: 0 }
+  return [...new Set([...Object.keys(now), ...Object.keys(known)])].flatMap((id): [string, { text: string; files: number }][] => {
+    const next = now[id] ?? none, was = known[id] ?? none
+    return next.text === was.text && next.files === was.files ? [] : [[id, next]]
+  })
+}
+
 /** Puts stored drafts under the slots that are still empty. Whatever was typed before they arrived stays. */
 export function withStored(drafts: Drafts, stored: StoredDrafts): Drafts {
   const next = { ...drafts }

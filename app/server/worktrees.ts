@@ -153,7 +153,8 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
       return { path: realpathSync(path), branch, base: from, ...(await said(`Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.`)) }
     }
   }
-  throw Object.assign(new Error(r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
+  // git says only "invalid reference: HEAD" for a repository nobody has committed to.
+  throw Object.assign(new Error(/invalid reference: HEAD$/m.test(r.reason) ? 'this repository has no commits yet' : r.reason), { branch: await git(repo, 'branch', '--show-current').then((h) => (h.ok ? h.stdout.trim() : '')) })
 }
 
 /** Brings back the folder of a worktree that is gone, on its own branch (ADR-160). Null: it is back. Else why not:

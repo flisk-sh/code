@@ -11,6 +11,7 @@ import { DEMO, openApprovals } from './agent'
 import { LOGOS } from './logos'
 import { buildRows, companyOf, searchRows } from './models'
 import { call } from '../web/api.js'
+import { composing } from '../web/keyboard-wire.js'
 
 const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
@@ -35,6 +36,8 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   const [catalog, setCatalog] = useState(null)
   // Each keyed provider's own model list (OpenCode Go, Nexus), by provider id.
   const [providerModels, setProviderModels] = useState({})
+  // The providers asked for their list since the picker was opened.
+  const asked = useRef(new Set())
   const [rail, setRail] = useState('all')
   const search = useRef(null)
   // The composer's /model command opens this picker.
@@ -59,9 +62,11 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   // A provider with a saved key lists its models from its own /v1/models; Flisk's list comes from the catalog.
   const keyed = providers.filter((p) => p.hasKey && !p.agent && p.id !== 'flisk')
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) { asked.current.clear(); return }
     for (const p of keyed) {
-      if (providerModels[p.id] !== undefined) continue
+      // A list that did not load is asked for again the next time the picker opens.
+      if (providerModels[p.id]?.length || asked.current.has(p.id)) continue
+      asked.current.add(p.id)
       const save = (models) => setProviderModels((m) => ({ ...m, [p.id]: models }))
       call(keyFetch, `/api/models?provider=${encodeURIComponent(p.id)}`).then((r) => save(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => save([]))
     }
@@ -88,7 +93,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   const say = (body, type) => toast({ body, type, uniqueID: 'model' })
   const select = async (r) => {
     const p = providers.find((x) => x.id === r.provider)
-    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { model: r.model } } }) })
+    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { model: r.model } } }) }).catch(() => null)
     if (!res?.ok) { console.error('model switch failed', res); say(res?.body?.error ? `Could not switch model: ${res.body.error}` : `Could not switch model (${res?.status ?? 'network'}). Try again.`, 'error'); return }
     loadStatus()
     onChanged()
@@ -122,7 +127,8 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
     await select(r)
   }
 
-  const notice = catalog === null ? 'Loading models…' : !catalog.length ? 'Could not load the model list.' : keyed.some((p) => providerModels[p.id] === undefined) ? 'Loading models…' : ''
+  const missing = keyed.filter((p) => providerModels[p.id]?.length === 0).map((p) => p.label)
+  const notice = catalog === null || keyed.some((p) => providerModels[p.id] === undefined) ? 'Loading models…' : missing.length ? `Could not load the models of ${missing.join(' and ')}. Settings says why.` : !catalog.length ? 'Could not load the model list.' : ''
   const rails = [...new Map(rows.map((r) => [r.provider, r])).values()]
   const palette = (
     <CommandPalette
@@ -155,7 +161,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
   // The palette highlights nothing after typing, so Enter would do nothing: it takes the first match.
   const takeFirst = (e) => {
     const box = search.current
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.target !== box || !box.value.trim() || box.getAttribute('aria-activedescendant')) return
+    if (e.key !== 'Enter' || composing(e) || e.target !== box || !box.value.trim() || box.getAttribute('aria-activedescendant')) return
     e.preventDefault()
     e.currentTarget.querySelector('[role="option"]')?.click()
   }

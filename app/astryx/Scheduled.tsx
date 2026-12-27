@@ -84,32 +84,38 @@ const EVERY = [
   { value: 'week', label: 'Every week' },
 ]
 
-// Makes a routine from `draft` ({ name, prompt }). A converted task arrives with both filled in.
+// Makes a routine from `draft` ({ name, prompt }). A converted task arrives with both filled in. A saved routine (it has an
+// `id`) is edited in the same form.
 export function ScheduleDialog({ draft, onClose, onSave }) {
   const [form, setForm] = useState({ name: '', prompt: '', ...scheduleFields(undefined) })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const editing = !!draft?.id
+  const blank = () => setForm({ name: '', prompt: '', ...scheduleFields(undefined) })
+  // What was typed over a saved routine never turns up in the next new one.
+  const close = () => { if (editing) blank(); onClose() }
   useEffect(() => {
     // New routine opens with what was typed before Escape or the X closed it. Cancel and Create start over.
-    if (draft && (draft.name || draft.prompt)) setForm({ name: draft.name ?? '', prompt: draft.prompt ?? '', ...scheduleFields(undefined) })
+    if (draft && (draft.name || draft.prompt)) setForm({ name: draft.name ?? '', prompt: draft.prompt ?? '', ...scheduleFields(draft.schedule) })
     setError('')
   }, [draft])
   const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setError('') }
   const badName = nameProblem(form.name)
   const schedule = buildSchedule(form)
   const ready = form.prompt.trim() !== '' && schedule !== null && !badName && !busy
-  const blank = () => setForm({ name: '', prompt: '', ...scheduleFields(undefined) })
   const save = async () => {
     if (!ready) return
     setBusy(true)
-    const failed = await onSave({ name: form.name.trim() || undefined, prompt: form.prompt.trim(), schedule })
+    // The server counts the next run from now when it gets a schedule, so an unchanged one is left out.
+    const same = editing && JSON.stringify(schedule) === JSON.stringify(buildSchedule(scheduleFields(draft.schedule)))
+    const failed = await onSave({ name: form.name.trim() || (editing ? form.prompt.trim().slice(0, 60) : undefined), prompt: form.prompt.trim(), ...(same ? {} : { schedule }) })
     setBusy(false)
     if (failed) setError(failed)
     else { blank(); onClose() }
   }
   return (
-    <Dialog isOpen={draft !== null} onOpenChange={onClose} purpose="form" width={520}>
-      <DialogHeader title="Make a scheduled routine" onOpenChange={onClose} hasDivider />
+    <Dialog isOpen={draft !== null} onOpenChange={close} purpose="form" width={520}>
+      <DialogHeader title={editing ? 'Edit routine' : 'Make a scheduled routine'} onOpenChange={close} hasDivider />
       <VStack gap={3} className="fl-dialog-body">
         <TextInput label="Name" value={form.name} onChange={(name) => set({ name })} placeholder="Short name for the list" isOptional status={badName ? { type: 'error', message: badName } : undefined} />
         <TextArea label="Prompt" description="This is sent as a new task every time the routine runs." rows={4} value={form.prompt} onChange={(prompt) => set({ prompt })} />
@@ -117,10 +123,10 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
           <Selector label="Repeat" value={form.every} onChange={(every) => set({ every, time: every === 'minutes' ? '5' : every === 'hour' ? '0' : '09:00' })} options={EVERY} width={200} />
           {form.every === 'week' && <Selector label="Day" value={form.weekday} onChange={(weekday) => set({ weekday })} options={WEEKDAYS} width={160} />}
           <TextInput
-            label={form.every === 'minutes' ? 'Minutes between runs (5 to 59)' : form.every === 'hour' ? 'Minutes past the hour (0 to 59)' : 'Time (24 hours, like 09:30)'}
+            label={form.every === 'minutes' ? 'Minutes between runs (5 to 720)' : form.every === 'hour' ? 'Minutes past the hour (0 to 59)' : 'Time (24 hours, like 09:30)'}
             value={form.time}
             onChange={(time) => set({ time })}
-            status={schedule === null ? { type: 'error', message: form.every === 'minutes' ? 'Enter a number from 5 to 59.' : form.every === 'hour' ? 'Enter a number from 0 to 59.' : 'Enter a time like 09:30.' } : undefined}
+            status={schedule === null ? { type: 'error', message: form.every === 'minutes' ? 'Enter a number from 5 to 720.' : form.every === 'hour' ? 'Enter a number from 0 to 59.' : 'Enter a time like 09:30.' } : undefined}
             width={form.every === 'hour' || form.every === 'minutes' ? 240 : 190}
           />
         </HStack>
@@ -128,14 +134,14 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
         {error && <Text color="error">{error}</Text>}
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={() => { blank(); onClose() }} />
-          <Button label="Create routine" variant="primary" isDisabled={!ready} onClick={save} />
+          <Button label={editing ? 'Save' : 'Create routine'} variant="primary" isDisabled={!ready} onClick={save} />
         </HStack>
       </VStack>
     </Dialog>
   )
 }
 
-function RoutineCard({ r, now, onOpen, onRun, onToggle, onDelete }) {
+function RoutineCard({ r, now, onOpen, onRun, onToggle, onEdit, onDelete }) {
   return (
     <Card padding={3}>
       <VStack gap={2} hAlign="stretch">
@@ -154,6 +160,7 @@ function RoutineCard({ r, now, onOpen, onRun, onToggle, onDelete }) {
         <HStack gap={2} hAlign="end">
           {onOpen && <Button label={r.waiting ? 'Open the waiting task' : 'Open last task'} size="sm" variant={r.waiting ? 'primary' : 'ghost'} onClick={onOpen} />}
           <Button label="Run now" size="sm" variant="secondary" isDisabled={r.running || r.active} onClick={() => onRun(r)} />
+          <Button label="Edit" size="sm" variant="ghost" onClick={() => onEdit(r)} />
           <Button label="Delete" size="sm" variant="ghost" onClick={() => onDelete(r)} />
         </HStack>
       </VStack>
@@ -161,7 +168,7 @@ function RoutineCard({ r, now, onOpen, onRun, onToggle, onDelete }) {
   )
 }
 
-export function ScheduledPage({ status, routines, babysit, tasks = [], onOpen, onNew, onDelete }) {
+export function ScheduledPage({ status, routines, babysit, tasks = [], onOpen, onNew, onEdit, onDelete }) {
   const toast = useToast()
   const [, tick] = useState(0)
   // Labels such as "Next run in 5m" move on without a request.
@@ -201,6 +208,7 @@ export function ScheduledPage({ status, routines, babysit, tasks = [], onOpen, o
           onOpen={r.lastTask && tasks.some((t) => String(t.id) === r.lastTask) ? () => onOpen(r.lastTask) : undefined}
           onRun={async (x) => say(await routines.run(x.id), 'Started. The task shows up in your list.')}
           onToggle={async (x, enabled) => say(await routines.update(x.id, { enabled }), enabled ? 'Routine turned on.' : 'Routine paused.')}
+          onEdit={onEdit}
           onDelete={onDelete}
         />
       ))}

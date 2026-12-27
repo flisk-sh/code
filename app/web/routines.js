@@ -160,7 +160,7 @@ export const nameProblem = (name) => (String(name).trim().length > MAX_NAME_CHAR
 // for hourly it is the minute only.
 export function buildSchedule({ every, weekday = '1', time = '' }) {
   const text = String(time).trim()
-  if (every === 'minutes') return /^\d{1,2}$/.test(text) && Number(text) >= 5 && Number(text) < 60 ? { every, interval: Number(text) } : null
+  if (every === 'minutes') return /^\d{1,3}$/.test(text) && Number(text) >= 5 && Number(text) <= 720 ? { every, interval: Number(text) } : null
   if (every === 'hour') return /^\d{1,2}$/.test(text) && Number(text) < 60 ? { every, minute: Number(text) } : null
   const m = /^(\d{1,2}):(\d{2})$/.exec(text)
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null

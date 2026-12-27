@@ -308,6 +308,9 @@ describe('routine labels and form', () => {
     expect(buildSchedule({ every: 'minutes', time: '10' })).toEqual({ every: 'minutes', interval: 10 })
     expect(buildSchedule({ every: 'minutes', time: '3' })).toBeNull()
     expect(scheduleFields({ every: 'minutes', interval: 10 }).time).toBe('10')
+    // What /loop 2h and /loop 12h made can be opened in the form and saved again.
+    for (const interval of [120, 720]) expect(buildSchedule(scheduleFields({ every: 'minutes', interval }))).toEqual({ every: 'minutes', interval })
+    expect(buildSchedule({ every: 'minutes', time: '721' })).toBeNull()
     expect(describeSchedule({ every: 'day', hour: 9, minute: 0 })).toBe('Every day at 09:00')
     expect(describeSchedule({ every: 'week', weekday: 1, hour: 17, minute: 30 })).toBe('Every Monday at 17:30')
   })

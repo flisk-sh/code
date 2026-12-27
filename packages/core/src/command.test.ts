@@ -268,5 +268,7 @@ test('a project adds commands to the list, and a tangled or huge line asks or en
   expect(whyAsk('Bash', { command: '$('.repeat(50_000) })).toContain('too deep')
   for (const s of ['find . -exec ', 'echo <<A\n', "'", '"$x ', '/', 'rm -rf ']) whyAsk('Bash', { command: `rm -r ${s.repeat(100_000 / s.length)}x` })
   whyAsk('Bash', { command: 'find . -exec '.repeat(7000) })
+  whyAsk('Bash', { command: `bash -${'c'.repeat(99_000)}1` })
+  whyAsk('Bash', { command: `rm -r ${`${'/'.repeat(4000)}x `.repeat(24)}` })
   expect(performance.now() - start).toBeLessThan(2000)
 })

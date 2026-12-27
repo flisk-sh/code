@@ -102,7 +102,8 @@ function commandsOf(line: string): Command[] {
 /** A folder that a build makes again, or one inside the system's temporary folder. */
 function throwaway(path: string): boolean {
   if (path.length > 4096) return false
-  const parts = path.replace(/(?:\/\*?)+$/, '').split('/')
+  const parts = path.split('/')
+  while (parts.length > 1 && /^\*?$/.test(parts.at(-1)!)) parts.pop()
   if (parts.includes('..')) return false
   if (/^(?:\/private)?\/(?:var\/)?tmp\/[\w.-]/.test(path)) return true
   return BUILD.has(parts.at(-1)!) || (!/^[/~$]/.test(path) && parts.some((p) => BUILD.has(p)))
@@ -147,7 +148,7 @@ function check(words: string[], depth: number, own: string[][], more = false): s
   }
   if (name === 'eval') return line(args.join(' '), depth + 1, own)
   if (SHELL.test(name)) {
-    const code = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a))
+    const code = args.findIndex((a) => /^-[a-z]+$/.test(a) && a.includes('c'))
     return code < 0 ? null : line(args.slice(code + 1).find((a) => !a.startsWith('-')) ?? '', depth + 1, own)
   }
 

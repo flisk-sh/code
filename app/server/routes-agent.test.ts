@@ -1938,6 +1938,25 @@ test('a task whose approval card expired is "waiting for you" and says what was 
   expect(mcpLine({ id: 't', goal: { text: 'x' }, waiting: true, asked: 'Bash: git push origin main' })).toContain('waiting for you: an approval card expired, not run: Bash: git push origin main')
 })
 
+test('a task that ended on a question needs the person until they answer (ADR-168)', async () => {
+  const { call, sessions } = setup({ runTurn: async () => {} })
+  const outcome = async (id = 'task-1') => ((await (await call(`/api/tasks/${id}`)).json()) as any).outcome
+  const ask = 'Two ways.\nGOAL: done - looked\n```ask\n{"questions":[{"q":"Which one?","options":["A","B"]}]}\n```'
+  await call('/api/tasks', 'POST', { goal: goalBody })
+  const s = sessions.get('task-1')!
+  s.meta = () => ({ archived: false, outcome: { state: 'done', note: 'looked' } })
+  expect(await outcome()).toEqual({ state: 'done', note: 'looked' })
+  s.append({ role: 'assistant', content: ask })
+  s.append({ role: 'tool', content: 'a notice after it' })
+  expect(await outcome()).toEqual({ state: 'needs owner', note: 'Which one?' })
+  await call('/api/tasks/task-1/messages', 'POST', { content: 'A' })
+  expect(await outcome()).toEqual({ state: 'done', note: 'looked' })
+  // Factory answers for its own tasks.
+  await call('/api/tasks', 'POST', { goal: { ...goalBody, text: '[factory:r1] plan' } })
+  sessions.get('task-2')!.append({ role: 'assistant', content: ask })
+  expect(await outcome('task-2')).toBeUndefined()
+})
+
 describe('notifications (ADR-167)', () => {
   // One turn of `ms`, with notifications after a card has waited `card` and a turn has run `turn`.
   const turn = async (o: { card?: number; turn?: number; ms?: number; text?: string; during?: (s: any) => void }) => {
@@ -1963,6 +1982,7 @@ describe('notifications (ADR-167)', () => {
     expect(await turn({})).toEqual(['Fix the parser: finished'])
     expect(await turn({ during: says('GOAL: done - merged') })).toEqual(['Fix the parser: goal done, merged'])
     expect(await turn({ during: says('GOAL: needs owner - pick a name') })).toEqual(['Fix the parser: needs you, pick a name'])
+    expect(await turn({ during: says('```ask\n{"questions":[{"q":"Which one?","options":["A","B"]}]}\n```') })).toEqual(['Fix the parser: needs you, Which one?'])
     expect(await turn({ during: (s) => { s.expiredAsk = () => 'Bash: git push' } })).toEqual(['Fix the parser: waits for your approval'])
     expect(await turn({ during: () => { throw new Error('boom') } })).toEqual(['Fix the parser: stopped, turn failed'])
   })

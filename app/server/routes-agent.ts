@@ -4,6 +4,7 @@
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
 import { goalLine } from '../../packages/core/src/goal-line'
 import type { Outcome } from './threads'
+import { parseAsk } from '../astryx/factory-steps'
 import { taskGit } from '../../packages/core/src/task-git'
 import { randomUUID } from 'node:crypto'
 import { readState } from '../../packages/core/src/journal'
@@ -246,11 +247,20 @@ function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
 
+// The question an idle chat task ended on (ADR-168): it waits for the person, whatever its GOAL line says. A Factory task has its own card.
+function questionOf(t: TaskRecord): Outcome | undefined {
+  if (t.turns > 0 || t.goal.text.startsWith('[factory:')) return undefined
+  const last = t.session.messages.findLast((m) => m.role !== 'tool' && !m.parent)
+  const q = last?.role === 'assistant' ? parseAsk(last.content)?.questions[0]?.q : undefined
+  return q === undefined ? undefined : { state: 'needs owner', note: q.slice(0, MAX_TITLE_CHARS) }
+}
+
 function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = [], dir?: string) {
   const madeBranch = taskGit(t.session.messages).branches.at(-1)
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0 || (t.turns === 0 && !!t.session.expiredAsk?.()), ...(t.session.expiredAsk?.() && t.turns === 0 ? { asked: t.session.expiredAsk() } : {}), archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  const question = questionOf(t)
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0 || (t.turns === 0 && !!t.session.expiredAsk?.()), ...(t.session.expiredAsk?.() && t.turns === 0 ? { asked: t.session.expiredAsk() } : {}), archived: false, ...t.session.meta?.(), ...(question ? { outcome: question } : {}), goal, messages: t.session.messages.length, ...(dir ? { dir } : {}), ...(t.session.stopReason?.() ? { lastStop: t.session.stopReason() } : {}), ...((t.worktreeError ?? t.session.worktreeError?.()) ? { worktreeError: t.worktreeError ?? t.session.worktreeError?.() } : {}), ...(pullRequests.length ? { pullRequests } : {}), ...(madeBranch ? { madeBranch } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.failure && t.turns === 0 ? { failure: t.failure } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {

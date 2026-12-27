@@ -126,6 +126,17 @@ describe('approve and deny', () => {
     stop()
   })
 
+  test('a token cap is taken from 0.1 to 1000 million, and only by a card that shows one', async () => {
+    const { s, payload, post, stop } = boot()
+    const run = s.mint({ ...payload, tokenCap: 50_000_000 }), other = s.mint(payload)
+    expect((await post('/approve', { ...other, nonce: SECRET, tokens: 5_000_000 })).status).toBe(400)
+    for (const tokens of [0, 99_999, 1.5e6 + 0.5, 1_000_000_001, '5000000', null]) expect((await post('/approve', { ...run, nonce: SECRET, tokens })).status).toBe(400)
+    expect(s.status(run.approvalId)).toBe('pending')
+    expect((await post('/approve', { ...run, nonce: SECRET, tokens: 5_000_000 })).status).toBe(200)
+    expect(s.extra(run.approvalId).tokens).toBe(5_000_000)
+    stop()
+  })
+
   test('deny path records denied', async () => {
     const { s, payload, post, stop } = boot()
     const { approvalId, payloadSha256 } = s.mint(payload)

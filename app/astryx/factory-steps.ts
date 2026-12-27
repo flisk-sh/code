@@ -25,10 +25,10 @@ export const dependentsOf = (run, id) => {
 /** States Pause works in. */
 export const canPause = (run) => !run.stopped && ['planning', 'asking', 'approval', 'running'].includes(run.state)
 
-/** Tokens a run used, as "1.2M tokens used", or ''. */
+/** Tokens a run used, as "1.2M of 50M tokens used" once it has a cap, or ''. */
 export const tokensUsed = (run) => {
   const n = run.tokensUsed ?? 0
-  return n ? `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : n} tokens used` : ''
+  return n ? `${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : n}${run.limits?.tokens ? ` of ${Number((run.limits.tokens / 1e6).toFixed(1))}M` : ''} tokens used` : ''
 }
 
 /** Whether a card of this run still needs an answer. One already answered is `decided` until Factory's next pass reads it. */

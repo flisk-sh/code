@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AUTOPILOT_SUB } from '../astryx/autopilot-copy'
-import { Approval, clock, keep, keyAction, keyHint, takeSecret, view } from '../astryx/approvals'
+import { Approval, capFrom, clock, keep, keyAction, keyHint, takeSecret, view } from '../astryx/approvals'
 
 const card = (approvalId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ approvalId, payloadSha256: 'x', expiresAt: Date.now() + 90_000, payload, ...extra })
 const bash = (args: Record<string, unknown>, extra = {}) => card('a', { tool: 'Bash', args }, extra)
@@ -23,6 +23,15 @@ describe('approval card', () => {
     expect(t).toContain('read to the end')
     expect(code(bash({ command: 'a\n\n\nb', description: 'x​z' }))[0][1]).toBe('a\n\n\nb')
     expect(view(bash({ command: 'ls', description: 'x​z' })).blocks).toContainEqual(['what', 'x[U+200B]z'])
+  })
+
+  test('a Factory plan card has a field for the token cap; no other card has', () => {
+    const out = html(card('f', { tool: 'factory-grant', tokenCap: 50_000_000, args: { goal: 'g' } }))
+    expect(out).toContain('Token cap for this run, in millions')
+    expect(out).toContain('value="50"')
+    expect(html(bash({ command: 'ls' }))).not.toContain('Token cap')
+    expect(['5', ' 0.5 ', '0,5', '1000'].map(capFrom)).toEqual([5e6, 5e5, 5e5, 1e9])
+    expect(['', '0', '0.01', '1001', '-5', '5M', '1e9'].map(capFrom)).toEqual([null, null, null, null, null, null, null])
   })
 
   test('text is never rendered as HTML', () => {
@@ -130,7 +139,7 @@ describe('approval card', () => {
     expect(own).toMatch(/\.ap-foot \{ position: sticky; bottom: 0;/)
     const src = readFileSync(new URL('../astryx/approvals.tsx', import.meta.url), 'utf8')
     // The button and Cmd+Enter share `approve`; the wider "for this task" choice is not offered before the end either.
-    expect(src).toContain("const approve = () => (more ? toEnd() : go('/approve'))")
+    expect(src).toContain("const approve = () => (more ? toEnd() : tokens !== null && go('/approve', { tokens }))")
     expect(src).toContain('{a.exact && !more && <Button')
     const out = html(bash({ command: 'ls' }))
     expect(out.indexOf('ap-foot')).toBeGreaterThan(out.lastIndexOf('ap-code'))

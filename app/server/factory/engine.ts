@@ -101,6 +101,8 @@ export interface Run {
   titles?: TitleStyle
   /** The limits this run has: LIMITS, and more where the person extended them. */
   limits?: Limits
+  /** The token cap the person gave it, which an extension adds once more, and whether they were told it is nearly used. */
+  cap?: number; near?: boolean
   /** The open card that asks to go on past a limit, and which limit. */
   extend?: { card: string; what: 'wallMs' | 'tokens' }
   /** The state and reason Pause took it from. */
@@ -134,12 +136,14 @@ export interface FactoryDeps {
     read: (id: string) => Promise<{ text: string; tokens: number; busy: boolean } | null>
     stop: (id: string) => Promise<unknown>
   }
-  approve: { open: (payload: unknown) => string; status: (id: string) => string; cancel: (id: string) => void; /** What the person wrote with a no. */ extra?: (id: string) => { note?: string } }
+  approve: { open: (payload: unknown) => string; status: (id: string) => string; cancel: (id: string) => void; /** What the person wrote with a no, or the token cap they set with a yes. */ extra?: (id: string) => { note?: string; tokens?: number } }
   notify?: (text: string) => void
   now?: () => number
   env?: Record<string, string | undefined>
   /** Whether an Auto-Factory run starts its own plan when planning ends with no question. Absent: yes. Read at each plan. */
   autoStart?: () => boolean
+  /** The token cap of a run when its plan card does not change it. Absent or 0: LIMITS. Read at each plan. */
+  tokenCap?: () => number | undefined
   /** The mode of a goal proposed with none (the agent API). Absent: Co-Factory. Read at each proposal. */
   defaultMode?: () => 'auto' | 'co'
 }
@@ -571,8 +575,10 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   /** The plan is approved: from now on the run's limits count. */
+  const capOf = (r: Run) => r.cap ?? (deps.tokenCap?.() || LIMITS.tokens)
   function granted(r: Run): void {
-    r.limits = { ...LIMITS }
+    r.cap = (r.card && deps.approve.extra?.(r.card).tokens) || capOf(r)
+    r.limits = { ...LIMITS, tokens: r.cap }
     r.grant = { hash: hashPlan(r), until: now() + r.limits.wallMs }
     r.state = 'running'
     r.startedAt = now()
@@ -611,7 +617,7 @@ export function createFactory(deps: FactoryDeps) {
     const changed = r.revise ? [...before.filter((x) => !after.includes(x)).map((x) => `- ${x}`), ...after.filter((x) => !before.includes(x)).map((x) => `+ ${x}`)].join('\n') || 'nothing' : ''
     const limits = r.limits ?? LIMITS
     r.waitingSince ??= now()
-    r.card = deps.approve.open({ task: r.id, tool: 'factory-grant', args: {
+    r.card = deps.approve.open({ task: r.id, tool: 'factory-grant', tokenCap: capOf(r), args: {
       goal: r.goal,
       ...(changed ? { 'you asked for': r.revise, 'changed since the last plan': changed } : {}),
       mode: r.mode === 'auto' ? 'Auto-Factory: edits, commands, pushes and merges without asking again' : 'Co-Factory: asks at each merge, new check and scope change',
@@ -622,7 +628,7 @@ export function createFactory(deps: FactoryDeps) {
       'checks that must pass': r.required.map((c) => c.name).join(', ') || 'none seen yet; at least one must report',
       'checks that may be skipped': r.optional.join(', ') || 'none',
       merge: `${r.mergeQueue ? 'through the merge queue of the repository' : { squash: 'squash', merge: 'merge commit', rebase: 'rebase' }[r.method ?? 'squash']}${r.titles ? `; pull request titles like the last merged ones (${r.titles === 'conventional' ? 'feat: …, fix: …' : 'ticket first, when the goal names one'})` : ''}`,
-      limits: `${Math.round(limits.wallMs / 86_400_000)} days, ${limits.tokens / 1_000_000}M tokens, ${limits.openPrs} open pull requests, ${limits.attempts} attempts per item, stop after 24h without progress`,
+      limits: `${Math.round(limits.wallMs / 86_400_000)} days, the token cap below, ${limits.openPrs} open pull requests, ${limits.attempts} attempts per item, stop after 24h without progress`,
       'what a run does': `its tasks edit and run commands without cards and read review comments from bots and repository members; no web, MCP, gh, push or git settings for them. Files of CI, secrets, access, gates, test settings, lockfiles, deploys or changed tests still wait for you${r.guarded ? `, and so do the paths in .flisk/protected (${r.guarded})` : ''}. Auto-Factory resolves a review bot's thread after a pushed fix the verifier accepts; every other thread waits for you.`,
     } })
   }
@@ -1428,7 +1434,7 @@ export function createFactory(deps: FactoryDeps) {
       const status = deps.approve.status(r.card!)
       if (status === 'approved') {
         granted(r)
-        journal(r, 'granted', `until ${new Date(r.grant!.until).toISOString()}`)
+        journal(r, 'granted', `until ${new Date(r.grant!.until).toISOString()}, ${millions(r.cap!)}`)
       } else if (status === 'denied') {
         const note = deps.approve.extra?.(r.card!).note
         if (!note) return halt(r, 'stopped', 'you denied the plan')
@@ -1451,8 +1457,15 @@ export function createFactory(deps: FactoryDeps) {
     r.awakeMs = awake(r) + delta
     // The grant is awake time too: a gap while the app was closed does not spend it.
     if (r.grant && gap > delta) r.grant.until += gap - delta
-    const over = overLimit(r.limits ?? LIMITS, { wallMs: r.awakeMs, tokens: Object.values(r.tokens).reduce((a, b) => a + b, 0), quietMs: r.quietMs })
+    const { tokens } = used(r), cap = (r.limits ?? LIMITS).tokens
+    const over = overLimit(r.limits ?? LIMITS, { wallMs: r.awakeMs, tokens, quietMs: r.quietMs })
     if (over) { await stopTurns(r); return halt(r, 'paused', over) }
+    if (!r.near && tokens >= cap * 0.8) {
+      r.near = true
+      const text = `${millions(tokens)} of ${millions(cap)} used. It pauses at the cap and asks you`
+      journal(r, 'near its token cap', text)
+      tell(r, text)
+    }
     for (const x of r.ratchets) {
       const level = promote(x)
       if (level !== x.level) journal(r, `check "${x.rule}" now ${level}`)
@@ -1501,6 +1514,7 @@ export function createFactory(deps: FactoryDeps) {
   }
 
   const used = (r: Run) => ({ wallMs: awake(r), tokens: Object.values(r.tokens).reduce((a, b) => a + b, 0), quietMs: 0 })
+  const millions = (n: number) => `${(n / 1_000_000).toFixed(1)}M tokens`
   /** The time or token limit the run is past, which a resume alone does not change. */
   const past = (r: Run) => overLimit(r.limits ?? LIMITS, used(r))
   /** Going past a limit is a new yes, on the approvals page. */
@@ -1508,11 +1522,10 @@ export function createFactory(deps: FactoryDeps) {
     if (r.extend && deps.approve.status(r.extend.card) === 'pending') return
     const limits = r.limits ?? LIMITS
     const what = used(r).wallMs >= limits.wallMs ? 'wallMs' as const : 'tokens' as const
-    const millions = (n: number) => `${(n / 1_000_000).toFixed(1)}M tokens`
     r.extend = { what, card: deps.approve.open({ task: r.id, tool: 'factory-extend', args: {
       goal: r.goal,
       reached: over,
-      'with your yes it gets': what === 'wallMs' ? '3 more days' : '50M more tokens',
+      'with your yes it gets': what === 'wallMs' ? '3 more days' : `${millions(capOf(r))} more`,
       'used so far': [`all: ${millions(used(r).tokens)}`, ...r.items.map((i) => `${i.title}: ${millions((r.tokens[i.task ?? ''] ?? 0) + (r.tokens[i.reviewTask ?? ''] ?? 0))}`)].join('\n'),
       items: r.items.map((i) => `${i.title}: ${i.state}`).join('\n'),
     } }) }
@@ -1525,9 +1538,12 @@ export function createFactory(deps: FactoryDeps) {
     delete r.extend
     if (status !== 'approved') { r.why = `${past(r) ?? 'a limit is reached'}. ${status === 'denied' ? 'You did not extend it.' : 'The card to extend it expired.'} Press Resume to be asked again`; return }
     r.limits = { ...(r.limits ?? LIMITS) }
-    r.limits[what] += LIMITS[what]
+    // From where it is now: a small cap can be passed by more than itself in one turn.
+    if (what === 'tokens') r.limits.tokens = Math.max(r.limits.tokens, used(r).tokens) + capOf(r)
+    else r.limits.wallMs += LIMITS.wallMs
+    delete r.near
     if (r.grant && what === 'wallMs') r.grant.until = now() + r.limits.wallMs - awake(r)
-    journal(r, 'extended', what === 'wallMs' ? '3 more days' : '50M more tokens')
+    journal(r, 'extended', what === 'wallMs' ? '3 more days' : `${millions(capOf(r))} more`)
     if (another(r)) r.why = 'extended. Another run works now: press Resume when it is done'
     else if (!past(r)) goOn(r)
   }

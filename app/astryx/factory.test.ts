@@ -555,6 +555,6 @@ test('dropping an item names what falls with it, and Pause is offered in every l
   const run = { items: [{ id: 'a', state: 'person', deps: [] }, { id: 'c', state: 'ready', deps: ['b'] }, { id: 'b', state: 'ready', deps: ['a'] }, { id: 'd', state: 'ready', deps: [] }, { id: 'e', state: 'done', deps: ['a'] }] }
   expect(dependentsOf(run, 'a').map((i) => i.id)).toEqual(['c', 'b'])
   expect(['proposed', 'planning', 'asking', 'approval', 'running', 'paused', 'done', 'stopped'].filter((state) => canPause({ state }))).toEqual(['planning', 'asking', 'approval', 'running'])
-  expect([tokensUsed({ tokensUsed: 1_240_000 }), tokensUsed({ tokensUsed: 900 }), tokensUsed({})]).toEqual(['1.2M tokens used', '900 tokens used', ''])
+  expect([tokensUsed({ tokensUsed: 1_240_000 }), tokensUsed({ tokensUsed: 900 }), tokensUsed({}), tokensUsed({ tokensUsed: 41_000_000, limits: { tokens: 50_000_000 } })]).toEqual(['1.2M tokens used', '900 tokens used', '', '41.0M of 50M tokens used'])
   expect(stepsOf({ items: [{ id: 'a', title: 'A', state: 'done', dropped: true }] })[0]).toMatchObject({ label: 'A · dropped', done: false })
 })

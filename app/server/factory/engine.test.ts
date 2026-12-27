@@ -22,7 +22,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
-    reviews: [] as object[], decision: null as string | null, mergeSays: '', threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    reviews: [] as object[], decision: null as string | null, mergeSays: '', cap: 0, threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -140,7 +140,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       open: (payload) => { w.cards.push(payload); const id = `c${w.cards.length}`; w.approvals[id] = 'pending'; return id },
       status: (id) => w.approvals[id] ?? 'unknown',
       cancel: (id) => { w.approvals[id] = 'expired' },
-      extra: () => ({ ...(w.denied ? { note: w.denied } : {}) }),
+      extra: () => ({ ...(w.denied ? { note: w.denied } : {}), ...(w.cap ? { tokens: w.cap } : {}) }),
     },
   }
   let f = createFactory(deps)
@@ -2283,6 +2283,37 @@ describe('a run is never stuck (ADR-177)', () => {
     t.approve()
     await t.tick()
     expect((await t.get()).state).toBe('running')
+  })
+
+  test('the token cap is the one typed on the plan card; 80% is told once, and an extension adds that cap', async () => {
+    const t = world({ cap: 2_000_000, tokens: 850_000, check: 'IN_PROGRESS' })
+    const told: string[] = []
+    t.deps.notify = (x) => told.push(x)
+    t.deps.tokenCap = () => 5_000_000
+    const id = await t.started('co')
+    expect(t.w.cards[0]).toMatchObject({ tool: 'factory-grant', tokenCap: 5_000_000 })
+    expect(await t.get()).toMatchObject({ state: 'running', limits: { tokens: 2_000_000 } })
+    // The planner and the owner each used 0.85M: 1.7M of 2M.
+    await t.tick(3)
+    expect(told.filter((x) => x.includes('1.7M tokens of 2.0M tokens used'))).toHaveLength(1)
+    expect((await t.get()).state).toBe('running')
+    // The verifier's 0.85M passes it.
+    t.w.check = 'SUCCESS'
+    await t.tick(6)
+    expect(await t.get()).toMatchObject({ state: 'paused', why: expect.stringContaining('2,000,000') })
+    await at(t, id, { do: 'resume' })
+    expect(t.w.cards.at(-1).args['with your yes it gets']).toBe('2.0M tokens more')
+    t.approve()
+    await t.tick()
+    expect((await t.get()).limits.tokens).toBe((await t.get()).tokensUsed + 2_000_000)
+  })
+
+  test('a run that starts its own plan takes the cap from Settings', async () => {
+    const t = world()
+    t.deps.tokenCap = () => 5_000_000
+    t.deps.autoStart = () => true
+    await t.started()
+    expect((await t.get()).limits.tokens).toBe(5_000_000)
   })
 
   test('a no with a note plans again and shows what changed; a no alone stops', async () => {

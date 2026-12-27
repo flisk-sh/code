@@ -1439,7 +1439,12 @@ function RenameDialog({ onUpdate, task, onClose }) {
   )
 }
 
-const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
+// Only ever this app's own server, whatever ends up in the address.
+const keyFetch = async (url, init = {}) => {
+  const to = new URL(url, window.location.origin)
+  if (to.origin !== window.location.origin) throw new Error('not an address of this app')
+  return fetch(to, { ...init, credentials: 'same-origin' })
+}
 
 // Settings, built from the Astryx settings-dialog layout: a navigation rail with grouped panels, and one card per
 // subject. Providers: pick the active one, then its base URL, API key and model. Profile: this local project.

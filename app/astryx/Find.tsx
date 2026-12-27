@@ -6,6 +6,7 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Text } from '@astryxdesign/core/Text'
 import { TextInput } from '@astryxdesign/core/TextInput'
 import { ChevronDownIcon, ChevronUpIcon, XMarkIcon } from '@heroicons/react/24/outline'
+import { composing, shortcutKey } from '../web/keyboard-wire.js'
 import { FIND_ROOTS, findRanges } from './match'
 
 export function Find({ taskId }) {
@@ -28,7 +29,7 @@ export function Find({ taskId }) {
   }
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !e.shiftKey) {
+      if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === 'f' && !e.shiftKey) {
         e.preventDefault()
         if (!document.querySelector('.fl-find')) opener.current = document.activeElement
         setOpen(true)
@@ -77,7 +78,7 @@ export function Find({ taskId }) {
     // Escape closes it from its buttons too, and is used up here: the page would take it as "stop the task".
     <HStack gap={1} vAlign="center" className="fl-find" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); close() } }}>
       <TextInput label="Find in thread" isLabelHidden size="sm" value={q} onChange={setQ} placeholder="Find in thread" hasAutoFocus autoComplete="off"
-        onKeyDown={(e) => { if (e.key === 'Enter') step(e.shiftKey ? -1 : 1); }} />
+        onKeyDown={(e) => { if (e.key === 'Enter' && !composing(e)) step(e.shiftKey ? -1 : 1) }} />
       <Text type="supporting" color="secondary">{q ? (count ? `${Math.min(at, count - 1) + 1}/${count}` : 'No match') : ''}</Text>
       <span className="fl-sr" role="status" aria-live="polite" aria-atomic="true">{q ? (count ? `Match ${Math.min(at, count - 1) + 1} of ${count}` : 'No match') : ''}</span>
       <Button label="Previous match" variant="ghost" size="sm" isIconOnly isDisabled={!count} icon={<Icon icon={ChevronUpIcon} size="sm" />} onClick={() => step(-1)} />

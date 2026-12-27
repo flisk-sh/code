@@ -1174,6 +1174,10 @@ describe('task worktrees', () => {
     const err = await createWorktree(bare, dataDir, 'nothing').catch((e) => e as Error & { branch?: string })
     expect(err).toBeInstanceOf(Error)
     expect((err as Error & { branch?: string }).branch).toBe('main')
+    const empty = mkdtempSync(join(tmpdir(), 'wt-empty-'))
+    sh(empty, 'init', '-q', '-b', 'main')
+    await expect(createWorktree(empty, dataDir, 'first task')).rejects.toThrow('this repository has no commits yet')
+    rmSync(empty, { recursive: true })
   })
 
   test('a web address in the title is left out of the branch name', async () => {

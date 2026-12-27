@@ -12,6 +12,14 @@ export const FOCUS_TARGETS = Object.freeze({
   focusGitPanel: 'git-panel',
 })
 
+// The letter of a shortcut, lower case. With a Cyrillic, Greek or Hebrew layout `key` is a letter of that alphabet, so the
+// Latin one on the same key counts, as in other apps. Layouts that write Latin letters keep their own places.
+export const shortcutKey = (e) => (/^[^\x00-\x7f]$/.test(e.key) && /^Key[A-Z]$/.test(e.code ?? '') ? e.code[3] : String(e.key)).toLowerCase()
+
+// Whether this key press belongs to an input method (Japanese, Chinese, Korean): its Enter picks a word and must not
+// submit. Safari ends the composition before that Enter arrives and marks it with keyCode 229 only.
+export const composing = (e) => (e.nativeEvent ?? e).isComposing === true || e.keyCode === 229
+
 // UI zoom: a CSS zoom factor on the root element, kept in localStorage.
 export const ZOOM_KEY = 'flisk.zoom'
 export const ZOOM_MIN = 0.5

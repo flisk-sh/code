@@ -237,7 +237,7 @@ export function toolCalls(items = [], fallback = 'Other') {
       ...(it.about ? { about: it.about } : {}),
       ...(it.call ? timed(it.at, it.endedAt) : {}),
       name: verb,
-      target: files.length > 0 ? files.join(', ') : rest,
+      target: files.length > 0 ? files.join(', ') : verb === 'Listed' && ['', '.', './'].includes(rest) ? 'the project folder' : rest,
       status: failed || refused ? 'error' : 'complete',
       ...(added ? { additions: Number(added.slice(1)) } : {}),
       ...(removed ? { deletions: Number(removed.slice(1)) } : {}),

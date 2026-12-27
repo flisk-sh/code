@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { composerKey, followUps, withSuggestion } from './followup'
 import { byFactory, readableTitle, sidebarTasks } from '../web/model.js'
 import { readFileSync } from 'node:fs'
-import { putFile, takeBack, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
+import { putFile, takeBack, draftChanges, draftsToStore, filesNotice, withStored, addFiles, clampDraft, draftKey, overLimit, readDraft, withFiles, writeDraft, DRAFT_CEILING, MESSAGE_LIMIT } from './attach'
 import { MAX_MESSAGE_CHARS } from '../server/routes-agent'
 import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
@@ -238,6 +238,7 @@ test('matchOffsets finds every match, ignoring case, without overlap', () => {
 test('liveMessage: errors and waiting approvals are urgent, a running turn is polite', () => {
   expect(liveMessage({ running: true, title: 'Fix' })).toEqual({ text: 'Working on Fix', urgent: false })
   expect(liveMessage({ running: true, failed: 'An action failed.' })).toEqual({ text: 'An action failed.', urgent: true })
+  expect(liveMessage({ running: true, waiting: 'Approve write_file?' }).text).toBe('Waiting for you: Approve write_file. Decide on the approvals page.')
   expect(liveMessage({ running: false })).toEqual({ text: '', urgent: false })
   expect(liveMessage({ running: true, notice: 'Boom' })).toEqual({ text: 'Boom', urgent: true })
   expect(liveMessage({ waiting: 'Run ls' }).urgent).toBe(true)
@@ -487,6 +488,12 @@ test('each task keeps its own draft: text and files are slots keyed by task, New
   expect(app).not.toMatch(/const \[files, setFiles\] = useState/)
   expect(app).not.toMatch(/const \[value, setBox\] = useState/)
   expect(app).toContain('setFiles([], at)')
+})
+
+test('only drafts that changed are saved, and a slot that is gone is saved as empty', () => {
+  const known = { a: { text: 'one', files: 0 }, b: { text: 'two', files: 1 }, c: { text: 'three', files: 0 } }
+  expect(draftChanges({ a: { text: 'one', files: 0 }, b: { text: 'two', files: 0 }, d: { text: 'new', files: 0 } }, known)).toEqual([['b', { text: 'two', files: 0 }], ['d', { text: 'new', files: 0 }], ['c', { text: '', files: 0 }]])
+  expect(draftChanges(known, known)).toEqual([])
 })
 
 test('draft images are not kept: the page saves text and a count, loads into empty slots, and says so', () => {

@@ -114,7 +114,7 @@ import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
 const toRoom = (e) => e?.scrollIntoView({ block: 'end' })
-import { addFiles, putFile, takeBack, clampDraft, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
+import { addFiles, putFile, takeBack, clampDraft, draftChanges, draftKey, draftsToStore, filesNotice, withStored, imagesOf, readDraft, writeDraft, overLimit, withFiles, MESSAGE_LIMIT, fromLink } from './attach'
 import { ComposerImages, MessageBody } from './ImageViews'
 import { splitAttached, visionNote } from './images'
 import { ModelPicker } from './ModelPicker'
@@ -135,7 +135,7 @@ import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
 import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
-import { escAction, overlayOpen, wireZoom } from '../web/keyboard-wire.js'
+import { composing, escAction, overlayOpen, shortcutKey, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
 import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, shortLinks, unmarked } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
@@ -485,6 +485,26 @@ function FollowOwnMessage({ id }) {
   return null
 }
 
+// The box at the bottom grows with a queued message, an attached file or a long draft, and ChatLayout watches the thread's
+// height only. A reader at the end stays there; one who scrolled up is left alone.
+function StayAtEnd() {
+  const ref = useChatLayoutContext()?.scrollContainerRef
+  useEffect(() => {
+    const el = ref?.current
+    const dock = el && [...el.children].find((c) => c.querySelector(COMPOSER_BOX))
+    if (!dock) return
+    let was = dock.offsetHeight
+    const watch = new ResizeObserver(() => {
+      const grown = dock.offsetHeight - was
+      was = dock.offsetHeight
+      if (grown > 0 && el.scrollHeight - el.scrollTop - el.clientHeight - grown <= 10) el.scrollTop = el.scrollHeight
+    })
+    watch.observe(dock)
+    return () => watch.disconnect()
+  }, [ref])
+  return null
+}
+
 // Everything done between two things the model said is one row of parts, in the order it began: calls, and batches of
 // subagents started by one reply. A part is a call (toolCalls) or `{ agents }`.
 function threadRows(rows) {
@@ -674,6 +694,7 @@ function Thread({ agent, onOpen, onPaste }) {
   return (
     <ChatMessageList>
       <FollowOwnMessage id={`${agent.activeId}:${agent.rows.findLast((r) => r.role === 'user')?.key ?? ''}`} />
+      <StayAtEnd />
       {agent.unread && <ChatSystemMessage>This thread cannot be loaded while Flisk Code is not answering.</ChatSystemMessage>}
       {agent.opening && <div className="fl-opening"><Spinner size="sm" label="Opening the task" /></div>}
       {all.map((turn, i) => {
@@ -837,7 +858,7 @@ function usePrettify({ at, textOf, setValue, disabled }) {
     const onKey = (e) => {
       const el = document.querySelector(COMPOSER_BOX)
       if (!el || !(e.target === el || el.contains(e.target))) return
-      const k = e.key.toLowerCase()
+      const k = shortcutKey(e)
       if (e.ctrlKey && !e.metaKey && !e.altKey && k === 'p') {
         e.preventDefault()
         keys.current.run()
@@ -1369,7 +1390,7 @@ export function Details({ agent, factory, onOpen }) {
           </Fragment>
         ))}
         {approvals.map((a) => (
-          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(the “approvals:” line printed in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
+          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in about ${Math.ceil(a.remainingMs / 60_000)} min`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(the “approvals:” line printed in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
         ))}
       </VStack>
       {hasTask && (
@@ -1408,7 +1429,7 @@ function RenameDialog({ onUpdate, task, onClose }) {
     <Dialog isOpen={task !== null} onOpenChange={onClose} purpose="form" width={520}>
       <DialogHeader title="Rename task" onOpenChange={onClose} hasDivider />
       <VStack gap={3} className="fl-dialog-body">
-        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && save()} hasAutoFocus maxLength={TITLE_LIMIT} />
+        <TextInput label="Task name" value={text} onChange={setText} onKeyDown={(e) => e.key === 'Enter' && !composing(e) && save()} hasAutoFocus maxLength={TITLE_LIMIT} />
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={onClose} />
           <Button label="Rename" variant="primary" isDisabled={text.trim() === ''} onClick={save} />
@@ -1418,7 +1439,12 @@ function RenameDialog({ onUpdate, task, onClose }) {
   )
 }
 
-const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
+// Only ever this app's own server, whatever ends up in the address.
+const keyFetch = async (url, init = {}) => {
+  const to = new URL(url, window.location.origin)
+  if (to.origin !== window.location.origin) throw new Error('not an address of this app')
+  return fetch(to, { ...init, credentials: 'same-origin' })
+}
 
 // Settings, built from the Astryx settings-dialog layout: a navigation rail with grouped panels, and one card per
 // subject. Providers: pick the active one, then its base URL, API key and model. Profile: this local project.
@@ -1896,21 +1922,39 @@ export function App() {
     return () => { live = false }
   }, [])
   const known = useRef({})
-  useEffect(() => {
+  const draftsNow = useRef(drafts)
+  draftsNow.current = drafts
+  // Counts drafts the server could not be given, so that they are tried again.
+  const [unsaved, setUnsaved] = useState(0)
+  const saveDrafts = useCallback((leaving = false) => {
     if (!synced.current) return
-    const now = draftsToStore(drafts)
-    const timer = setTimeout(() => {
-      const old = known.current
-      for (const id of new Set([...Object.keys(now), ...Object.keys(old)])) {
-        const next = now[id] ?? { text: '', files: 0 }
-        const was = old[id] ?? { text: '', files: 0 }
-        if (next.text === was.text && next.files === was.files) continue
-        keyFetch('/api/drafts', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: id, ...next }) }).catch(() => {})
+    for (const [id, next] of draftChanges(draftsToStore(draftsNow.current), known.current)) {
+      const was = known.current[id]
+      known.current = { ...known.current, [id]: next }
+      const failed = () => {
+        if (known.current[id] !== next) return // a newer text is on its way or in
+        known.current = { ...known.current, [id]: was }
+        setUnsaved((n) => n + 1)
       }
-      known.current = now
-    }, 400)
+      // `keepalive` lets the request outlive the page.
+      keyFetch('/api/drafts', { method: 'PUT', keepalive: leaving, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: id, ...next }) }).then((r) => { if (r.status >= 500) failed() }, failed)
+    }
+  }, [])
+  useEffect(() => {
+    const timer = setTimeout(saveDrafts, 400)
     return () => clearTimeout(timer)
   }, [drafts])
+  useEffect(() => {
+    if (!unsaved) return
+    const timer = setTimeout(saveDrafts, 3000)
+    return () => clearTimeout(timer)
+  }, [unsaved])
+  // What was typed just before a reload or a quit does not wait for the pause above.
+  useEffect(() => {
+    const leave = () => saveDrafts(true)
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
@@ -2119,9 +2163,18 @@ export function App() {
         else confirm.show({ title: 'Stop this task?', description: 'It already changed files. They stay as they are; Undo is still there afterwards.', actionLabel: 'Stop', onAction: () => { confirm.hide(); agent.stop() } })
         return
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = shortcutKey(e)
+      if (key === 'n') {
         e.preventDefault()
         newTask()
+      } else if (key !== e.key.toLowerCase()) {
+        // useHotkeys reads the typed letter only, so a panel shortcut from another alphabet is matched here.
+        const tab = Object.keys(TAB_META).find((id) => TAB_META[id].keys === `mod+${e.shiftKey ? 'shift+' : ''}${key}`)
+        if (!tab) return
+        e.preventDefault()
+        setPage(null)
+        openPanel(tab)
       }
     }
     window.addEventListener('keydown', onKey)

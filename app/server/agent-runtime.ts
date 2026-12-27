@@ -3,6 +3,7 @@
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
 import { Meter, type Ceilings, type TurnUse } from './task-usage'
 import type { Tokens } from './usage'
+import { askList, whyAsk } from '../../packages/core/src/destructive'
 import { commandLine } from '../../packages/core/src/task-git'
 import { argvLine } from '../../packages/core/src/command'
 import { fromRemote, loadSkills } from './skills'
@@ -148,8 +149,9 @@ function freeBytes(dir: string): number | undefined {
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
-export function approvalPayload(taskId: string, call: { name: string; args: unknown }) {
-  return { task: taskId, tool: call.name, args: call.args }
+// `why`: what made Autopilot ask (ADR-183).
+export function approvalPayload(taskId: string, call: { name: string; args: unknown }, why?: string | null) {
+  return { task: taskId, tool: call.name, args: call.args, ...(why ? { why } : {}) }
 }
 
 const overCard = (v: unknown): boolean =>
@@ -220,7 +222,7 @@ const cutTo = (text: string, most = SUBAGENT_CHARS) => (text.length > most ? `${
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-interface Card { call: ProviderCall; expiresAt: number }
+interface Card { call: ProviderCall; expiresAt: number; why?: string | null }
 
 // A user turn on its way in: the text, plus any pasted images until the provider call is built (ADR-141).
 type Turn = Msg & { images?: readonly ImagePart[] }
@@ -462,7 +464,7 @@ export class TaskAgent implements AgentSession {
     for (const [id, c] of this.cards) {
       if (this.o.approvals.status(id) !== 'pending') continue
       const call: SessionCall = { id: c.call.id, name: c.call.name, args: (c.call.args ?? {}) as Record<string, unknown> }
-      out.push({ id, call, expiresAt: c.expiresAt })
+      out.push({ id, call, expiresAt: c.expiresAt, ...(c.why ? { why: c.why } : {}) })
     }
     return out
   }
@@ -1045,10 +1047,16 @@ export class TaskAgent implements AgentSession {
     this.keep()
   }
 
+  // The commands this project adds to the list that asks in Autopilot (ADR-183). No file, or one that cannot be read: none.
+  private ownAsks(): string[][] {
+    try { return askList(readFileSync(join(this.cwd, '.flisk', 'ask'), 'utf8')) } catch { return [] }
+  }
+
   // Mints an approval on the approval origin and polls its status until a decision or expiry.
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
   // Autopilot allows every call, including web_fetch, connectors, the person's MCP server, another folder and a
-  // loaded skill's text (ADR-148); each one is still written to the decision log by the caller.
+  // loaded skill's text (ADR-148), except a short list of destructive commands (ADR-183); each one is still written
+  // to the decision log by the caller.
   private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true; expired?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
@@ -1059,7 +1067,9 @@ export class TaskAgent implements AgentSession {
     if (this.unasked === step) this.unasked = undefined
     const granted = this.o.unattended?.(this.id, call)
     if (granted) return gone?.aborted ? false : granted === 'allow' ? 'auto' : { note: granted.note, system: true }
-    if (!sendsOut && this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on') {
+    const autopilot = this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on'
+    const why = autopilot ? whyAsk(call.name, call.args, this.ownAsks()) : null
+    if (autopilot && !sendsOut && !why) {
       return gone?.aborted ? false : 'auto'
     }
     // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.
@@ -1071,8 +1081,8 @@ export class TaskAgent implements AgentSession {
       appendDecision(this.o.dataDir, 'exact-command-allow', { task: this.id, tool: call.name, call: call.id, decision: 'allow', auto: true, detail: redact(key, this.knownKeys()).slice(0, 500) })
       return true
     }
-    const approvalId = this.o.approvals.open(approvalPayload(this.id, call), key !== null, redact(String(this.title ?? this.goal?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), this.knownKeys()) || undefined)
-    this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
+    const approvalId = this.o.approvals.open(approvalPayload(this.id, call, why), key !== null, redact(String(this.title ?? this.goal?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), this.knownKeys()) || undefined)
+    this.cards.set(approvalId, { call, why, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
     // The asker gave up (stopped, or Claude Code no longer waits): expire the card at once.
     const drop = () => this.o.approvals.cancel?.(approvalId)
     gone?.addEventListener('abort', drop, { once: true })

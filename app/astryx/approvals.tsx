@@ -68,10 +68,10 @@ const toolTitle = (tool) => {
 // What the card says, as plain blocks in reading order: [kind, text, label]. Every argument is shown in full, so
 // nothing the person approves is hidden (a flag, a timeout, a second text).
 export function view(a) {
-  const { tool, args, autopilot, aiLogin } = a.payload ?? {}
+  const { tool, args, autopilot, aiLogin, why } = a.payload ?? {}
   const x = args && typeof args === 'object' ? args : {}
   const special = SPECIAL[autopilot === true ? 'autopilot' : aiLogin ? 'ai' : tool === 'add_folder' ? 'folder' : tool]
-  const blocks = []
+  const blocks = typeof why === 'string' ? [['warn', `Autopilot asks before this one. ${why}`]] : []
   const noted = (label, v) => (v.notes.length > 0 ? [['warn', `${label}: ${v.notes.join('; ')}`]] : [])
   if (/^(maps|weather)_/.test(tool)) blocks.push(['warn', `Sends the values below over the internet to ${tool.startsWith('maps') ? 'maps.flisk.si' : 'open-meteo.com'}.`])
   if (typeof x.description === 'string') blocks.push(['what', visible(x.description).text], ...noted('Description', visible(x.description)))

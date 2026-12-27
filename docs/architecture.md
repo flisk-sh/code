@@ -59,7 +59,7 @@ Modules are grouped by responsibility. Most have a `*.test.ts` beside them.
 ## 3. Module map: `app/server`
 
 - `index.ts`: the wiring. Binds to 127.0.0.1, creates the per-launch token and the approval origin, and mounts every route behind `guard`: status, keys, settings, models, usage, git, changes, skills, and the agent routes of `routes-agent.ts`.
-- `agent-runtime.ts`: one agent per task. Joins the session, the loop, the tool executor and the approval step, answers a card itself in Autopilot (ADR-126, ADR-148), runs subagents and workflows (ADR-137, ADR-138) and saves the task.
+- `agent-runtime.ts`: one agent per task. Joins the session, the loop, the tool executor and the approval step, answers a card itself in Autopilot (ADR-126, ADR-148), except the short list in core's `destructive.ts` (ADR-183), runs subagents and workflows (ADR-137, ADR-138) and saves the task.
 - `claude-agent.ts`: runs the person's own Claude Code for a turn (ADR-125).
 - `threads.ts`: tasks on disk (ADR-131). `worktrees.ts`: a worktree and branch per task (ADR-146).
 - `routines.ts`, `babysit.ts`, `factory/`: scheduled tasks (ADR-144), pull request watches (ADR-156) and Factory runs (ADR-158). Both read a pull request through `pull-request-read.ts` (ADR-176).

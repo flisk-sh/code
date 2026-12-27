@@ -2175,7 +2175,7 @@ export function App() {
   const ownFolder = agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null
   return (
     <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} showCurrent={showCurrent} />}>
-      {page === 'usage' ? <UsagePage status={agent.status} /> : page === 'scheduled' ? <ScheduledPage status={agent.status} routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : null}
+      {page === 'usage' ? <UsagePage status={agent.status} /> : page === 'scheduled' ? <ScheduledPage status={agent.status} routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onEdit={setConverting} onDelete={deleteRoutine} /> : null}
       {/* Behind a page the thread stays mounted once the shell was opened: its frame leaving the page would end the shell. */}
       {(!page || shellUsed) && (
       <HStack key="main" onClick={followLink} className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%', ...(page ? { display: 'none' } : {}) }}>
@@ -2255,8 +2255,9 @@ export function App() {
         draft={converting}
         onClose={() => setConverting(null)}
         onSave={async (r) => {
-          const failed = await routines.create(r)
-          if (!failed) { setPage('scheduled'); toast({ body: 'Routine created.', uniqueID: 'routine' }) }
+          const id = converting?.id
+          const failed = await (id ? routines.update(id, r) : routines.create(r))
+          if (!failed) { setPage('scheduled'); toast({ body: id ? 'Routine saved.' : 'Routine created.', uniqueID: 'routine' }) }
           return failed
         }}
       />

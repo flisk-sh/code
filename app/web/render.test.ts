@@ -436,7 +436,7 @@ describe('astryx details panel', () => {
     g.requestAnimationFrame ??= (fn: () => void) => setTimeout(fn, 0)
     try {
       const [mod, { createElement }, { renderToStaticMarkup }] = await Promise.all([
-        module === 'Factory' ? import('../astryx/Factory') : module === 'Changes' ? import('../astryx/Changes') : import('../astryx/App'),
+        module === 'Factory' ? import('../astryx/Factory') : module === 'Changes' ? import('../astryx/Changes') : module === 'Scheduled' ? import('../astryx/Scheduled') : import('../astryx/App'),
         import('react'),
         import('react-dom/server'),
       ])
@@ -536,6 +536,12 @@ describe('astryx details panel', () => {
     // Several questions: sending waits for a pick of each.
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Send answer/)
     expect(await renderOf('Factory', 'QuestionCard', { factory: { card: askCardOf([{ kind: 'message', role: 'user', text: 'x' }]) }, value: '', onType: () => {}, onSent: () => {} })).toBe('')
+  })
+  test('each scheduled routine can be edited', async () => {
+    const r = { id: 'a', name: 'Issues', prompt: 'List them', schedule: { every: 'minutes', interval: 120 }, enabled: true, nextRun: null }
+    const html = await renderOf('Scheduled', 'ScheduledPage', { status: {}, routines: { routines: [r] }, babysit: { watches: [] }, onNew: () => {}, onEdit: () => {}, onDelete: () => {} })
+    expect(words(html)).toContain('Every 2 hours')
+    expect(words(html)).toMatch(/\nEdit\n/)
   })
   test('QuestionCard offers Stop with a run, and none for a chat question', async () => {
     const { cardOf, askCardOf } = await import('../astryx/factory-steps')

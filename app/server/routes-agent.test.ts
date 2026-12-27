@@ -683,6 +683,9 @@ describe('routine routes and timer', () => {
     expect((await t.call('/api/routines')).body.routines).toHaveLength(1)
     const edited = await t.call(`/api/routines/${id}`, 'POST', { name: 'Issues', schedule: { every: 'hour', minute: 15 } })
     expect(edited.body).toMatchObject({ name: 'Issues', schedule: { every: 'hour', minute: 15 }, nextRun: new Date(2026, 11, 9, 8, 15).getTime() })
+    // A new name or prompt alone does not move the next run.
+    t.clock.t += 5 * 60_000
+    expect((await t.call(`/api/routines/${id}`, 'POST', { name: 'Open issues', prompt: 'List them' })).body).toMatchObject({ id, name: 'Open issues', prompt: 'List them', anchor: edited.body.anchor, nextRun: edited.body.nextRun })
     const paused = await t.call(`/api/routines/${id}`, 'POST', { enabled: false })
     expect(paused.body).toMatchObject({ enabled: false, nextRun: null })
     expect((await t.call(`/api/routines/${id}`, 'DELETE')).status).toBe(200)

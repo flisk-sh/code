@@ -32,6 +32,8 @@ could run a prompt later or repeatedly, and no scheduling code existed to reuse.
    `weekly` and `every monday`, with `at 9:00`; one it cannot hold is refused with the reason. A clock change moves no later slot.
 7. Amended 2026-12-25. While the last task has not ended, each due run is counted and shown as skipped, not started later. The page
    says when that task waits for an approval, and opens it. A routine's task has the same 50 steps as a typed message.
+8. Amended 2026-12-27 (issue 355). A routine is edited in the form that makes one. It keeps its id, last run and last task. The next run is
+   counted from now only when the schedule changed. The form takes the same 5 minutes to 12 hours as `/loop`.
 
 ## Consequences
 

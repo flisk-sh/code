@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0183
+# ADR index: ADR-0101 to ADR-0184
 
 Index of the Flisk Code decision records. The status is the word in each ADR file: Proposed, Accepted, Superseded by ADR-N or Rejected ([ADR-181](0181-what-an-adr-status-means.md)). `scripts/check-invariants.mjs` fails when the two differ. Updated 2026-12-27.
 
@@ -87,3 +87,4 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0181 | An ADR status says whether the decision is in force, and one rule governs budgets | Accepted | [0181-what-an-adr-status-means.md](0181-what-an-adr-status-means.md) |
 | 0182 | "Continue with ChatGPT" lets a person use their own ChatGPT plan | Proposed | [0182-continue-with-chatgpt.md](0182-continue-with-chatgpt.md) |
 | 0183 | Autopilot asks before a short list of destructive commands | Accepted | [0183-autopilot-asks-before-destructive-commands.md](0183-autopilot-asks-before-destructive-commands.md) |
+| 0184 | The website uses the shared style of the Flisk product sites | Accepted | [0184-website-in-the-shared-style.md](0184-website-in-the-shared-style.md) |

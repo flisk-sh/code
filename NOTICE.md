@@ -28,3 +28,12 @@ path data copied from lobe-icons (`packages/static-svg` in https://github.com/lo
 > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 The product names and logos are trademarks of their owners and are shown only to identify them.
+
+## Website (`website/public/site/`)
+
+- `vendor/three.min.js` is three.js 0.128.0 (https://github.com/mrdoob/three.js), unchanged from the npm package,
+  Copyright 2010-2021 three.js authors, MIT License.
+- `fonts/handjet.woff2` is a subset of Handjet (https://github.com/rosettatype/handjet), Copyright The Handjet Project
+  Authors, SIL Open Font License 1.1 (https://openfontlicense.org).
+- `logos/claudecode.svg`, `logos/fireworks.svg`, `logos/opencode.svg` and `logos/openrouter.svg` are copied from lobe-icons,
+  under the MIT License printed above.

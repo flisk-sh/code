@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { APPROVAL_TTL_MS } from '../app/server/approval'
+import { whyAsk } from '../packages/core/src/destructive'
+import { gate } from '../packages/core/src/gate'
+import { SUBAGENT_TOOLS, TOOLS } from '../packages/core/src/modes'
 
 const read = (p: string) => readFileSync(new URL(`./public/${p}`, import.meta.url), 'utf8')
 const FONT_CSS = '<link rel="stylesheet" href="https://flisk.si/assets/fonts/flisk-sans.css?v=1">'
@@ -18,7 +22,7 @@ test('the CSP lets the stylesheet and the font files load, and nothing else for 
   const csp = read('_headers').match(/content-security-policy: (.*)/)?.[1] ?? ''
   const dir = (name: string) => csp.split(';').map((d) => d.trim()).find((d) => d.startsWith(`${name} `)) ?? ''
   expect(dir('style-src')).toContain('https://flisk.si')
-  expect(dir('font-src')).toBe('font-src https://raw.githubusercontent.com')
+  expect(dir('font-src')).toBe("font-src 'self' https://raw.githubusercontent.com")
   expect(csp).not.toContain('fonts.googleapis.com')
   expect(csp).not.toContain('fonts.gstatic.com')
 })
@@ -28,6 +32,31 @@ test('the old system font stack is gone and the page says where the font comes f
   expect(css).toContain('"Flisk Sans"')
   expect(css).not.toMatch(/-apple-system|Segoe UI|Mona Sans|Inter|Geist/)
   expect(read('index.html')).toContain('raw.githubusercontent.com')
+})
+
+test('every file the page names is in the site, and the shared header and footer are the only ones', () => {
+  const html = read('index.html')
+  const named = [...(html + read('site/site.css') + read('site/site.js')).matchAll(/["'(](\/site\/[\w./-]+\.\w+)/g)].map((m) => m[1]!)
+  expect(named.length).toBeGreaterThan(10)
+  for (const file of new Set(named)) expect([file, existsSync(new URL(`./public${file}`, import.meta.url))]).toEqual([file, true])
+  expect(html).toContain('https://flisk.si/assets/bar.js')
+  expect(html).toContain('https://flisk.si/assets/footer.js')
+  expect(html).not.toContain('<footer')
+})
+
+// ADR-184: what the page says about the app is what the code does.
+test('the page tells the truth about approvals, modes, helpers and destructive commands', () => {
+  const html = read('index.html')
+  expect(html).toContain(`expires after ${APPROVAL_TTL_MS / 60_000} minutes`)
+  expect(html).toContain(`<b>${APPROVAL_TTL_MS / 60_000} min</b>`)
+  const most = readFileSync(new URL('../app/server/agent-runtime.ts', import.meta.url), 'utf8').match(/MAX_SUBAGENTS = (\d+)/)![1]
+  expect(html).toContain(`<b>${most}</b><p>helpers`)
+  expect(SUBAGENT_TOOLS.every((t) => t.cls === 'read')).toBe(true)
+  const tool: Record<string, string> = { 'Read files': 'read_file', 'Search the project': 'search', 'Look at Git': 'git_read', 'Start helpers': 'subagents', 'Edit files': 'edit_file', 'Run commands': 'run_command', 'Open web pages': 'web_fetch' }
+  const rows = [...html.matchAll(/data-does="(\w+)"><span class="led"><\/span><span class="nm">([^<]+)/g)].map((m) => [m[2], m[1]])
+  expect(rows).toEqual(Object.entries(tool).map(([name, id]) => [name, gate(TOOLS.find((t) => t.name === id)!.cls) === 'auto' ? 'runs' : 'asks']))
+  const asks = html.match(/data-asks="([^"]+)"/)![1]!.split('|')
+  for (const command of asks) expect([command, whyAsk('run_command', { argv: command.split(' ') }, [])]).toEqual([command, expect.any(String)])
 })
 
 // The one-line install, with stand-ins for the Mac's own programs. CI runs it for real on a Mac (ci.yml, job mac).

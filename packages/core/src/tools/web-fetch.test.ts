@@ -194,6 +194,18 @@ test('an HTML page comes back as its text, in parts, and raw returns the source'
   expect(await get({ raw: true })).toMatchObject({ body: expect.stringContaining('<style>') })
 })
 
+test('HTML text decodes common named entities', () => {
+  expect(htmlText('<p>&rarr; &trade; &deg; &pound; &laquo;x&raquo; &eacute;</p>')).toBe('→ ™ ° £ «x» é')
+  expect(htmlText('&larr; &uarr; &darr; &harr; &cent; &yen; &lsaquo;x&rsaquo;')).toBe('← ↑ ↓ ↔ ¢ ¥ ‹x›')
+})
+
+test('HTML text distinguishes entity names by case and leaves unknown names alone', () => {
+  expect(htmlText('&Eacute; &eacute; &Ntilde; &ntilde; &rArr; &rarr;')).toBe('É é Ñ ñ ⇒ →')
+  expect(htmlText('&unknown; &EACUTE;')).toBe('&unknown; &EACUTE;')
+  expect(htmlText('&valueOf; &toString;')).toBe('&valueOf; &toString;')
+  expect(htmlText('&amp; &LT; &copy; &euro; &#233; &#x2192;')).toBe('& < © € é →')
+})
+
 test('HTML images retain nonempty alt text and omit the source', () => {
   expect(htmlText('<img src="https://a.b/c.png" alt="Architecture diagram">')).toBe('[image: Architecture diagram]')
   expect(htmlText("<a href='/map'><img ALT='A &amp; B'></a>")).toBe('[image: A & B] (/map)')

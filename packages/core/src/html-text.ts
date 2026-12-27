@@ -2,11 +2,23 @@
 // so a hostile page cannot make it slow. It is a reader, not a sanitizer: the result is only ever text.
 const SKIP = new Set(['script', 'style', 'svg', 'template', 'iframe', 'object'])
 const BLOCK = new Set(['p', 'div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'ul', 'ol', 'table', 'tr', 'pre', 'blockquote', 'form', 'dl', 'dt', 'dd', 'figure', 'hr', 'br', 'title', 'option', 'details', 'summary'])
-const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '\u2014', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', euro: '€' }
+// Keep the original names case-insensitive for compatibility.
+const CASE_INSENSITIVE: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '\u2014', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', euro: '€' }
+
+// Names whose case matters (&Eacute; is not &eacute;): each word is a name and then its character. A Map, so that
+// a name such as &valueOf; finds nothing.
+const NAMED = new Map((
+  'larr← uarr↑ rarr→ darr↓ harr↔ lArr⇐ uArr⇑ rArr⇒ dArr⇓ hArr⇔ trade™ TRADE™ deg° cent¢ pound£ yen¥ curren¤ laquo« raquo» ' +
+  'lsaquo‹ rsaquo› sbquo‚ bdquo„ AgraveÀ AacuteÁ AcircÂ AtildeÃ AumlÄ AringÅ AEligÆ CcedilÇ agraveà aacuteá acircâ atildeã ' +
+  'aumlä aringå aeligæ ccedilç EgraveÈ EacuteÉ EcircÊ EumlË IgraveÌ IacuteÍ IcircÎ IumlÏ egraveè eacuteé ecircê eumlë ' +
+  'igraveì iacuteí icircî iumlï NtildeÑ OgraveÒ OacuteÓ OcircÔ OtildeÕ OumlÖ OslashØ OEligŒ ntildeñ ograveò oacuteó ocircô ' +
+  'otildeõ oumlö oslashø oeligœ UgraveÙ UacuteÚ UcircÛ UumlÜ YacuteÝ YumlŸ szligß ugraveù uacuteú ucircû uumlü yacuteý ' +
+  'yumlÿ'
+).split(' ').map((word) => [word.slice(0, -1), word.slice(-1)]))
 
 const decode = (s: string): string =>
   s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (all, name: string) => {
-    if (name[0] !== '#') return NAMED[name.toLowerCase()] ?? all
+    if (name[0] !== '#') return NAMED.get(name) ?? CASE_INSENSITIVE[name.toLowerCase()] ?? all
     const code = name[1]!.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1))
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all
   })

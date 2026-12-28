@@ -4,7 +4,9 @@
 // approvals page. Run: FLISK_POD_SECRET=... bun app/hosted/pod.ts <project folder>
 import { timingSafeEqual } from 'node:crypto'
 import { resolve } from 'node:path'
+import { bootRestore, bootSummary, defaultAppDataDir } from '../../packages/core/src/session-boot'
 import { start } from '../server/index'
+import { RELAUNCH_LINE } from '../server/self-update'
 
 type Side = { url: string; headers: Record<string, string> }
 export interface PodOpts { secret: string; app: Side; approvals: Side & { key: string }; fetch?: typeof fetch }
@@ -38,12 +40,42 @@ export function podDoor(o: PodOpts): (req: Request) => Promise<Response> {
   }
 }
 
-if (import.meta.main) {
+/** The exit code that means: a newer main is installed, start me again. */
+export const RESTART = 75
+
+/** Runs the app until it ends for another reason than an update. The Mac app does the same for its own server (ADR-187). */
+export async function keepRunning(run: () => Promise<number>): Promise<number> {
+  for (;;) {
+    const code = await run()
+    if (code !== RESTART) return code
+  }
+}
+
+function serve() {
   const secret = process.env.FLISK_POD_SECRET ?? ''
   delete process.env.FLISK_POD_SECRET // commands the agent runs must not find it
-  const s = start(0, { projectRoot: resolve(process.argv[2] ?? process.cwd()), keyPath: process.env.FLISK_KEY_FILE, keepThreads: true })
+  console.log(bootSummary(bootRestore(defaultAppDataDir())))
+  let ending = false
+  const end = (code: number) => {
+    if (ending) return
+    ending = true
+    server.stop(true)
+    s.server.stop(true)
+    void s.shutdown().finally(() => process.exit(code))
+  }
+  const s = start(0, { projectRoot: resolve(process.argv[2] ?? process.cwd()), keyPath: process.env.FLISK_KEY_FILE, keepThreads: true, announce: (line) => { if (line === RELAUNCH_LINE) end(RESTART) } })
   const door = podDoor({ secret, app: { url: s.url, headers: { authorization: `Bearer ${s.token}` } }, approvals: { url: s.approval.url, headers: {}, key: s.approval.secret } })
   // A turn stays open while a card waits for its answer.
   const server = Bun.serve({ hostname: '0.0.0.0', port: Number(process.env.PORT ?? 8080), idleTimeout: 0, fetch: door })
+  process.once('SIGTERM', () => end(0)).once('SIGINT', () => end(0))
   console.log(`pod door on port ${server.port}`)
+}
+
+if (import.meta.main) {
+  if (process.env.FLISK_POD_CHILD === '1') serve()
+  else {
+    let child: ReturnType<typeof Bun.spawn> | undefined
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => child?.kill(sig))
+    process.exit(await keepRunning(() => (child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], { env: { ...process.env, FLISK_POD_CHILD: '1' }, stdio: ['ignore', 'inherit', 'inherit'] })).exited))
+  }
 }

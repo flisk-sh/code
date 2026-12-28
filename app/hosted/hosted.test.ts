@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start } from '../server/index'
-import { podDoor } from './pod'
+import { keepRunning, podDoor, RESTART } from './pod'
 import { makeSessionCookie } from './session'
 import worker from './worker'
 
@@ -46,4 +46,21 @@ test('no session, another login, another site and a caller without the pod secre
   expect((await go('/api/tasks', { method: 'POST', headers: { origin: 'https://evil.example' }, body: '{}' })).status).toBe(403)
   expect((await fetch(env.FLISK_POD_URL + '/api/status', { headers: { 'x-flisk-surface': 'app' } })).status).toBe(404)
   expect(() => podDoor({ secret: 'short', app: { url: '', headers: {} }, approvals: { url: '', headers: {}, key: '' } })).toThrow('32 characters')
+})
+
+test('the browser gets the very files the Mac app loads, and neither shell has a screen of its own (ADR-187)', async () => {
+  for (const path of ['/index.html', '/astryx.js', '/astryx.css']) {
+    const [mac, browser] = [await fetch(s.url + path), await go(path)]
+    expect([path, browser.status]).toEqual([path, 200])
+    expect(Bun.hash(await browser.arrayBuffer())).toBe(Bun.hash(await mac.arrayBuffer()))
+  }
+  const root = join(import.meta.dir, '..', '..')
+  const files = [...readdirSync(join(root, 'app/hosted')), ...readdirSync(join(root, 'mac'), { recursive: true })].map(String)
+  expect(files.filter((f) => /\.(html|css|tsx|jsx|js)$/.test(f) && !f.startsWith('build/'))).toEqual([])
+})
+
+test('a pod starts the app again after an update, and stops for any other reason', async () => {
+  const codes = [RESTART, RESTART, 0]
+  expect(await keepRunning(async () => codes.shift()!)).toBe(0)
+  expect(codes).toEqual([])
 })

@@ -164,7 +164,9 @@ test('the sign-in page keeps the link and the cookie of the app, and sends a sig
   const page = await go(new Response(`<a href="${link}">Sign in with Flisk</a>`, { status: 401, headers: { 'set-cookie': '__Host-hx_login=abc; Path=/; Secure' } }))
   expect(page.status).toBe(200)
   expect(page.headers.get('set-cookie')).toContain('__Host-hx_login=abc')
-  expect(await page.text()).toContain(`class="btn" href="${link}"`)
+  const html = await page.text()
+  expect(html).toContain(`class="btn" href="${link}"`)
+  expect(html).toContain('open to invited accounts for now') // the app behind it lets in a fixed list of logins
   const signedIn = await go(new Response('app'))
   expect([signedIn.status, signedIn.headers.get('location')]).toEqual([302, '/'])
   expect((await go(new Response('down', { status: 502 }))).status).toBe(502)

@@ -309,4 +309,5 @@ html:not(.js) .jobs { display: none; }
 .signin ol { counter-reset: step; display: grid; gap: 14px; color: var(--ink2); font-size: 17px; }
 .signin li { counter-increment: step; position: relative; padding-left: 28px; }
 .signin li::before { content: counter(step); position: absolute; left: 0; color: var(--acc); font-family: var(--mono); }
+.signin p { color: var(--ink2); }
 .signin li b { color: var(--ink); font-weight: 500; }

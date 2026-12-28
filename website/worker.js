@@ -20,6 +20,7 @@ const signinPage = (link) => `<!doctype html>
 <li><b>Describe a task</b> in plain words. It works in its own cloud folder, not on your computer.</li>
 <li><b>Say yes or no</b> to each change and command.</li>
 </ol>
+<p>The browser version is open to invited accounts for now. The Mac app is open to everyone.</p>
 <div class="acts"><a class="btn" href="${link}">Sign in with Flisk</a><a class="btn alt" href="/#install">Get the Mac app</a></div>
 </main>
 </body>

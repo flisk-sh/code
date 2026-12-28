@@ -39,4 +39,5 @@ Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Appl
 Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.
 
 Links: `flisk-code://new?q=<text>` opens New Task with the text in the message box. It is never sent by itself, since any
-page or app can open such a link.
+page or app can open such a link. `flisk-code://cabinet?add=<id>,<id>` puts servers of mcps.flisk.si in Settings,
+Cabinet, turned off (ADR-188).

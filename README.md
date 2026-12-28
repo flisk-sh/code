@@ -101,7 +101,7 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 
 flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read, write and command tools behind a permission gate, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
 
-**Status:** active development (M0–M4 shipped). The launcher, loopback server, permission gate, undo journal, write/command tools, subagents, workflows, skills, MCP client, scheduled routines, per-task worktrees, Autopilot mode and budget check are shipped; streaming replies, long-context compaction and connectors remain open in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
+**Status:** active development (M0–M4 shipped). The launcher, loopback server, permission gate, undo journal, write/command tools, subagents, workflows, skills, MCP client, scheduled routines, per-task worktrees, Autopilot mode and budget check are shipped; streaming replies, long-context compaction and MCP servers with an account remain open in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
 
 ### Prerequisites
 
@@ -200,6 +200,8 @@ In the message box, `/model` opens the model picker and `/model nexus` switches 
 Start with `--terminal` to type in your own shell in the Terminal panel. Open the printed `terminal:` link once. A command in a reply can be pasted there; you press Enter ([ADR-127](docs/adr/0127-person-terminal-in-panel.md)).
 
 Add `--mcp linear-server` to let Claude use that one server you added with `claude mcp add` (sign in once with `/mcp` in `claude`). It works in Co-pilot mode only, and every call asks you first ([ADR-128](docs/adr/0128-connectors-through-one-gateway.md)).
+
+Servers from [mcps.flisk.si](https://mcps.flisk.si) that need no account work with every model: Settings, Cabinet, then a yes on the approvals page for each one ([ADR-188](docs/adr/0188-cabinet-of-mcp-servers.md)).
 
 ### Examples
 
@@ -440,7 +442,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 
 ## 🗺 Roadmap
 
-The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies, long-context compaction, app-held connector tokens, and an MCP client for non-Claude providers) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
+The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies, long-context compaction, and outside servers that need an account) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
 
 ## 🤝 Contributing
 

@@ -30,6 +30,9 @@ model has a fixed tool list and no ask-the-user tool, so it asks in prose and th
    the outcome "needs owner" (ADR-164) with the question, whatever `GOAL:` line the model wrote. The task list shows the hand and
    "Needs you: <question>", and `list_tasks` and the notification (ADR-167) say the same. The next message ends it. It is read from the
    transcript, so it holds after a restart.
+6. Amended 2026-12-28. **A `GOAL:` line may follow the block.** The model is asked to end with both, and "hello?" showed the raw
+   block with no buttons. The line is skipped when looking for the block. An answer to a greeting or a plain question also
+   loses its `GOAL:` line, since nothing was asked to be done.
 
 ## Why a convention and not a tool
 

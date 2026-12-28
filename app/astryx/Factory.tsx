@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
 import { DEMO, openApprovals } from './agent'
 import { startMode } from './default-mode'
-import { answerMessage, askCardOf, asksCard, canPause, cannotTake, cardOf, dependentsOf, heldNote, modeName, modeOf, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnCard } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, canPause, cannotTake, cardOf, dependentsOf, heldNote, isChat, modeName, modeOf, needsYou, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
 
 export { waitsOn, waitsOnCard, stoppedNote }
@@ -82,6 +82,8 @@ export function useFactory(taskId, select, defaultMode) {
   const here = started && pending?.id === started && from.current === taskId ? pending : undefined
   // A picked mode is about the task it was picked in.
   useEffect(() => choose(taskId == null ? fromDefault : null), [taskId, fromDefault])
+  // What was said about a message belongs to the page it was typed on.
+  useEffect(() => { setRefusal(''); setNotice('') }, [taskId])
   // A goal another program proposed (factory_propose) waits here until the person has it planned.
   const proposed = runs.find((r) => r.state === 'proposed' && r.id !== started)
   const planProposed = async () => {
@@ -105,20 +107,19 @@ export function useFactory(taskId, select, defaultMode) {
   const take = async (text, images = []) => {
     const route = routeOf(chosen, run, here)
     if (route === 'answer') return answer(text, images)
-    if (route === 'chat') return null
+    if (route === 'chat' || (route === 'goal' && !images.length && isChat(text))) return null
     setRefusal('')
-    if (queuesGoal(route, chosen)) {
-      try {
-        await call('/api/factory', { goal: text, mode: chosen, queue: true, ...(images.length ? { images } : {}) })
-        setNotice(`Queued: Factory starts it when the current run ends (${modeName(chosen)}).`)
-        await load()
-        return true
-      } catch (err) { setRefusal(describeError(err)); return false }
-    }
     setNotice('')
     try {
       // Not `chosen`: a goal sent while a run is only being planned has no pick of its own, and the server refuses a mode that is not co or auto.
-      const made = await call('/api/factory', { goal: text, mode: modeOf(chosen, run, here), ...(images.length ? { images } : {}) })
+      // A run that works keeps the goal in the queue; one that only waits for the person gives way to it.
+      const mode = queuesGoal(route, chosen) ? chosen : modeOf(chosen, run, here)
+      const made = await call('/api/factory', { goal: text, mode, queue: true, ...(images.length ? { images } : {}) })
+      if (made.queued) {
+        setNotice(`Queued: Factory starts it when the current run ends (${modeName(mode)}).`)
+        await load()
+        return true
+      }
       await call(`/api/factory/${made.id}`, { do: 'plan' })
       choose(null)
       from.current = taskId
@@ -149,7 +150,8 @@ export function useFactory(taskId, select, defaultMode) {
   /** One click on an option of a single question answers it. */
   const answerWith = async (text) => { setRefusal(''); return post(text, []) }
   const note = held && typedTo === taskId ? heldNote(run, !!openApprovals) : ''
-  return { notice, note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
+  const needs = runs.filter(needsYou).map((r) => String(r.planTask))
+  return { needs, notice, note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
 
 /** The question card of a chat task (ADR-168): the open task's latest assistant message ends with an ask block, nothing
@@ -243,7 +245,7 @@ export function FactoryProgress({ factory, busy }) {
       ))}
       {waitsOn(run, !!openApprovals) && <Text type="supporting">{waitsOn(run, !!openApprovals)}</Text>}
       {stoppedNote(run) && <Text type="supporting" color="secondary">{stoppedNote(run)}</Text>}
-      {run.why && run.state !== 'paused' && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
+      {run.why && run.state !== 'paused' && !waitsOn(run, !!openApprovals).includes(run.why.replace(/\.$/, '')) && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
       {run.kept?.length > 0 && <Text type="supporting" color="secondary">Kept because nothing else has their work: {run.kept.join(', ')}</Text>}
       {hits.map((x) => (
         <HStack key={x.rule} gap={1} vAlign="center" wrap="wrap">
@@ -262,6 +264,7 @@ export function FactoryProgress({ factory, busy }) {
       {factory.error && <Text type="supporting" color="error">{factory.error}</Text>}
       <HStack gap={1} wrap="wrap">
         {asksCard(run) && !run.stopped && run.state !== 'done' && openApprovals && <Button label="Open approvals" variant="primary" size="sm" onClick={openApprovals} />}
+        {run.state === 'asking' && !run.stopped && !run.questions.length && <Button label="Try again" variant="primary" size="sm" onClick={to('answer', { text: 'Try again.' })} />}
         {canPause(run) && <Button label="Pause" variant="secondary" size="sm" onClick={to('pause')} />}
         {run.why?.startsWith('Retrying: ') && <Button label="Retry now" variant="secondary" size="sm" onClick={to('retry')} />}
         {run.state === 'paused' && <Button label="Resume" variant="secondary" size="sm" onClick={to('resume')} />}

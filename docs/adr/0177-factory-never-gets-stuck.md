@@ -23,6 +23,10 @@ Many Factory reports are the same problem: the run stops in a state where the on
     approvals page can send it. A run that starts its own plan has no card, so Settings holds the cap a new run begins with; the default stays 50 million.
     At 80% the person is told once, in the journal and by a notification. An extension adds the run's own cap, not 50 million. The run shows
     "41.0M of 50M tokens used". Money is still not shown (ADR-145).
+11. Amended 2026-12-28. Typing always gets an answer. A greeting or a plain question typed in a Factory mode is a chat message, not a goal.
+    A run that only waits for the person (a question, a plan, a step that failed) gives way to the next goal they send: it is paused, and Resume
+    brings its question or plan back. A run that works keeps the new goal in the queue. A goal another program proposes moves nothing.
+    A model's rate limit does not count towards the eight failed steps that hand a run to the person.
 
 ## Alternatives considered
 

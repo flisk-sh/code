@@ -19,7 +19,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
   dirs.push(dir)
   mkdirSync(join(dir, '.git'))
   const w = {
-    checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
+    fetchFail: false, checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
     reviews: [] as object[], decision: null as string | null, mergeSays: '', cap: 0, threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
@@ -33,6 +33,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     const a = argv[0] === 'git' ? argv.slice(1).filter((x, i, all) => x !== '-c' && all[i - 1] !== '-c') : argv.slice(1)
     const line = a.join(' ')
     if (argv[0] === 'git') {
+      if (a[0] === 'fetch' && w.fetchFail) return { code: null, out: '', err: 'hint: grafts are deprecated\nhint: use git replace\n' }
       if (a[0] === 'rev-parse' && a[1]?.includes(':')) return ok(w.blobs[a[1].split(':')[1]!] ?? 'blob0')
       if (a[0] === 'rev-parse' && a[1] === 'FETCH_HEAD' && w.fetched) return ok(w.fetched)
       if (a[0] === 'merge' && w.fetched) { w.head = w.fetched; w.log.push(line); return ok() }
@@ -1713,6 +1714,45 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     expect((await t.get()).queue).toHaveLength(1)
     expect((await t.call('/api/factory', { do: 'unqueue', id: q.body.queued.id })).body.queue).toEqual([])
     expect((await t.call('/api/factory', { goal: 'x' })).status).toBe(409)
+  })
+
+  test('a run that only waits for the person gives way to the goal they send, and Resume brings its question back', async () => {
+    const t = world({ plan: { questions: [{ q: 'Which one?', options: ['A', 'B'] }], predicates: [], items: [] } })
+    const id = (await t.call('/api/factory', { goal: 'old', mode: 'auto' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    await t.tick(3)
+    expect((await t.call(`/api/factory/${id}`)).body.state).toBe('asking')
+    // Another program sends no queue flag: it never moves the person's run.
+    expect((await t.call('/api/factory', { goal: 'program' })).status).toBe(409)
+    const made = await t.call('/api/factory', { goal: 'new', mode: 'auto', queue: true })
+    expect([made.status, made.body.goal]).toEqual([201, 'new'])
+    const old = (await t.call(`/api/factory/${id}`)).body
+    expect([old.state, old.why]).toEqual(['paused', expect.stringContaining('Press Resume')])
+    await t.call(`/api/factory/${made.body.id}`, { do: 'stop' })
+    const back = (await t.call(`/api/factory/${id}`, { do: 'resume' })).body
+    expect([back.state, back.questions]).toEqual(['asking', ['Which one?']])
+  })
+
+  test('a goal with pictures is not queued without them: it is refused and says so', async () => {
+    const t = world()
+    await t.started()
+    const base64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString('base64')
+    const got = await t.call('/api/factory', { goal: 'like this', queue: true, images: [{ name: 'a.png', mediaType: 'image/png', base64 }] })
+    expect([got.status, got.body.error]).toEqual([409, expect.stringContaining('pictures')])
+  })
+
+  test('model rate limits do not count as failed steps, and git advice is not given as the reason', async () => {
+    const t = world({ sends: Array.from({ length: 8 }, () => ({ retry: true, error: 'limit' })) })
+    const id = (await t.call('/api/factory', { goal: 'g', mode: 'auto' })).body.id
+    await t.call(`/api/factory/${id}`, { do: 'plan' })
+    for (let n = 0; n < 8; n++) { await t.tick(); t.w.clock += 3_600_000 }
+    expect(t.w.sends).toHaveLength(0)
+    t.w.fetchFail = true
+    await t.tick()
+    const r = (await t.call(`/api/factory/${id}`)).body
+    expect(r.state).toBe('planning')
+    expect(r.why).toContain('fetching the base failed: no answer in time')
+    expect(r.why).not.toContain('hint')
   })
 
   test('Remove unqueues a goal through the run address', async () => {

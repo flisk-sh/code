@@ -109,7 +109,7 @@ import {
   WrenchScrewdriverIcon,
   BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
-import { useAgent, openApprovals, chooseFolder, DEMO } from './agent'
+import { useAgent, approvalsBy, openApprovals, chooseFolder, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
@@ -129,7 +129,7 @@ import { SetAside } from './SetAside'
 import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, ProposedGoal, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
-import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot } from './factory-steps'
+import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot, where as approvalsWhere } from './factory-steps'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -772,7 +772,7 @@ function Thread({ agent, onOpen, onPaste }) {
       {agent.undo && <ChatSystemMessage>{agent.undo.text}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch" className="s20-waiting">
-          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(the “approvals:” line printed in your terminal).'}</span></span></span>
+          <span className="fl-act-row s20-waiting-row"><span className="fl-act-mark"><Icon icon={ClockIcon} size="sm" color="secondary" label="Waiting for approval" /></span><span className="fl-act-body"><span className="fl-act-label">Waiting for you: {waiting.title}</span><span className="fl-elapsed s20-waiting-hint">Decide {approvalsWhere(approvalsBy)}.</span></span></span>
           <div className="s20-waiting-cmd"><CodeBlock code={waiting.summary} isWrapped maxHeight={160} size="sm" width="100%" /></div>
           {openApprovals && <HStack><Button label="Open approvals" variant="secondary" size="sm" onClick={openApprovals} /></HStack>}
           {/* The Mac app draws the card in a native view over the bottom of the thread (ADR-105): keep room under the last row so nothing stays covered. */}
@@ -1069,7 +1069,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
         }
       }}
       placeholder={(starting && `Starting “${truncate(starting.replace(/\s+/g, ' '), 60)}”…`) || placeholderFor(factory.route, factory.mode, factory.run) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
-      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.notice ? { type: 'warning', message: factory.notice } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card, !!openApprovals) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card, !!openApprovals) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.notice ? { type: 'warning', message: factory.notice } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card, !!openApprovals) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card, !!openApprovals) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${approvalsBy === 'button' ? 'with the Open approvals button.' : openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(starting || agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -1401,7 +1401,7 @@ export function Details({ agent, factory, onOpen }) {
           </Fragment>
         ))}
         {approvals.map((a) => (
-          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in about ${Math.ceil(a.remainingMs / 60_000)} min`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(the “approvals:” line printed in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
+          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in about ${Math.ceil(a.remainingMs / 60_000)} min`}. Decide ${approvalsWhere(approvalsBy)}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
         ))}
       </VStack>
       {hasTask && (

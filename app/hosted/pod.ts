@@ -1,0 +1,49 @@
+// Runs Flisk Code in a cloud machine (pod) for the browser version. The app keeps listening on loopback only, with its
+// own Host, Origin and token checks (ADR-121); this door is the one thing the network reaches. It answers only requests
+// that carry the pod secret, which the Worker adds after sign-in (worker.ts), and hands them to the app or to the
+// approvals page. Run: FLISK_POD_SECRET=... bun app/hosted/pod.ts <project folder>
+import { timingSafeEqual } from 'node:crypto'
+import { resolve } from 'node:path'
+import { start } from '../server/index'
+
+type Side = { url: string; headers: Record<string, string> }
+export interface PodOpts { secret: string; app: Side; approvals: Side & { key: string }; fetch?: typeof fetch }
+
+const HOP = ['host', 'cookie', 'authorization', 'connection', 'content-length', 'x-flisk-pod-secret', 'x-flisk-surface', 'x-approval-nonce']
+const same = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+export function podDoor(o: PodOpts): (req: Request) => Promise<Response> {
+  if (o.secret.length < 32) throw new Error('FLISK_POD_SECRET must be at least 32 characters')
+  return async (req) => {
+    if (!same(req.headers.get('x-flisk-pod-secret') ?? '', o.secret)) return new Response('not found', { status: 404 })
+    const surface = req.headers.get('x-flisk-surface')
+    if (surface !== 'app' && surface !== 'approvals') return new Response('not found', { status: 404 })
+    const url = new URL(req.url)
+    // The approvals page reads its key from the fragment (ADR-105). Only this origin, behind the sign-in, ever gets it.
+    if (surface === 'approvals' && url.pathname === '/') return new Response(null, { status: 302, headers: { location: `/approvals.html#${o.approvals.key}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } })
+    const side = surface === 'app' ? o.app : o.approvals
+    const headers = new Headers(req.headers)
+    const given = req.headers.get('x-approval-nonce')
+    for (const h of HOP) headers.delete(h)
+    if (surface === 'approvals' && given) headers.set('x-approval-nonce', given) // the page's own key, checked by the approvals server
+    for (const [k, v] of Object.entries(side.headers)) headers.set(k, v)
+    if (headers.has('origin')) headers.set('origin', side.url) // the Worker has compared it with the site's own origin
+    const res = await (o.fetch ?? fetch)(side.url + url.pathname + url.search, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer(), redirect: 'manual', signal: req.signal })
+    const out = new Headers(res.headers)
+    for (const h of ['content-encoding', 'content-length', 'transfer-encoding', 'set-cookie']) out.delete(h)
+    return new Response(res.body, { status: res.status, headers: out })
+  }
+}
+
+if (import.meta.main) {
+  const secret = process.env.FLISK_POD_SECRET ?? ''
+  delete process.env.FLISK_POD_SECRET // commands the agent runs must not find it
+  const s = start(0, { projectRoot: resolve(process.argv[2] ?? process.cwd()), keyPath: process.env.FLISK_KEY_FILE, keepThreads: true })
+  const door = podDoor({ secret, app: { url: s.url, headers: { authorization: `Bearer ${s.token}` } }, approvals: { url: s.approval.url, headers: {}, key: s.approval.secret } })
+  // A turn stays open while a card waits for its answer.
+  const server = Bun.serve({ hostname: '0.0.0.0', port: Number(process.env.PORT ?? 8080), idleTimeout: 0, fetch: door })
+  console.log(`pod door on port ${server.port}`)
+}

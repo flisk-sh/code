@@ -400,6 +400,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-183](docs/adr/0183-autopilot-asks-before-destructive-commands.md) Autopilot asks before a short list of destructive commands
 - [ADR-184](docs/adr/0184-website-in-the-shared-style.md) The website uses the shared style of the Flisk product sites
 - [ADR-185](docs/adr/0185-room-for-contributors.md) Higher size caps so contributors can build the roadmap
+- [ADR-186](docs/adr/0186-browser-version-on-flisk-tools.md) The browser version runs on Flisk's own tools, with one machine per person
 - [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
 - [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
 - [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access

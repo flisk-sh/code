@@ -7,7 +7,7 @@ import { Button } from '@astryxdesign/core/Button'
 import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Text } from '@astryxdesign/core/Text'
 import { describeError } from '../web/dom.js'
-import { DEMO, openApprovals } from './agent'
+import { DEMO, approvalsBy, openApprovals } from './agent'
 import { startMode } from './default-mode'
 import { answerMessage, askCardOf, asksCard, canPause, cannotTake, cardOf, dependentsOf, heldNote, isChat, modeName, modeOf, needsYou, pendingAll, pendingOf, queueRows, queuesGoal, questionsOf, routeOf, runOfTask, stepsOf, stoppedNote, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnCard } from './factory-steps'
 import { Checklist } from './Steps'
@@ -131,7 +131,7 @@ export function useFactory(taskId, select, defaultMode) {
   const held = routeOf(chosen, run, here) === 'held'
   const cannot = (message) => {
     if (queuesGoal(routeOf(chosen, run, here), chosen) && message.length <= TEXT_LIMIT) { setRefusal(''); return '' }
-    const why = cannotTake(routeOf(chosen, run, here), message, run, !!openApprovals)
+    const why = cannotTake(routeOf(chosen, run, here), message, run, approvalsBy)
     setRefusal(held ? '' : why)
     setTypedTo(held ? taskId : null)
     // The one thing such a message can mean is "go on": take the person to where they can say so.
@@ -149,7 +149,7 @@ export function useFactory(taskId, select, defaultMode) {
   const pick = (i, option) => setPicks((p) => ({ ...p, [i]: p[i] === option ? undefined : option }))
   /** One click on an option of a single question answers it. */
   const answerWith = async (text) => { setRefusal(''); return post(text, []) }
-  const note = held && typedTo === taskId ? heldNote(run, !!openApprovals) : ''
+  const note = held && typedTo === taskId ? heldNote(run, approvalsBy) : ''
   const needs = runs.filter(needsYou).map((r) => String(r.planTask))
   return { needs, notice, note, card, picks, pick, answer, answerWith, run, mode: modeOf(chosen, run, here), route: routeOf(chosen, run, here), chosen, choose, take, cannot, act, proposed, planProposed, pending, stopPending, error: refusal || error || retrying }
 }
@@ -243,9 +243,9 @@ export function FactoryProgress({ factory, busy }) {
           </HStack>
         </VStack>
       ))}
-      {waitsOn(run, !!openApprovals) && <Text type="supporting">{waitsOn(run, !!openApprovals)}</Text>}
+      {waitsOn(run, approvalsBy) && <Text type="supporting">{waitsOn(run, approvalsBy)}</Text>}
       {stoppedNote(run) && <Text type="supporting" color="secondary">{stoppedNote(run)}</Text>}
-      {run.why && run.state !== 'paused' && !waitsOn(run, !!openApprovals).includes(run.why.replace(/\.$/, '')) && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
+      {run.why && run.state !== 'paused' && !waitsOn(run, approvalsBy).includes(run.why.replace(/\.$/, '')) && <Text type="supporting" color={run.state === 'done' ? 'secondary' : 'error'}>{run.why}</Text>}
       {run.kept?.length > 0 && <Text type="supporting" color="secondary">Kept because nothing else has their work: {run.kept.join(', ')}</Text>}
       {hits.map((x) => (
         <HStack key={x.rule} gap={1} vAlign="center" wrap="wrap">

@@ -7,7 +7,8 @@ import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandP
 import { Popover } from '@astryxdesign/core/Popover'
 import { useToast } from '@astryxdesign/core/Toast'
 import { ArrowTopRightOnSquareIcon, CheckIcon, ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, PlusIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
-import { DEMO, openApprovals } from './agent'
+import { DEMO, approvalsBy, openApprovals } from './agent'
+import { where } from './factory-steps'
 import { LOGOS } from './logos'
 import { buildRows, companyOf, searchRows } from './models'
 import { call } from '../web/api.js'
@@ -114,7 +115,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
     if (!res?.ok) { say('Could not ask to turn it on. Try again.', 'error'); return }
     setWanted(r)
     openApprovals?.()
-    say(`To turn on Claude, confirm it on the approvals page ${openApprovals ? '(⇧⌘A).' : '(the “approvals:” link in your terminal).'}`)
+    say(`To turn on Claude, confirm it ${where(approvalsBy)}.`)
     loadStatus()
   }
 

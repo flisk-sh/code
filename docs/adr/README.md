@@ -1,4 +1,4 @@
-# ADR index: ADR-0101 to ADR-0184
+# ADR index: ADR-0101 to ADR-0186
 
 Index of the Flisk Code decision records. The status is the word in each ADR file: Proposed, Accepted, Superseded by ADR-N or Rejected ([ADR-181](0181-what-an-adr-status-means.md)). `scripts/check-invariants.mjs` fails when the two differ. Updated 2026-12-27.
 
@@ -27,7 +27,7 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0121 | Host, Origin and cookie exchange for the local server | Accepted | [0121-host-origin-cookie-exchange.md](0121-host-origin-cookie-exchange.md) |
 | 0122 | Optional Playwright as a named browser driver for the image-egress test | Rejected | [0122-optional-playwright-egress-browser-driver.md](0122-optional-playwright-egress-browser-driver.md) |
 | 0123 | Astryx (React) UI as a pre-built bundle | Accepted | [0123-astryx-react-ui.md](0123-astryx-react-ui.md) |
-| 0124 | Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods | Rejected | [0124-hosted-code-flisk-si.md](0124-hosted-code-flisk-si.md) |
+| 0124 | Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods | Superseded by ADR-186 | [0124-hosted-code-flisk-si.md](0124-hosted-code-flisk-si.md) |
 | 0125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Accepted | [0125-external-agent-behind-our-approvals.md](0125-external-agent-behind-our-approvals.md) |
 | 0126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted | [0126-co-pilot-and-autopilot.md](0126-co-pilot-and-autopilot.md) |
 | 0127 | A terminal the person can type in, on its own loopback origin | Accepted | [0127-person-terminal-in-panel.md](0127-person-terminal-in-panel.md) |
@@ -89,3 +89,4 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0183 | Autopilot asks before a short list of destructive commands | Accepted | [0183-autopilot-asks-before-destructive-commands.md](0183-autopilot-asks-before-destructive-commands.md) |
 | 0184 | The website uses the shared style of the Flisk product sites | Accepted | [0184-website-in-the-shared-style.md](0184-website-in-the-shared-style.md) |
 | 0185 | Higher size caps so contributors can build the roadmap | Accepted | [0185-room-for-contributors.md](0185-room-for-contributors.md) |
+| 0186 | The browser version runs on Flisk's own tools, with one machine per person | Accepted | [0186-browser-version-on-flisk-tools.md](0186-browser-version-on-flisk-tools.md) |

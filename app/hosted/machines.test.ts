@@ -1,19 +1,26 @@
-import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { type Env, serviceToken } from './fleet'
-import { type Db, machineFor, MACHINE_PATH, START_SH } from './machines'
+import { Machine, machineFor, MACHINE_PATH, type Machines, setUp, START_SH, storeFor } from './machines'
 import { podDoor } from './pod'
 
 const OK = { status: 200, body: { exitCode: 0 } as Record<string, unknown> }
 
 function world() {
-  const sqlite = new Database(':memory:')
-  const db: Db = { prepare: (sql) => ({ bind: (...v) => ({ run: async () => ({ meta: { changes: sqlite.prepare(sql).run(...(v as string[])).changes } }), first: async () => sqlite.prepare(sql).get(...(v as string[])) }) }) }
   const pods = new Map<string, { secret: string; owner: string }>()
-  const w = { connected: true, gone: false, away: false, runs: OK, calls: [] as string[], later: [] as Promise<unknown>[], time: 1_000_000 }
-  const go = (login: string, path = '/', init: RequestInit = {}, surface: 'app' | 'approvals' = 'app') => {
+  const w = { connected: true, gone: false, away: false, runs: OK, calls: [] as string[], time: 1_000_000 }
+  // The Durable Objects: one storage for each name. The alarm goes off when the test calls settle().
+  const objects = new Map<string, Machine>(), due = new Set<Machine>()
+  const all: Machines = { idFromName: (n) => n, get: (id) => objects.get(id as string) ?? make(id as string) }
+  const make = (name: string): Machine => {
+    const kept = new Map<string, unknown>()
+    const storage = { get: async (k: string) => structuredClone(kept.get(k)), put: async (k: string, v: unknown) => void kept.set(k, structuredClone(v)), deleteAll: async () => kept.clear(), setAlarm: async () => void due.add(object) }
+    const object: Machine = new Machine({ storage }, { FLISK_HOSTED_SESSION_SECRET: 's'.repeat(40) }, fleetOf)
+    objects.set(name, object)
+    return object
+  }
+  const fleetOf = (login: string) => {
     const act = <T>(name: string, v: T) => { w.calls.push(`${login} ${name}`); return Promise.resolve(v) }
-    const fleet = {
+    return {
       connections: () => act('connections', { status: 200, body: { connections: w.connected ? [{ provider: 'x' }] : [] } }),
       create: () => { const id = `pod${pods.size + 1}`; pods.set(id, { secret: '', owner: login }); return act('create', { status: 201, body: { id } }) },
       write: (id: string, p: string, text: string) => { if (p.endsWith('secret')) pods.get(id)!.secret = text; return act('write', w.gone ? { status: 410, body: { error: 'gone' } } : OK) },
@@ -21,6 +28,8 @@ function world() {
       share: (id: string) => act('share', { status: 200, body: { url: `https://${id}.example/` } }),
       stop: (id: string) => { pods.delete(id); return act('stop', OK) },
     }
+  }
+  const go = (login: string, path = '/', init: RequestInit = {}, surface: 'app' | 'approvals' = 'app') => {
     const f = (async (u: string, i: RequestInit) => {
       const id = new URL(u).hostname.split('.')[0]!
       if (w.away) return new Response('asleep', { status: 502 })
@@ -28,10 +37,10 @@ function world() {
       const door = podDoor({ secret: pods.get(id)!.secret, app: side, approvals: { ...side, key: 'k' }, fetch: (async () => new Response(`app on ${id}`)) as unknown as typeof fetch })
       return door(new Request(u, i))
     }) as unknown as typeof fetch
-    return machineFor({ db, fleet, login, secret: 's'.repeat(40), later: (p) => void w.later.push(p), fetch: f, now: () => w.time })(new Request(`https://code.flisk.si${path}`, init), surface)
+    return machineFor({ store: storeFor(all, login), fleet: fleetOf(login), login, secret: 's'.repeat(40), fetch: f, now: () => w.time })(new Request(`https://code.flisk.si${path}`, init), surface)
   }
   const text = async (...a: Parameters<typeof go>) => (await go(...a)).text()
-  const settle = () => Promise.all(w.later)
+  const settle = async () => { const now = [...due]; due.clear(); await Promise.all(now.map((m) => m.alarm())) }
   return { w, go, text, settle, pods }
 }
 
@@ -87,6 +96,19 @@ test('a failed start shows why and can be tried again on the same machine; delet
   expect(pods.size).toBe(1)
   expect(await text('ann', `${MACHINE_PATH}?do=delete`, { method: 'POST' })).toContain('is deleted')
   expect(pods.size).toBe(0)
+})
+
+test('a set-up that hangs is started again, and a late machine that nobody wants is stopped', async () => {
+  const { w, text, settle } = world()
+  await text('ann')
+  w.time += 300_000 // the alarm never came
+  expect(await text('ann')).toContain('Starting your machine')
+  await settle()
+  expect(await text('ann')).toBe('app on pod1')
+  const stopped: string[] = []
+  const fleet = { create: async () => ({ status: 201, body: { id: 'late' } }), stop: async (id: string) => { stopped.push(id); return OK } } as unknown as Parameters<typeof setUp>[1]
+  await setUp({ login: 'ann', nonce: 'n', at: 1, state: 'starting' }, fleet, 's', async () => false)
+  expect(stopped).toEqual(['late'])
 })
 
 test('a call to Fleet is signed with the newest key, for one person and one action', async () => {

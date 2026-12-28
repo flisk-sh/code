@@ -36,8 +36,8 @@ export const asksCard = (run) => (run.state === 'paused' && run.extend ? !!run.c
 const DECIDED = 'Your answer is in. Factory reads it by itself within a minute.'
 const decided = (run) => !asksCard(run) && (run.state === 'approval' || (run.state === 'paused' && run.extend && run.decided) || run.items.some((i) => i.decided))
 
-/** Where the card is: the app's own window opens it; in a browser only the link in the terminal does. */
-const where = (native) => `on the approvals page ${native ? '(⇧⌘A)' : '(the “approvals:” link in your terminal)'}`
+/** Where the card is: the Mac app's own window ('shortcut'), the page behind the button ('button'), or only the link in the terminal. */
+export const where = (by) => `on the approvals page${by === 'button' ? '' : by === 'shortcut' || by === true ? ' (⇧⌘A)' : ' (the “approvals:” link in your terminal)'}`
 const since = (run) => (run.waitingSince ? ` Waiting since ${new Date(run.waitingSince).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.` : '')
 
 /** The one thing a run waits on the person for, or ''. */

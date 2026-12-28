@@ -1,6 +1,6 @@
 # ADR-124: Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods
 
-**Status:** Rejected (2026-12-26). Nothing is built. Open it again when a user asks for it
+**Status:** Superseded by ADR-186 (2026-12-28). It was rejected on 2026-12-26 as not built, but a first version was already running, deployed by hand
 **Date:** 2026-12-03
 **Supersedes:** ADR-101 for the hosted product only, if accepted. ADR-101 keeps governing the local build until then. Accepting this ADR must also change ADR-101's status.
 

@@ -77,6 +77,8 @@ export interface Deps {
   terminal?: boolean
   /** Keep threads across restarts (ADR-131). The launcher turns it on. */
   keepThreads?: boolean
+  /** Gets the lines that ask for a restart after an update. Default: printed, for the Mac app to read. */
+  announce?: (line: string) => void
   /** A key file for one outside program to drive tasks, in Co-pilot only (ADR-153). Off by default. */
   agentApi?: boolean
 }
@@ -347,7 +349,7 @@ export function start(port = 0, deps: Deps = {}) {
   // Factory answers its own routes: ask() reaches only the task routes.
   const runs = async () => ((await (await factory.handle(new Request('http://127.0.0.1/api/factory')))!.json()) as { runs: { state: string }[] }).runs
   const working = async () => (((await ask('GET', '/api/tasks', undefined)).body as { tasks?: { canStop?: boolean }[] }).tasks ?? []).some((t) => t.canStop)
-  const update = { exec: deps.exec ?? exec, fetch: deps.fetch, enabled: () => settings.autoUpdate !== false, announce: (line: string) => console.log(line) }
+  const update = { exec: deps.exec ?? exec, fetch: deps.fetch, enabled: () => settings.autoUpdate !== false, announce: deps.announce ?? ((line: string) => console.log(line)) }
   const selfUpdate = createSelfUpdate({ ...update, repo: selfRoot, runs, working })
   // The finished Mac app says where it is and which version it has. A checkout does not: it rebuilds from main instead.
   const [bundle, version] = [process.env.FLISK_APP_BUNDLE, process.env.FLISK_APP_VERSION]

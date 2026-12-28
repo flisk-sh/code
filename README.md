@@ -1,10 +1,12 @@
 <div align="center"><a name="readme-top"></a>
 
-[![flisk-code: you approve, or Autopilot](docs/images/banner.png)](https://github.com/flisk-sh/code)
+[![flisk-code: you approve, or Autopilot](docs/images/banner.png)](https://code.flisk.si)
 
 # flisk-code
 
 **A lean coding agent that stays in your folder**
+
+**[See it on code.flisk.si](https://code.flisk.si)**
 
 flisk-code runs on your machine and works in the one project folder you start it from.<br/>
 It asks before it writes or runs anything. By default it talks to flisk-inference; OpenCode Go and Nexus (Fireworks) are one key away in the model picker.
@@ -43,7 +45,7 @@ Drag **Flisk Code.app** onto Applications to keep it, or keep `Flisk-Code-macOS.
 
 To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for the build and run `mac/notarize.sh` ([details](mac/README.md)).
 
-**English** · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues) · [Discord](https://discord.gg/qMu5Xn8Kaq) · [Sponsor](https://github.com/sponsors/flisk-sh)
+**English** · [Website](https://code.flisk.si) · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues) · [Discord](https://discord.gg/qMu5Xn8Kaq) · [Sponsor](https://github.com/sponsors/flisk-sh)
 
 <!-- SHIELD GROUP -->
 
@@ -471,11 +473,11 @@ Sponsors pay for the work behind Flisk: releases, the demo that must always run,
 <!-- LINK GROUP -->
 
 [back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
-[share-linkedin-link]: https://linkedin.com/feed?shareActive=true&text=flisk-code%3A%20a%20lean%20local%20coding%20agent%20https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-linkedin-link]: https://linkedin.com/feed?shareActive=true&text=flisk-code%3A%20a%20lean%20local%20coding%20agent%20https%3A%2F%2Fcode.flisk.si
 [share-linkedin-shield]: https://img.shields.io/badge/-share%20on%20linkedin-black?labelColor=black&logo=linkedin&logoColor=white&style=flat-square
-[share-reddit-link]: https://www.reddit.com/submit?title=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-reddit-link]: https://www.reddit.com/submit?title=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fcode.flisk.si
 [share-reddit-shield]: https://img.shields.io/badge/-share%20on%20reddit-black?labelColor=black&logo=reddit&logoColor=white&style=flat-square
-[share-telegram-link]: https://t.me/share/url?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-telegram-link]: https://t.me/share/url?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fcode.flisk.si
 [share-telegram-shield]: https://img.shields.io/badge/-share%20on%20telegram-black?labelColor=black&logo=telegram&logoColor=white&style=flat-square
-[share-x-link]: https://x.com/intent/tweet?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-x-link]: https://x.com/intent/tweet?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fcode.flisk.si
 [share-x-shield]: https://img.shields.io/badge/-share%20on%20x-black?labelColor=black&logo=x&logoColor=white&style=flat-square

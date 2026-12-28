@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { type Env, serviceToken } from './fleet'
 import { Machine, machineFor, MACHINE_PATH, type Machines, setUp, START_SH, storeFor } from './machines'
 import { podDoor } from './pod'
@@ -125,4 +128,28 @@ test('a call to Fleet is signed with the newest key, for one person and one acti
 
 test('the start script is valid shell', () => {
   expect(Bun.spawnSync(['sh', '-n'], { stdin: Buffer.from(START_SH) }).exitCode).toBe(0)
+})
+
+test('the start script leaves our own door alone, and fails when another program has the port', async () => {
+  const secret = 'd'.repeat(64), side = { url: 'http://127.0.0.1:1', headers: {} }
+  const door = podDoor({ secret, app: side, approvals: { ...side, key: 'k' }, fetch: (async () => new Response('app')) as unknown as typeof fetch })
+  const start = async (answer: (req: Request) => Response | Promise<Response>) => {
+    const home = mkdtempSync(join(tmpdir(), 'pod-')), file = join(home, '.flisk-pod/secret')
+    mkdirSync(join(home, '.flisk-pod'))
+    writeFileSync(file, secret)
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer })
+    try {
+      const run = Bun.spawn(['sh', '-c', START_SH.replaceAll('127.0.0.1:8080', `127.0.0.1:${server.port}`)], { env: { ...process.env, HOME: home }, stderr: 'pipe' })
+      return { code: await run.exited, said: await new Response(run.stderr).text(), left: existsSync(file) }
+    } finally {
+      server.stop(true)
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+  expect(await start(door)).toEqual({ code: 0, said: '', left: false })
+  const other = await start(() => new Response('someone else'))
+  expect(other).toMatchObject({ code: 1, left: false })
+  expect(other.said).toContain('Another program on your machine uses port 8080')
+  // A door with another secret would not let the Worker in either.
+  expect((await start(podDoor({ secret: 'e'.repeat(64), app: side, approvals: { ...side, key: 'k' } }))).code).toBe(1)
 })

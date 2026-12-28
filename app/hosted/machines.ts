@@ -19,11 +19,26 @@ const STUCK_MS = 240_000
 const CONSOLE = 'https://fleet.flisk.si/console'
 const START = '.flisk-pod/start.sh', SECRET = '.flisk-pod/secret'
 
-// Safe to run again: it leaves a door that answers alone. pod.ts deletes the secret file once it has read it.
+// Safe to run again: it leaves our door alone when it answers with this secret, and says so when another program has the port.
+// The secret reaches curl through a pipe, so no command line shows it. pod.ts deletes the file once it has read it.
 export const START_SH = `set -e
 cd "$HOME"
 export PATH="$HOME/.bun/bin:$PATH"
-if curl -s -o /dev/null -m 3 http://127.0.0.1:${PORT}/; then rm -f ${SECRET}; exit 0; fi
+S=$(cat ${SECRET})
+door() { # 0: our door, 7: the port is free, 1: something else
+  code=0
+  got=$(printf 'header = "x-flisk-pod-secret: %s"\nheader = "x-flisk-surface: app"\n' "$S" | curl -s -o /dev/null -D - -m 5 -K - http://127.0.0.1:${PORT}/index.html) || code=$?
+  if printf '%s' "$got" | grep -qi '^x-flisk-door:'; then return 0; fi
+  [ "$code" = 7 ] && return 7
+  return 1
+}
+code=0; door || code=$?
+if [ "$code" != 7 ]; then
+  rm -f ${SECRET}
+  [ "$code" = 0 ] && exit 0
+  echo "Another program on your machine uses port ${PORT}, which Flisk Code needs. Stop that program and try again, or delete the machine." >&2
+  exit 1
+fi
 command -v bun >/dev/null || curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
 [ -d flisk-code/.git ] || { rm -rf flisk-code; git clone -q --depth 1 https://github.com/flisk-sh/code flisk-code; }
 cd flisk-code
@@ -32,7 +47,8 @@ mkdir -p "$HOME/project"
 [ -d "$HOME/project/.git" ] || git init -q "$HOME/project"
 chmod 600 "$HOME/${SECRET}"
 FLISK_POD_SECRET_FILE="$HOME/${SECRET}" setsid nohup bun app/hosted/pod.ts "$HOME/project" >"$HOME/.flisk-pod/log" 2>&1 </dev/null &
-for i in $(seq 1 30); do curl -s -o /dev/null -m 2 http://127.0.0.1:${PORT}/ && exit 0; sleep 1; done
+for i in $(seq 1 30); do door && exit 0; sleep 1; done
+rm -f "$HOME/${SECRET}"
 tail -5 "$HOME/.flisk-pod/log" >&2
 exit 1
 `

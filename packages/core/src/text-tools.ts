@@ -64,12 +64,36 @@ export function parseTextToolCalls(content: string): { text: string; calls: Tool
   }
 }
 
+// Some models (Flisk Wolf) write a call as <parameter name=path>…</parameter> and often leave out which tool it is.
+// Read only when the reply starts with <tool>, so an example in a sentence is never a call. A missing name is filled in
+// only when exactly one tool takes these arguments; anything else stays unread and hideBroken() replaces it.
+const PARAM_BLOCK = /^\s*<tool(?:\s+name=["']?([\w.-]+)["']?)?\s*>\s*(?:<function=([\w.-]+)>\s*)?((?:<parameter[ \t]*(?:name)?=["']?[\w.-]+["']?[ \t]*>[\s\S]*?<\/parameter>\s*)+)(?:<\/function>\s*)?<\/tool>/
+const PARAM = /<parameter[ \t]*(?:name)?=["']?([\w.-]+)["']?[ \t]*>([\s\S]*?)<\/parameter>/g
+
+export function parseParamCalls(content: string, tools: ToolSpec[]): { text: string; calls: ToolCall[] } {
+  const calls: ToolCall[] = []
+  let rest = content
+  for (let m; calls.length < MAX_TEXT_CALLS && (m = PARAM_BLOCK.exec(rest)); rest = rest.slice(m[0].length)) {
+    // One line break after the opening tag and one before the closing tag are layout, not part of the value.
+    const args = Object.fromEntries([...m[3]!.matchAll(PARAM)].map(([, k, v]) => [k!, v!.includes('\n') ? v!.replace(/^[ \t]*\r?\n|\r?\n[ \t]*$/g, '') : v!.trim()]))
+    const named = m[1] ?? m[2]
+    const fits = tools.filter((t) => {
+      const { properties = {}, required = [] } = t.parameters as { properties?: Record<string, unknown>; required?: string[] }
+      return required.length > 0 && required.every((k) => k in args) && Object.keys(args).every((k) => Object.hasOwn(properties, k))
+    })
+    const name = named ? tools.find((t) => t.name === named)?.name : fits.length === 1 ? fits[0]!.name : undefined
+    if (!name) break
+    calls.push({ id: `tt_${calls.length + 1}`, name, args })
+  }
+  return { text: rest.trim(), calls }
+}
+
 export const BROKEN_CALL_NOTE =
   'The model tried to use a tool, but wrote the request in a broken form, so nothing was run. Ask again, or pick another model.'
 
 // Replaces what is left of an unreadable call with plain words, so the raw block is never shown or saved.
 function hideBroken(text: string): string {
-  const open = /(?:^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:))/g
+  const open = /(?:^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|<parameter\b|<function=|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:))/g
   for (const m of text.matchAll(open)) {
     const head = text.slice(0, m.index + m[0].lastIndexOf('<tool>'))
     const fence = openFence(head)
@@ -111,7 +135,8 @@ export function withTextTools(inner: Chat): Chat {
   return async ({ messages, tools, ...rest }) => { // rest: the Stop signal and the retry notice
     if (!tools.length) return inner({ ...rest, messages: textHistory(messages), tools })
     const r = await inner({ ...rest, messages: [{ role: 'system', content: toolPrompt(tools) }, ...textHistory(messages)], tools })
-    const p = parseTextToolCalls(r.text)
+    const json = parseTextToolCalls(r.text)
+    const p = json.calls.length || r.toolCalls.length ? json : parseParamCalls(r.text, tools)
     // A native call wins; a text copy of it is only removed from what the person reads.
     if (r.toolCalls.length) return { ...r, text: hideBroken(p.text) }
     return p.calls.length ? { ...r, text: hideBroken(p.text), toolCalls: p.calls } : { ...r, text: hideBroken(r.text) }

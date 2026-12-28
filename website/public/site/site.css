@@ -301,3 +301,12 @@ html:not(.js) .jobs { display: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+
+/* The sign-in page (worker.js). */
+.signin main { max-width: 640px; min-height: 100vh; margin: auto; padding: 48px var(--pad); display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+.signin .brand { text-decoration: none; }
+.signin h1 { font-size: clamp(42px, 9vw, 72px); }
+.signin ol { counter-reset: step; display: grid; gap: 14px; color: var(--ink2); font-size: 17px; }
+.signin li { counter-increment: step; position: relative; padding-left: 28px; }
+.signin li::before { content: counter(step); position: absolute; left: 0; color: var(--acc); font-family: var(--mono); }
+.signin li b { color: var(--ink); font-weight: 500; }

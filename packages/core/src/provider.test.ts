@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { chatResponses } from './responses'
 import { apiUrl, chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, explainInference, MAX_TOKENS_CAP, retryAfterMs } from './provider'
 import { BROKEN_CALL_NOTE, parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
+import { schemasFor } from './modes'
 import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
 
@@ -295,6 +296,21 @@ test('text tools: a wrong or missing closing tag still calls; mentions do not; b
     expect(await run(broken)).toBe(BROKEN_CALL_NOTE)
   expect(await run('Sure.\n<tool>{"name":"web_fetch",<tool>')).toBe(`Sure.\n\n${BROKEN_CALL_NOTE}`)
   expect(await run('The <tool> tag wraps a call.')).toBe('The <tool> tag wraps a call.')
+})
+test('text tools: a call written with <parameter> tags runs, and the tool is only guessed when one fits', async () => {
+  const run = async (text: string) => withTextTools(async () => ({ text, toolCalls: [], model: 'm' }))({ messages: [], tools: schemasFor() })
+  // What Flisk Wolf answered on code.flisk.si on 2026-12-28: no tool name at all.
+  const wolf = await run('<tool>\n<parameter name=path>\nhello.js\n</parameter>\n<parameter name=content>\nconst a = 1\n  if (a < 2) {}\n</parameter>\n</tool>\n<tool>\n<parameter name=argv> node hello.js </parameter>\n</tool>')
+  expect(wolf.toolCalls).toEqual([
+    { id: 'tt_1', name: 'write_file', args: { path: 'hello.js', content: 'const a = 1\n  if (a < 2) {}' } },
+    { id: 'tt_2', name: 'run_command', args: { argv: 'node hello.js' } },
+  ])
+  expect(wolf.text).toBe('')
+  expect((await run('<tool><function=read_file><parameter=path>a.ts</parameter></function></tool>')).toolCalls[0]!.name).toBe('read_file')
+  const unsure = await run('<tool><parameter name=path>a.ts</parameter></tool>') // read_file and list_dir both take a path
+  expect([unsure.toolCalls.length, unsure.text]).toEqual([0, BROKEN_CALL_NOTE])
+  const prose = 'Write <tool><parameter name=argv>ls</parameter></tool> to call it.'
+  expect(await run(prose)).toMatchObject({ toolCalls: [], text: prose })
 })
 test('Retry-After on 429 and 503 is honored up to the cap; absent or past values use backoff', async () => {
   const waits: number[] = []

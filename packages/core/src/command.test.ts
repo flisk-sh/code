@@ -255,6 +255,7 @@ test('the short list: these ask in Autopilot, everyday commands and quoted text 
   expect(RUNS.filter(ask)).toEqual([])
   expect(whyAsk('Monitor', { command: 'rm -rf src' })).toContain('folder')
   expect(whyAsk('run_command', { argv: ['rm', '-rf', 'src'] })).toContain('folder')
+  for (const argv of ['rm -rf src', '["rm","-rf","src"]']) expect(whyAsk('run_command', { argv })).toContain('folder') // argv as text runs too
   expect(whyAsk('run_command', { argv: ['echo', 'x; rm -rf src'] })).toBeNull()
   expect(whyAsk('Write', { command: 'rm -rf src' })).toBeNull()
 })

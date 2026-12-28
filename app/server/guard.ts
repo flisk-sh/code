@@ -19,7 +19,8 @@ const deny = (body: string) => new Response(body, { status: 403, headers: DENY_H
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const SAFE_FETCH_SITE = new Set(['same-origin', 'none'])
 
-function eq(a: string, b: string) {
+/** Compares two secrets without telling how much of them matched. The one copy for the app and the browser version. */
+export function sameSecret(a: string, b: string): boolean {
   const x = Buffer.from(a), y = Buffer.from(b)
   return x.length === y.length && timingSafeEqual(x, y)
 }
@@ -39,7 +40,7 @@ export function guard(req: Request, o: GuardOpts): Response | null {
   }
   if (origin !== null && !origins(o.port).includes(origin)) return deny('bad origin')
   const auth = req.headers.get('authorization') ?? ''
-  const bearerOk = auth.startsWith('Bearer ') && eq(auth.slice(7), o.token)
+  const bearerOk = auth.startsWith('Bearer ') && sameSecret(auth.slice(7), o.token)
   if (!bearerOk && o.session?.(req) !== true) return deny('no token')
   return null
 }

@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { sameSecret } from '../server/guard';
 
 /**
  * Self-contained, HMAC-signed session cookie for the hosted code.flisk.si
@@ -64,10 +65,7 @@ export function readSession(
     const payload = value.slice(0, dot);
     const sig = value.slice(dot + 1);
 
-    const expected = Buffer.from(sign(payload, secret));
-    const actual = Buffer.from(sig);
-    if (actual.length !== expected.length) return null;
-    if (!timingSafeEqual(actual, expected)) return null;
+    if (!sameSecret(sig, sign(payload, secret))) return null;
 
     const data: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (typeof data !== 'object' || data === null) return null;

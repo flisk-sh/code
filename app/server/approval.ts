@@ -1,7 +1,8 @@
 // Approval route on the second loopback origin (ADR-105, plan sections 6 and 7).
 // This module is the only minter of approvals. The loop and tool modules must not import it.
 // The approval server ignores cookies: its only credential is the per-launch secret in X-Approval-Nonce.
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { sameSecret } from './guard'
 import { APPROVAL_FILES, serveFile } from './static'
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
@@ -34,11 +35,6 @@ const HEADERS = {
 }
 const json = (v: unknown, status = 200, extra: Record<string, string> = {}) =>
   Response.json(v, { status, headers: { ...HEADERS, ...extra } as HeadersInit })
-
-function eq(a: string, b: string): boolean {
-  const x = Buffer.from(a), y = Buffer.from(b)
-  return x.length === y.length && timingSafeEqual(x, y)
-}
 
 /** Canonical JSON: object keys sorted at every depth, so equal payloads always hash equally. */
 export function canonicalJson(v: unknown): string {
@@ -79,7 +75,7 @@ export function cookieExchange(port: number, cookieName = `fc_session_${port}`) 
       if (denied) return denied
       const body = (await req.json().catch(() => ({}))) as { token?: unknown }
       if (launchToken === null && typeof body.token === 'string' && body.token !== '') return new Response('link used', { status: 403 })
-      if (launchToken === null || typeof body.token !== 'string' || !eq(body.token, launchToken)) {
+      if (launchToken === null || typeof body.token !== 'string' || !sameSecret(body.token, launchToken)) {
         return new Response('no token', { status: 403 })
       }
       launchToken = null
@@ -91,7 +87,7 @@ export function cookieExchange(port: number, cookieName = `fc_session_${port}`) 
       if (session === null) return false
       const cookies = req.headers.get('cookie') ?? ''
       const found = cookies.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${cookieName}=`))
-      return found !== undefined && eq(found.slice(cookieName.length + 1), session)
+      return found !== undefined && sameSecret(found.slice(cookieName.length + 1), session)
     },
   }
 }
@@ -177,10 +173,10 @@ export function startApprovalServer(opts: ApprovalOpts) {
       return json({ error: 'json required' }, 415)
     }
     const header = req.headers.get('x-approval-nonce') ?? ''
-    if (!eq(header, opts.secret)) return json({ error: 'bad nonce' }, 403)
+    if (!sameSecret(header, opts.secret)) return json({ error: 'bad nonce' }, 403)
     let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown; note?: unknown; always?: unknown; tokens?: unknown }
     try { body = await req.json() } catch { return json({ error: 'bad json' }, 400) }
-    if (typeof body.nonce !== 'string' || !eq(body.nonce, opts.secret)) return json({ error: 'bad nonce' }, 403)
+    if (typeof body.nonce !== 'string' || !sameSecret(body.nonce, opts.secret)) return json({ error: 'bad nonce' }, 403)
     if (typeof body.approvalId !== 'string' || typeof body.payloadSha256 !== 'string') {
       return json({ error: 'approvalId and payloadSha256 required' }, 400)
     }
@@ -189,7 +185,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (st === 'expired') return json({ error: 'expired' }, 410)
     const r = records.get(body.approvalId)!
     if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
-    if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
+    if (!sameSecret(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
     if (want === 'approved' && body.always === true) {
       if (!r.exact) return json({ error: 'this card cannot be allowed for the whole task' }, 400)
       r.always = true
@@ -226,7 +222,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
       if (file) return serveFile(file, HEADERS)
       if (pathname === '/pending') {
         if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405)
-        if (!eq(req.headers.get('x-approval-nonce') ?? '', opts.secret)) return json({ error: 'bad nonce' }, 403)
+        if (!sameSecret(req.headers.get('x-approval-nonce') ?? '', opts.secret)) return json({ error: 'bad nonce' }, 403)
         return json({ approvals: pending() })
       }
       if (pathname === '/approve' || pathname === '/deny') {

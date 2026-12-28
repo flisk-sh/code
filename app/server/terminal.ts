@@ -1,7 +1,7 @@
 // The person's own shell, on its own loopback origin with its own secret (ADR-127). The agent has no path here:
 // nothing in this file is read by the loop, and no byte of the shell is logged or stored.
-import { timingSafeEqual } from 'node:crypto'
 import { readlinkSync } from 'node:fs'
+import { sameSecret } from './guard'
 import { serveFile } from './static'
 
 const FILES = new Map([['/', 'terminal.html'], ['/terminal.js', 'terminal.js'], ['/terminal.css', 'terminal.css']])
@@ -20,10 +20,7 @@ const OWN = /^(OPENAI|ANTHROPIC|OPENROUTER|FLISK)_/
 export function startTerminal(o: TerminalOpts) {
   const env = Object.fromEntries(Object.entries(o.env ?? process.env).filter(([k, v]) => v !== undefined && !OWN.test(k))) as Record<string, string>
   const parents = () => [`http://127.0.0.1:${o.chatPort()}`, `http://localhost:${o.chatPort()}`]
-  const secretOk = (s: unknown) => {
-    const x = Buffer.from(String(s)), y = Buffer.from(o.secret)
-    return x.length === y.length && timingSafeEqual(x, y)
-  }
+  const secretOk = (s: unknown) => sameSecret(String(s), o.secret)
   // A command is over when the shell is the terminal's foreground process group again.
   const idle = async (pid: number) => {
     const [pgid, tpgid] = (await new Response(Bun.spawn(['ps', '-o', 'pgid=,tpgid=', '-p', String(pid)]).stdout).text()).trim().split(/\s+/)

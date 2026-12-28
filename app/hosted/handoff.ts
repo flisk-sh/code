@@ -6,6 +6,7 @@
 //
 // Fails closed: every unexpected error becomes 400 'bad request' with no detail.
 
+import { readCappedText } from '../../packages/core/src/connectors/http.js';
 import { verifyLoginToken } from './login-token';
 import { makeSessionCookie } from './session';
 
@@ -53,32 +54,6 @@ function expectedOrigin(cfg: HandoffConfig): string | null {
   return audience.origin;
 }
 
-// Reads the body as text, aborting with null once more than `limit` bytes arrive.
-async function readCapped(req: Request, limit: number): Promise<string | null> {
-  if (req.bodyUsed) throw new Error('body already read');
-  if (!req.body) return '';
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
 export async function handleHandoff(req: Request, cfg: HandoffConfig): Promise<Response> {
   try {
     if (req.method !== 'POST') {
@@ -112,7 +87,8 @@ export async function handleHandoff(req: Request, cfg: HandoffConfig): Promise<R
       return text(413, 'payload too large');
     }
 
-    const body = await readCapped(req, MAX_BODY_BYTES);
+    if (req.bodyUsed) throw new Error('body already read');
+    const body = await readCappedText(req, MAX_BODY_BYTES);
     if (body === null) {
       return text(413, 'payload too large');
     }

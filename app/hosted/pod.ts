@@ -2,9 +2,9 @@
 // own Host, Origin and token checks (ADR-121); this door is the one thing the network reaches. It answers only requests
 // that carry the pod secret, which the Worker adds after sign-in (worker.ts), and hands them to the app or to the
 // approvals page. Run: FLISK_POD_SECRET=... bun app/hosted/pod.ts <project folder>
-import { timingSafeEqual } from 'node:crypto'
 import { resolve } from 'node:path'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../../packages/core/src/session-boot'
+import { sameSecret } from '../server/guard'
 import { start } from '../server/index'
 import { RELAUNCH_LINE } from '../server/self-update'
 
@@ -12,15 +12,11 @@ type Side = { url: string; headers: Record<string, string> }
 export interface PodOpts { secret: string; app: Side; approvals: Side & { key: string }; fetch?: typeof fetch }
 
 const HOP = ['host', 'cookie', 'authorization', 'connection', 'content-length', 'x-flisk-pod-secret', 'x-flisk-surface', 'x-approval-nonce']
-const same = (a: string, b: string) => {
-  const x = Buffer.from(a), y = Buffer.from(b)
-  return x.length === y.length && timingSafeEqual(x, y)
-}
 
 export function podDoor(o: PodOpts): (req: Request) => Promise<Response> {
   if (o.secret.length < 32) throw new Error('FLISK_POD_SECRET must be at least 32 characters')
   return async (req) => {
-    if (!same(req.headers.get('x-flisk-pod-secret') ?? '', o.secret)) return new Response('not found', { status: 404 })
+    if (!sameSecret(req.headers.get('x-flisk-pod-secret') ?? '', o.secret)) return new Response('not found', { status: 404 })
     const surface = req.headers.get('x-flisk-surface')
     if (surface !== 'app' && surface !== 'approvals') return new Response('not found', { status: 404 })
     const url = new URL(req.url)

@@ -88,3 +88,4 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0182 | "Continue with ChatGPT" lets a person use their own ChatGPT plan | Proposed | [0182-continue-with-chatgpt.md](0182-continue-with-chatgpt.md) |
 | 0183 | Autopilot asks before a short list of destructive commands | Accepted | [0183-autopilot-asks-before-destructive-commands.md](0183-autopilot-asks-before-destructive-commands.md) |
 | 0184 | The website uses the shared style of the Flisk product sites | Accepted | [0184-website-in-the-shared-style.md](0184-website-in-the-shared-style.md) |
+| 0185 | Higher size caps so contributors can build the roadmap | Accepted | [0185-room-for-contributors.md](0185-room-for-contributors.md) |

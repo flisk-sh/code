@@ -45,7 +45,7 @@ export const waitsOn = (run, native = false) =>
   run.state === 'stopped' || run.state === 'done' ? ''
     : decided(run) ? DECIDED
     : run.state === 'approval' ? `Factory waits for you: approve the plan ${where(native)}, or ask for changes there.${since(run)}`
-    : run.state === 'asking' ? (run.questions?.length ? `Factory has a question. Your next message answers it.${since(run)}` : `Factory could not go on${run.why ? `: ${run.why}` : ''}. Your next message gives it more to go on, or press Stop.`)
+    : run.state === 'asking' ? (run.questions?.length ? `Factory has a question. Your next message answers it.${since(run)}` : `Factory could not go on${run.why ? `: ${run.why.replace(/\.$/, '')}` : ''}. Your next message gives it more to go on, or press Stop.`)
       : asksCard(run) ? `Factory waits for you ${where(native)}.${run.state === 'paused' && run.why ? ` It is paused: ${run.why}` : ''}`
         : run.state === 'paused' ? `Factory is paused${run.why ? `: ${run.why}` : ''}.` : ''
 
@@ -106,8 +106,8 @@ export const pendingAll = (runs) => runs.filter((r) => r.state === 'planning' &&
 const NAMES = { co: 'Co-Factory', auto: 'Auto-Factory' }
 
 /** What the empty box says in a Factory mode: the message is a goal (or the answer to Factory's question), not a chat turn. */
-export const placeholderFor = (route, mode) =>
-  route === 'answer' ? 'Answer Factory’s question' : route === 'held' ? 'This Factory run takes no message now' : route === 'goal' && NAMES[mode] ? `Describe a goal for ${NAMES[mode]}` : ''
+export const placeholderFor = (route, mode, run) =>
+  route === 'answer' ? (run && !questionsOf(run).length ? 'Say “go on” to try again, or what to change' : 'Answer Factory’s question') : route === 'held' ? 'This Factory run takes no message now' : route === 'goal' && NAMES[mode] ? `Describe a goal for ${NAMES[mode]}` : ''
 
 /** The send button's name when the message is not a chat turn, else ''. */
 export const sendLabelFor = (route) => (route === 'goal' ? 'Start Factory' : route === 'answer' ? 'Answer Factory' : '')
@@ -327,6 +327,18 @@ export const skillKey = ({ key, shiftKey }, item, word) => {
   if (key === 'Tab') return 'choose'
   return key === 'Enter' && !shiftKey && (item.command ? item.name === query : item.name.toLowerCase().includes(query)) ? 'choose' : null
 }
+
+const GREETING = /^(hi+|hey+|hello+|hallo|hoi|yo|good (morning|afternoon|evening)|привіт|thanks?|thank you|thx|ok(ay)?|yes|no|test(ing)?|ping|are you (there|ok|working)|how are you|who are you|what can you do)( (there|all|again|claude|flisk|flisk code|how are you|are you there))?$/i
+const QUESTION = /^(what(?! if\b)|why|how(?! about\b)|where|who|when|which)\b[^\n]*\?$/i
+
+/** Words that name nothing to build: a greeting or a plain question. In a Factory mode they get an answer in chat, not a plan. */
+export const isChat = (text) => {
+  const said = text.trim()
+  return QUESTION.test(said) || GREETING.test(said.replace(/[\s,.!?]+/g, ' ').trim())
+}
+
+/** Whether a run waits for the person: its row in the task list says so. */
+export const needsYou = (run) => !run.stopped && ((run.state === 'asking') || asksCard(run))
 
 /** A goal sent while a run is live (a Factory mode picked in its thread) is queued, not refused. */
 export const queuesGoal = (route, chosen) => route === 'held' && (chosen === 'co' || chosen === 'auto')

@@ -137,7 +137,7 @@ import { createPrettify } from '../web/prettify.js'
 import { describeError } from '../web/dom.js'
 import { composing, escAction, overlayOpen, shortcutKey, wireZoom } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, shortLinks, unmarked } from '../web/model.js'
+import { agentState, attention, localLink, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, truncate, turns, pickRows, readOpen, writeOpen, readableTitle, byFactory, shortLinks, unmarked } from '../web/model.js'
 import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, usePlanLinks } from './Steps'
 import { useOfferParallel, WaitLine, WorkLine, WorkSay } from './Live'
@@ -218,7 +218,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef, showCurrent = 0 }) {
+export function Rail({ onChooseFolder = null as null | (() => void), agent, planning, needs = [] as string[], onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onUpdate, onDelete, handleRef, showCurrent = 0 }) {
   // On a narrow window the rail is a drawer, so its button opens and closes that instead of collapsing the rail.
   const { isMobile, toggleMobileNav } = useAppShellMobile()
   const [archived, setArchived] = useState(false)
@@ -304,7 +304,7 @@ export function Rail({ onChooseFolder = null as null | (() => void), agent, plan
           const rows = (
             <VStack key={name} gap={0.5}>
               {items.map((t) => (
-                <TaskItem key={t.id} task={t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
+                <TaskItem key={t.id} task={needs.includes(t.id) ? { ...t, waiting: true, stateLabel: 'Factory waits for you' } : t} picked={chosen.includes(t.id)} menu={menu(t)} onPick={pick} onRename={onRename} onMenu={onMenu} />
               ))}
             </VStack>
           )
@@ -986,6 +986,9 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
     return () => document.removeEventListener('beforeinput', onBefore, true)
   }, [])
   const [blank, setBlank] = useState(false)
+  // The first message while its task is being made (a worktree takes seconds): the page says so until the task opens.
+  const [starting, setStarting] = useState('')
+  useEffect(() => { if (agent.activeId != null) setStarting('') }, [agent.activeId])
   const hint = goalHint(factory.route, value, withFiles(value, files).length, blank && value === '')
   const pictures = files.filter((f) => f.image).map((f) => f.image)
   const blind = pictures.length ? visionNote(agent.status.provider, agent.status.model) : undefined
@@ -1033,6 +1036,12 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
         if (command) return switchModel(command.target)
         const hadTask = agent.activeId != null
         const message = withFiles(text, files)
+        // Nothing can answer yet: open the sign-in and keep the words, instead of making a task that fails.
+        if (agent.status.hasKey === false) {
+          await null
+          setValue((v) => mergeDraft(v, text), at)
+          return onOpenSettings()
+        }
         if (message.length > MESSAGE_LIMIT) {
           // After the composer has emptied itself, or the emptying would take the text back out.
           await null
@@ -1047,9 +1056,11 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
         setRefused([])
         prettify.forget()
         // In a Factory mode the message is the run's goal (or the answer to its question), not a chat turn.
+        setStarting(hadTask ? '' : text)
         const taken = await factory.take(message, imagesOf(files))
-        if (taken === true) return
+        if (taken === true) return setStarting('')
         const ok = taken === null && await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
+        setStarting('')
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
         if (!ok && (!hadTask || taken === false) && text.trim() !== '') {
@@ -1057,11 +1068,11 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           setFiles(files, at)
         }
       }}
-      placeholder={placeholderFor(factory.route, factory.mode) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
-      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card, !!openApprovals) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card, !!openApprovals) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
+      placeholder={(starting && `Starting “${truncate(starting.replace(/\s+/g, ' '), 60)}”…`) || placeholderFor(factory.route, factory.mode, factory.run) || (agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message') : agent.activeId ? (stoppedNote(factory.run) || (followUps(agent.rows)[0] ?? 'Ask for follow-up changes')) : 'Describe a task to start')}
+      status={agent.notice ? { type: 'error', message: agent.notice } : hint ? { type: 'warning', message: hint } : factory.note ? { type: 'warning', message: factory.note } : factory.error ? { type: 'error', message: factory.error } : factory.notice ? { type: 'warning', message: factory.notice } : factory.pending ? { type: 'warning', message: `Factory is reading the repository to write a plan for: ${factory.pending.goal.slice(0, 200)}` } : factory.run && waitsOnCard(factory.run, factory.card, !!openApprovals) ? { type: 'warning', message: waitsOnCard(factory.run, factory.card, !!openApprovals) } : stoppedNote(factory.run) ? { type: 'warning', message: stoppedNote(factory.run) } : waitsOnAutopilot(agent.confirming, factory.mode) ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
-          {(agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
+          {(starting || agent.demo || (!agent.lost && agent.running && !agent.active?.canStop)) && <Spinner size="sm" label="Working" isLabelHidden />}
           <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} openSignal={openModel} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <LimitRing limits={limits} onSeeAll={onUsage} />
@@ -2185,7 +2196,7 @@ export function App() {
   // Only a task with a worktree has a folder of its own to open.
   const ownFolder = agent.active?.worktree && !agent.active.worktree.missing ? agent.openFolder : null
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} showCurrent={showCurrent} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail onChooseFolder={chooseFolder} agent={agent} planning={planningRow(factory.pending)} needs={factory.needs} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => { const to = skillsClick(page); setPage(to.page); setSkillsOpen(to.skillsOpen); focusBox() }} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onUpdate={updateTask} onDelete={deleteTasks} showCurrent={showCurrent} />}>
       {page === 'usage' ? <UsagePage status={agent.status} /> : page === 'scheduled' ? <ScheduledPage status={agent.status} routines={routines} babysit={babysit} tasks={agent.rawTasks} onOpen={(id) => { setPage(null); agent.select(id) }} onNew={() => setConverting({ name: '', prompt: '' })} onEdit={setConverting} onDelete={deleteRoutine} /> : null}
       {/* Behind a page the thread stays mounted once the shell was opened: its frame leaving the page would end the shell. */}
       {(!page || shellUsed) && (

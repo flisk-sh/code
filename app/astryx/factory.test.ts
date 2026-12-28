@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { startMode } from './default-mode'
 import { planFrom } from '../server/factory/gates'
-import { answerMessage, askCardOf, asksCard, cannotTake, canPause, cardFrom, cardOf, daysShown, dependentsOf, goalHint, heldNote, hideAsk, hideFactoryData, MAX_QUESTIONS, modeOf, onlySpaces, optionsOf, panelStartsOpen, parseAsk, pendingAll, pendingOf, placeholderFor, planningRow, questionsOf, queueRows, queuesGoal, restateStopped, routeOf, rovingNext, runOfTask, sendLabelFor, skillKey, skillsClick, stepsOf, stoppedNote, stripFactoryData, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnAutopilot, waitsOnCard, waysToAnswer } from './factory-steps'
+import { answerMessage, askCardOf, asksCard, cannotTake, canPause, cardFrom, cardOf, daysShown, dependentsOf, goalHint, heldNote, hideAsk, hideFactoryData, isChat, MAX_QUESTIONS, modeOf, needsYou, onlySpaces, optionsOf, panelStartsOpen, parseAsk, pendingAll, pendingOf, placeholderFor, planningRow, questionsOf, queueRows, queuesGoal, restateStopped, routeOf, rovingNext, runOfTask, sendLabelFor, skillKey, skillsClick, stepsOf, stoppedNote, stripFactoryData, TEXT_LIMIT, tokensUsed, waitsOn, waitsOnAutopilot, waitsOnCard, waysToAnswer } from './factory-steps'
 
 const run = { state: 'running', planTask: 'p', items: [
   { id: 'a', title: 'A', state: 'done', pr: 1 },
@@ -527,6 +527,23 @@ describe('Factory as the default mode', () => {
     const pick = startMode('ask', true)
     expect(pick.value).toBe('ask')
     expect(startMode(saved, true).factory).toBe('auto')
+  })
+})
+
+describe('words that are no goal', () => {
+  test('a greeting or a plain question is chat, also in a Factory mode', () => {
+    for (const text of ['hello?', 'Hello', 'hi there!', 'hey, are you there?', 'ok', 'Привіт', 'thanks!', 'what does this repo do?', 'Why is the build slow?']) expect([text, isChat(text)]).toEqual([text, true])
+  })
+  test('anything that asks for work stays a goal', () => {
+    for (const text of ['hello, fix the login', 'fix lint', 'Can you fix the tests?', 'what if we add dark mode?', 'test the login page', 'How is this broken?\nFix it.', 'ok merge it', 'Add tests']) expect([text, isChat(text)]).toEqual([text, false])
+  })
+  test('a waiting run is marked in the task list, one that works or ended is not', () => {
+    expect(['asking', 'approval', 'planning', 'running', 'paused', 'done', 'stopped'].filter((state) => needsYou({ state, items: [] }))).toEqual(['asking', 'approval'])
+    expect(needsYou({ state: 'asking', items: [], stopped: true })).toBe(false)
+  })
+  test('a run that stopped on an error offers to try again, not to answer a question', () => {
+    expect(placeholderFor('answer', 'auto', { state: 'asking', questions: [] })).toContain('try again')
+    expect(placeholderFor('answer', 'auto', { state: 'asking', questions: ['Which?'] })).toContain('question')
   })
 })
 

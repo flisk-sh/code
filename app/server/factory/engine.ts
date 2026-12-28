@@ -92,6 +92,8 @@ export interface Run {
   quietMs: number; tickedAt: number; notBefore: number; waits: number
   tokens: Record<string, number>; filed: number; followUps: number
   classes: Record<string, string>; /** The number the next check or fix item takes. Never reused: a task is found by its item's id. */ seq?: number; /** How often Factory planned again because a check could not run. */ replans?: number; ratchets: (Ratchet & { argv: string[]; hits: string[] })[]
+  /** Steps in a row that failed: only these count towards TRIES. A model's rate limit counts in `waits`. */
+  fails?: number
   /** Planning turns in a row that failed without a plan. */
   planFails?: number
   /** The GitHub host; absent means github.com. */
@@ -336,7 +338,7 @@ export function createFactory(deps: FactoryDeps) {
   const queueFile = join(home, `queue-${createHash('sha256').update(deps.projectRoot).digest('hex').slice(0, 12)}.json`)
   const queued = () => readState(queueFile, (q): Queued[] | undefined => (Array.isArray(q) ? q : undefined)) ?? []
   const keepQueue = (q: Queued[]) => { mkdirSync(home, { recursive: true, mode: 0o700 }); writeAtomic(queueFile, JSON.stringify(q), 0o600) }
-  const progress = (r: Run) => { r.quietMs = 0; r.waits = 0; if (r.why?.startsWith(RETRYING)) delete r.why }
+  const progress = (r: Run) => { r.quietMs = 0; r.waits = 0; r.fails = 0; if (r.why?.startsWith(RETRYING)) delete r.why }
   /**
    * A step failed. Say what and when the next try is (on the card and in the journal). A permanent failure, or the
    * TRIES-th in a row, goes to the person at once instead of waiting for ever.
@@ -351,11 +353,12 @@ export function createFactory(deps: FactoryDeps) {
     const to = r.startedAt ? 'paused' : 'asking'
     const transient = TRANSIENT.test(raw)
     if (PERMANENT.test(raw) && !transient) return halt(r, to, `${said}. Waiting cannot fix this. ${again}`)
-    const n = r.waits++
-    if (r.waits >= TRIES) return halt(r, to, `${said}. It failed ${r.waits} times in a row. ${again}`)
+    const n = r.fails ?? 0
+    r.fails = n + 1
+    if (r.fails >= TRIES) return halt(r, to, `${said}. It failed ${r.fails} times in a row. ${again}`)
     const ms = waitFor(n, NETWORK.test(raw))
     r.notBefore = now() + ms
-    r.why = `${RETRYING}${said}. Next try in ${inMinutes(ms)} (attempt ${r.waits + 1} of ${TRIES}). Press Retry now, or Stop.`
+    r.why = `${RETRYING}${said}. Next try in ${inMinutes(ms)} (attempt ${r.fails + 1} of ${TRIES}). Press Retry now, or Stop.`
   }
 
   /** Every command goes through here: after Stop nothing that writes is started. */
@@ -370,7 +373,9 @@ export function createFactory(deps: FactoryDeps) {
   const git = (r: Run, cwd: string, args: string[], opts?: { write?: boolean; input?: string }) => sh(r, ['git', ...GUARD, ...args], cwd, opts)
   async function must(p: Promise<Ran>, what: string): Promise<string> {
     const x = await p
-    if (x.code !== 0) throw new Error(`${what} failed: ${tail(x.err || x.out) || 'no exit code'}`)
+    // Git's hints are advice, never the reason, and a command that was cut short printed no reason at all.
+    const why = tail((x.err || x.out).replace(/^hint:.*\n?/gm, ''))
+    if (x.code !== 0) throw new Error(`${what} failed: ${why || (x.code === null ? 'no answer in time, it timed out' : `exit code ${x.code}`)}`)
     return x.out.trim()
   }
   const gh = async <T,>(r: Run, args: string[], what: string): Promise<T> => {
@@ -531,6 +536,8 @@ export function createFactory(deps: FactoryDeps) {
     ].filter(Boolean).join('\n\n')
     // The shape to end with is never the part that is cut: the key and the fence are how the reply is read.
     const closing = `End your answer with one fenced block, exactly this shape:\n\`\`\`factory\n{"key":"${key}","questions":[{"q":"","options":["",""]}],"optional":[],"predicates":[{"id":"","argv":[]}],"items":[{"id":"","title":"","what":"","deps":[],"files":[],"predicates":[{"id":"","argv":[]}],"issue":0,"closes":false}]}\n\`\`\``
+    // The repository was read and fetched: earlier failures of that are over.
+    r.fails = 0
     const prompt = `${head.slice(0, 19_000 - closing.length - 2)}\n\n${closing}`
     turn(r, 'plan', made.id, prompt, (text, error) => {
       const record = reply(text, key)
@@ -1554,6 +1561,7 @@ export function createFactory(deps: FactoryDeps) {
     r.quietMs = 0
     r.notBefore = 0
     r.waits = 0
+    r.fails = 0
     // A merged item has nothing left to redo: its red default branch was the person's to settle.
     for (const i of r.items) if (i.state === 'person') Object.assign(i, { state: i.mergedAt ? 'done' : i.next ? 'pushing' : i.pr ? 'checking' : 'ready', attempts: 0, turns: 0, failures: [], pushedAt: now(), answers: {}, updates: 0, mergeTries: 0, again: 0, titledAt: undefined })
     journal(r, 'resumed')
@@ -1672,6 +1680,9 @@ export function createFactory(deps: FactoryDeps) {
       }
       // A run ended done or stopped and nothing else is live: the next queued goal is planned.
       const q = queued()
+      // A run that could not go on has no question to answer: the queue does not wait for it.
+      const stuck = q.length ? liveRun() : undefined
+      if (stuck?.state === 'asking' && !stuck.questions.length) setAside(stuck)
       if (q.length && !another() && !(await preflight())) {
         const next = q[0]!
         keepQueue(q.slice(1))
@@ -1684,9 +1695,19 @@ export function createFactory(deps: FactoryDeps) {
     })().finally(() => { ticking = null }))
   }
 
+  const liveRun = (except?: Run) => [...runs.values()].find((x) => x !== except && x.project === deps.projectRoot && ['planning', 'asking', 'approval', 'running'].includes(x.state))
+  /** A run that only waits for the person gives way to the goal they send next. It is paused, so Resume brings its question or plan back. */
+  const givesWay = (x?: Run) => x?.state === 'asking' || (x?.state === 'approval' && (!x.card || deps.approve.status(x.card) === 'pending'))
+  function setAside(x: Run): void {
+    hold(x)
+    Object.assign(x, { state: 'paused', waitedMs: 0, waitingSince: undefined, why: 'a newer goal was sent. Press Resume to go on with this one' })
+    journal(x, 'paused', x.why)
+    save(x)
+  }
+
   /** Why a new run cannot start while another of this project is planning, waiting for the person or working; else ''. */
   function another(except?: Run): string {
-    const live = [...runs.values()].find((x) => x !== except && x.project === deps.projectRoot && ['planning', 'asking', 'approval', 'running'].includes(x.state))
+    const live = liveRun(except)
     return live ? `A Factory run is already ${live.state === 'running' ? 'working' : live.state === 'planning' ? 'planning' : 'waiting for you'} on "${live.goal.slice(0, 60)}". Stop it first or wait until it is done, then send the new goal.` : ''
   }
 
@@ -1810,8 +1831,10 @@ export function createFactory(deps: FactoryDeps) {
         const pics = picturesFrom(body.images)
         if (typeof pics === 'string') return json({ error: pics }, 400)
         // One live run per project: a second would plan, branch and merge against the first.
-        const busy = another()
-        if (busy && body.queue === true) {
+        const mine = body.queue === true
+        const busy = mine && givesWay(liveRun()) ? '' : another()
+        if (busy && mine) {
+          if (pics.length) return json({ error: 'A goal with pictures cannot wait in the queue. Send it when the current run ends, or without the pictures.' }, 409)
           const q = queued()
           if (q.length >= 20) return json({ error: 'The queue is full.' }, 409)
           const item: Queued = { id: randomUUID().slice(0, 8), goal, mode: (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co' }
@@ -1827,6 +1850,8 @@ export function createFactory(deps: FactoryDeps) {
         const problem = await preflight()
         if (problem) return json({ error: problem }, 409)
         // The preflight above awaited: another request may have made its run meanwhile, so look again with no await before the insert.
+        const waiting = liveRun()
+        if (mine && waiting && givesWay(waiting)) setAside(waiting)
         const taken = another() || (proposedRun() ? waitingGoal(proposedRun()!) : '')
         if (taken) return json({ error: taken }, 409)
         const r = newRun(goal, (body.mode ?? deps.defaultMode?.() ?? 'co') === 'auto' ? 'auto' : 'co')
@@ -1872,13 +1897,14 @@ export function createFactory(deps: FactoryDeps) {
         // The reason it asked belongs to the state it left.
         delete r.why
         delete r.planError
-        r.planFails = 0
+        Object.assign(r, { planFails: 0, fails: 0, waits: 0, notBefore: 0 })
         delete r.grant
       } else if (what === 'pause' && ACTIONS[r.state].includes('pause')) { hold(r); halt(r, 'paused', 'you pressed Pause'); await stopTurns(r) }
       else if (what === 'retry' && r.why?.startsWith(RETRYING) && LIVE.includes(r.state)) {
         delete r.why
         r.notBefore = 0
         r.waits = 0
+        r.fails = 0
         journal(r, 'retry', 'you pressed Retry now')
       } else if (what === 'resume' && r.state === 'paused') {
         const busy = another(r)

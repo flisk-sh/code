@@ -145,3 +145,10 @@ test('site.js handles a promise that fails, so none is left unhandled', async ()
   await Bun.sleep(10)
   expect(logged.map((e) => (e as Error).message)).toContain('the fonts did not load')
 })
+
+// getcode.flisk.si moved for good: a search engine takes a 302 as "away for now" and may keep the old address.
+test('the old address answers a permanent redirect to code.flisk.si', async () => {
+  const { default: site } = await import('./worker.js')
+  const res = await site.fetch(new Request('https://getcode.flisk.si/anything'), {})
+  expect([res.status, res.headers.get('location')]).toEqual([301, 'https://code.flisk.si/'])
+})

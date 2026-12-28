@@ -199,7 +199,11 @@ export const askList = (text: string): string[][] => text.split('\n').map((l) =>
 
 /** Why this call asks also in Autopilot, in words for the card, or null when it runs without asking. */
 export function whyAsk(tool: string, args: unknown, own: string[][] = []): string | null {
-  const a = (args ?? {}) as { command?: unknown; argv?: unknown }
+  let a = (args ?? {}) as { command?: unknown; argv?: unknown }
+  if (tool === 'run_command' && typeof a.argv === 'string') { // some models send a line, or a JSON list as text (parseArgv in tools/registry.ts)
+    const text = a.argv
+    try { a = { argv: JSON.parse(text) } } catch { a = { argv: text.trim().split(/\s+/) } }
+  }
   if (tool === 'run_command' && Array.isArray(a.argv)) return check(a.argv.map(String), 0, own)
   if ((tool !== 'Bash' && tool !== 'Monitor') || typeof a.command !== 'string') return null
   try {

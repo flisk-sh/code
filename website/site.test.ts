@@ -152,3 +152,20 @@ test('the old address answers a permanent redirect to code.flisk.si', async () =
   const res = await site.fetch(new Request('https://getcode.flisk.si/anything'), {})
   expect([res.status, res.headers.get('location')]).toEqual([301, 'https://code.flisk.si/'])
 })
+
+test('the sign-in page keeps the link and the cookie of the app, and sends a signed-in person to the app', async () => {
+  const { default: site } = await import('./worker.js')
+  const real = globalThis.fetch
+  const link = 'https://login.flisk.si/start?post=1&#38;return=https%3A%2F%2Fcode.flisk.si%2F__hosted%2Fhandoff%3Fs%3Dabc'
+  const go = async (res: Response) => {
+    globalThis.fetch = (async () => res) as unknown as typeof fetch
+    try { return await site.fetch(new Request('https://code.flisk.si/signin'), {}) } finally { globalThis.fetch = real }
+  }
+  const page = await go(new Response(`<a href="${link}">Sign in with Flisk</a>`, { status: 401, headers: { 'set-cookie': '__Host-hx_login=abc; Path=/; Secure' } }))
+  expect(page.status).toBe(200)
+  expect(page.headers.get('set-cookie')).toContain('__Host-hx_login=abc')
+  expect(await page.text()).toContain(`class="btn" href="${link}"`)
+  const signedIn = await go(new Response('app'))
+  expect([signedIn.status, signedIn.headers.get('location')]).toEqual([302, '/'])
+  expect((await go(new Response('down', { status: 502 }))).status).toBe(502)
+})

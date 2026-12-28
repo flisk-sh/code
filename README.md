@@ -320,6 +320,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [Quickstart](docs/quickstart.md): install, launch, key, readiness checks, permission modes, approvals and undo.
 - [Known limits](docs/known-limits.md): what is not supported yet compared with Claude Code, and the security residuals.
 - [Plan v0.4](docs/plans/code-plan-v0.4.md): scope, budgets, milestones and open owner decisions.
+- [Roadmap](docs/plans/roadmap.md): Windows, phone and cloud sessions, in order. Nothing in it is built yet.
 - [Architecture](docs/architecture.md): module map, data flow and invariants.
 - [ADR index](docs/adr/README.md): status, implementing files and tests for each decision.
 

@@ -412,6 +412,15 @@ describe('the ask card of a chat task', () => {
     expect(askCardOf(rows)).not.toBeNull()
     expect(hideAsk(rows)).toHaveLength(1)
   })
+  test('"hello?" answered with an ask block and a GOAL: line after it: buttons, and no code or GOAL: in the text', () => {
+    const rows = [you('hello?'), said(`Hi, I'm here.\n\n${ask(one)}\n\nGOAL: not done - no task given yet`)]
+    expect(askCardOf(rows)!.items[0].options).toEqual(['main', 'develop'])
+    expect(hideAsk(rows).map((r: any) => r.text)).toEqual(['hello?', "Hi, I'm here."])
+    expect(hideAsk([you('hello'), said('Hi.\nGOAL: done')]).map((r: any) => r.text)).toEqual(['hello', 'Hi.'])
+    // A real goal keeps its outcome.
+    const goal = [you('Fix the parser'), said('Tried.\nGOAL: not done - a test fails')]
+    expect(hideAsk(goal)[1]).toBe(goal[1])
+  })
   test('a stale card is not shown: a message of the person after it, or a later reply without a block', () => {
     expect(askCardOf([said(ask(one)), you('main')])).toBeNull()
     expect(askCardOf([said(ask(one)), you('main'), said('Done.')])).toBeNull()

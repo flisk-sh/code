@@ -120,7 +120,7 @@ test('a call to Fleet is signed with the newest key, for one person and one acti
   expect(read(h)).toEqual({ alg: 'EdDSA', typ: 'flisk-service+jwt', kid: '202612281359' })
   expect(read(c)).toMatchObject({ iss: 'code', act: { sub: 'code' }, sub: 'ann', aud: 'https://fleet.flisk.si', scope: 'pod_run', why: 'person', iat: 1000, exp: 1060 })
   expect(await crypto.subtle.verify('Ed25519', pair.publicKey, Buffer.from(s, 'base64url'), Buffer.from(`${h}.${c}`))).toBe(true)
-  expect(serviceToken({}, 'ann', 'pod_run')).rejects.toThrow('no key')
+  await expect(serviceToken({}, 'ann', 'pod_run')).rejects.toThrow('no key')
 })
 
 test('the start script is valid shell', () => {

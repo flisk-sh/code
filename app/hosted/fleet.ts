@@ -8,7 +8,7 @@ export type Action = 'pod_create' | 'pod_run' | 'pod_write_file' | 'pod_share' |
 export interface Answer { status: number; body: Record<string, unknown> }
 
 export async function serviceToken(env: Env, login: string, action: Action, now = Math.floor(Date.now() / 1000)): Promise<string> {
-  const name = Object.keys(env).filter((k) => /^FS1_KEY_\d+$/.test(k)).sort().at(-1) // the newest key
+  const name = Object.keys(env).filter((k) => /^FS1_KEY_\d+$/.test(k)).sort((a, b) => a.localeCompare(b)).at(-1) // the newest key
   if (!name) throw new Error('no key for Fleet')
   const key = await crypto.subtle.importKey('pkcs8', new Uint8Array(Buffer.from(String(env[name]), 'base64url')), 'Ed25519', false, ['sign'])
   const head = { alg: 'EdDSA', typ: 'flisk-service+jwt', kid: name.slice('FS1_KEY_'.length) }

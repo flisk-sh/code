@@ -309,6 +309,9 @@ test('text tools: a call written with <parameter> tags runs, and the tool is onl
   expect((await run('<tool><function=read_file><parameter=path>a.ts</parameter></function></tool>')).toolCalls[0]!.name).toBe('read_file')
   const unsure = await run('<tool><parameter name=path>a.ts</parameter></tool>') // read_file and list_dir both take a path
   expect([unsure.toolCalls.length, unsure.text]).toEqual([0, BROKEN_CALL_NOTE])
+  const at = performance.now() // many tags and no end: read once, not over and over
+  await run('<tool>' + '<parameter=-></parameter>'.repeat(20_000))
+  expect(performance.now() - at).toBeLessThan(2000)
   const prose = 'Write <tool><parameter name=argv>ls</parameter></tool> to call it.'
   expect(await run(prose)).toMatchObject({ toolCalls: [], text: prose })
 })

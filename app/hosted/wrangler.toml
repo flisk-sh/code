@@ -1,7 +1,8 @@
 # The gate of the browser version on code.flisk.si. website/wrangler.toml puts the front page and /signin before it.
 # Deployed by hand: cd app/hosted && bunx wrangler@4 deploy --keep-vars
 # Set in Cloudflare, not here: FLISK_HOSTED_LOGINS (who may come in, separated by commas) and the secrets
-# FLISK_HOSTED_SESSION_SECRET, FLISK_POD_SECRET and FLISK_POD_URL.
+# FLISK_HOSTED_SESSION_SECRET and FS1_KEY_<time> (made by flisk-sh/secrets). FLISK_POD_SECRET and FLISK_POD_URL are the old shared
+# pod: taking out the MACHINES binding goes back to it.
 name = "flisk-code-stub"
 main = "worker.ts"
 compatibility_date = "2026-12-01"
@@ -17,3 +18,9 @@ FLISK_HOSTED_APPROVALS_HOST = "code-approve.flisk.si"
 FLISK_HOSTED_FLEET_OWNER_BINDING = "verified"
 FLISK_HOSTED_HANDOFF = "post"
 FLISK_HOSTED_LOGIN_PUBLIC_KEY = "g_3cGlqaMDf4mM4Bgfv8EO6js7yW_bcSW7cOUpSwLc0"
+
+# Which machine belongs to whom (machines.ts makes the table). Made once with: bunx wrangler@4 d1 create flisk-code-machines
+[[d1_databases]]
+binding = "MACHINES"
+database_name = "flisk-code-machines"
+database_id = "SET-AT-FIRST-DEPLOY"

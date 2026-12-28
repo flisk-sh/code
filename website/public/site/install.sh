@@ -11,8 +11,8 @@
 # mark, so macOS does not check this one app when it first opens. The checksum below takes that place: it is kept in this file,
 # not next to the download, so a swapped download is refused.
 # Source: https://github.com/flisk-sh/code (website/public/site/install.sh). A new release changes these two lines:
-version=0.6.0
-sha256=599651186e2a6bb76fd80f8edb08c05741285f4a488373a3b2e117e3a9c93892
+version=0.6.1
+sha256=f16a70fad9dbd801ce143451a61da01fc8d66e74309b6870ecf3688cb69e3f05
 
 set -eu
 

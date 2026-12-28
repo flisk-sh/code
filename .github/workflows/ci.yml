@@ -1,6 +1,6 @@
 name: ci
-# Minutes: Linux runs on every PR. macOS minutes cost 10x, and the author's Mac already ran the affected tests and
-# the Swift typecheck in the pre-push hook (scripts/pre-push.mjs), so macOS runs on main and on PRs that touch mac/.
+# Linux runs on every PR. The Mac job runs on main and on PRs that touch what it builds or tests: it used to run on PRs that
+# touch mac/ only, so a test that fails only on a Mac went red after the merge.
 on:
   pull_request:
   push:
@@ -31,7 +31,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = repository_dispatch ]; then
             echo mac=false >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(mac/|package\.json|website/public/site/install\.sh|\.github/workflows/)'; then
+          elif [ "${{ github.event_name }}" != pull_request ] || git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(app/|bin/|mac/|packages/|scripts/|package\.json|bun\.lock|website/public/site/install\.sh|\.github/workflows/)'; then
             echo mac=true >> "$GITHUB_OUTPUT"
           else
             echo mac=false >> "$GITHUB_OUTPUT"
@@ -134,6 +134,23 @@ jobs:
         with:
           name: Flisk-Code-macOS-${{ steps.release.outputs.version }}
           path: mac/build/Flisk-Code-macOS.zip
+  passed:
+    # The check that main requires: nothing merges before the tests finish (flisk-sh/.github ADR 0014). It must run even
+    # after a failure, because GitHub counts a skipped job as passed.
+    name: CI passed
+    needs: [lint, gel, test, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed, or was skipped on purpose
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            case "$result" in success | skipped) ;; *) exit 1 ;; esac
+          done
   # Main's zip goes into a draft release, which only people who can write here see. A person checks and publishes it (mac/README.md).
   draft-release:
     needs: [mac, test]

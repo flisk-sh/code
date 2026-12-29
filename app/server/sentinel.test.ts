@@ -52,9 +52,9 @@ async function track(p: Promise<Response>): Promise<Response> {
 }
 
 test('sentinel key never appears in status, key, or chat responses (including upstream errors)', async () => {
-  // Before the key is stored: status and chat refuse.
+  // Before the key is stored: the free trial (ADR-189).
   const st0 = await track(call('/api/status', 'GET'))
-  expect(await st0.json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, factoryTokens: 50_000_000, canUpdate: expect.any(Boolean), ...(process.platform === 'darwin' ? { notify: true } : {}), project: expect.any(String), gitRepo: expect.any(Boolean) })
+  expect(await st0.json()).toEqual({ hasKey: true, trial: true, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, factoryTokens: 50_000_000, canUpdate: expect.any(Boolean), ...(process.platform === 'darwin' ? { notify: true } : {}), project: expect.any(String), gitRepo: expect.any(Boolean) })
 
   // PUT the sentinel key; the reply must not echo it.
   const put = await track(call('/api/key', 'PUT', { key: SENTINEL }))

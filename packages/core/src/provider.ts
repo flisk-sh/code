@@ -121,7 +121,8 @@ export interface ChatOpts {
 }
 
 /** One sentence that names the cause of a failed model request. Never holds the key or the response body. */
-export function explainInference(e: { kind?: unknown; status?: unknown; reason?: unknown; waitMs?: unknown }): string {
+export function explainInference(e: { kind?: unknown; status?: unknown; reason?: unknown; waitMs?: unknown; hint?: unknown }): string {
+  if (typeof e.hint === 'string') return e.hint
   const s = typeof e.status === 'number' ? ` (${e.status})` : ''
   switch (e.reason) {
     case 'credit': return `The account behind this key has no credit left${s}. Check billing at the provider, or pick another model: this task moves to it.`

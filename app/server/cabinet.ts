@@ -10,6 +10,7 @@ import type { ToolDef } from '../../packages/core/src/modes'
 import { readCappedText } from '../../packages/core/src/connectors/http.js'
 import { canonicalJson } from './approval'
 import { sameSecret } from './guard'
+import { createMcpLogins, type Account } from './mcp-login'
 
 export const CATALOG_URL = 'https://mcps.flisk.si/servers.json'
 /** Most tools on at once: each one costs context on every request. */
@@ -23,7 +24,7 @@ const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 export type Access = 'open' | 'sign-in' | 'key' | 'local'
 /** One server as mcps.flisk.si lists it. */
 export interface Listed { id: string; name: string; text: string; site: string; group: string; access: Access; url?: string }
-interface Kept { id: string; name: string; added: number; /** Came from a link and was not looked at yet. */ fresh?: true; on?: { url: string; hash: string; at: number }; used?: number; /** Why Flisk Code turned it off. */ problem?: string }
+interface Kept { id: string; name: string; added: number; /** Came from a link and was not looked at yet. */ fresh?: true; on?: { url: string; hash: string; at: number }; used?: number; /** The person's account there. Its tokens are in files of their own. */ account?: Account; /** Why Flisk Code turned it off. */ problem?: string }
 interface Live { client: McpClient; tools: Map<string, McpTool>; at: number }
 
 const line = (v: unknown, most: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, most) : '')
@@ -44,6 +45,11 @@ export function readCatalog(body: unknown): Listed[] {
 export const toolsHash = (tools: readonly McpTool[]): string =>
   createHash('sha256').update(canonicalJson([...tools].sort((a, b) => (a.name < b.name ? -1 : 1)))).digest('hex')
 
+const accountOf = (a: any): Account | undefined => {
+  if ((a?.kind !== 'key' && a?.kind !== 'sign-in') || typeof a.url !== 'string') return undefined
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  return { kind: a.kind, url: a.url, tokenUrl: text(a.tokenUrl), revokeUrl: text(a.revokeUrl), clientId: text(a.clientId), ...(a.basic === true ? { basic: true } : {}), resource: text(a.resource), expires: Number(a.expires) || undefined }
+}
 const read = (v: any): Kept[] | undefined => {
   if (!Array.isArray(v?.servers)) return undefined
   return v.servers.filter((s: any) => typeof s?.id === 'string' && ID.test(s.id)).slice(0, MOST_KEPT).map((s: any): Kept => ({
@@ -53,6 +59,7 @@ const read = (v: any): Kept[] | undefined => {
     ...(s.fresh === true ? { fresh: true as const } : {}),
     ...(typeof s.on?.url === 'string' && typeof s.on.hash === 'string' ? { on: { url: s.on.url, hash: s.on.hash, at: Number(s.on.at) || 0 } } : {}),
     ...(Number(s.used) > 0 ? { used: Number(s.used) } : {}),
+    ...(accountOf(s.account) ? { account: accountOf(s.account) } : {}),
     ...(typeof s.problem === 'string' ? { problem: s.problem.slice(0, 300) } : {}),
   }))
 }
@@ -61,6 +68,8 @@ export interface CabinetOpts {
   /** cabinet.json. */
   path: string
   fetch?: typeof fetch
+  /** How long a sign-in may take. For tests. */
+  waitMs?: number
   approvals: { open(payload: unknown): string; status(id: string): string; cancel(id: string): void }
   now?: () => number
 }
@@ -76,6 +85,22 @@ export function createCabinet(o: CabinetOpts) {
   }
   const find = (id: unknown) => kept.find((s) => s.id === id)
   const change = (id: string, to: Partial<Kept>) => save(kept.map((s) => (s.id === id ? { ...s, ...to } : s)))
+
+  // Signed in, and the card is not made yet.
+  const opening = new Set<string>()
+  const logins = createMcpLogins({
+    dataDir: dirname(o.path),
+    fetch: o.fetch,
+    now,
+    waitMs: o.waitMs,
+    has: (id) => !!find(id),
+    account: (id) => find(id)?.account,
+    keep: (id, account) => { if (find(id)) change(id, { account }) },
+    // The switch is what they came for: the card follows. A server that is on goes on with the new sign-in.
+    done: (id) => { failed.delete(id); live.delete(id); opening.add(id); void turnOn(id).then((problem) => { if (problem && find(id)) change(id, { problem }) }).catch(() => undefined).finally(() => opening.delete(id)) },
+  })
+  const clientFor = (id: string, url: string) => createMcpClient({ url, fetch: o.fetch, listMs: LIST_MS, token: (refused) => logins.token(id, url, refused) })
+  const outOf = (e: unknown, id: string) => (e instanceof McpError ? (e.status === 401 && find(id)?.account ? 'it does not accept your sign-in or key. Give a new one in Settings, Cabinet' : e.message) : 'it could not be read')
 
   // The list, read again when it is older than ten minutes. When it cannot be read, the last one serves.
   let list: Listed[] | null = null
@@ -128,7 +153,7 @@ export function createCabinet(o: CabinetOpts) {
     if (known && now() - known.at < FRESH_MS) return null
     const bad = failed.get(s.id)
     if (bad && now() - bad.at < RETRY_MS) return `${s.name} is left out of this turn: ${bad.why}.`
-    const client = known?.client ?? createMcpClient({ url: s.on!.url, fetch: o.fetch, listMs: LIST_MS })
+    const client = known?.client ?? clientFor(s.id, s.on!.url)
     try {
       const tools = await client.list()
       // Turned off, or approved anew, while the answer was on its way.
@@ -139,7 +164,7 @@ export function createCabinet(o: CabinetOpts) {
       live.set(s.id, { client, tools: named(s.id, tools), at: now() })
       return null
     } catch (e) {
-      const why = e instanceof McpError ? e.message : 'it could not be read'
+      const why = outOf(e, s.id)
       live.delete(s.id)
       failed.set(s.id, { at: now(), why })
       return `${s.name} is left out of this turn: ${why}.`
@@ -212,10 +237,11 @@ export function createCabinet(o: CabinetOpts) {
     const listed = await catalog()
     const entry = listed?.find((l) => l.id === id)
     if (!entry) return listed ? 'This server is no longer on mcps.flisk.si.' : 'mcps.flisk.si could not be reached. Try again.'
-    if (entry.access !== 'open' || !entry.url) return needs(entry.access)
-    const client = createMcpClient({ url: entry.url, fetch: o.fetch, listMs: LIST_MS })
+    if (!entry.url) return LOCAL
+    if (entry.access !== 'open' && s.account?.url !== entry.url) return `${entry.name} needs your account: sign in or paste a key first.`
+    const client = clientFor(id, entry.url)
     let tools: McpTool[]
-    try { tools = await client.list() } catch (e) { return `${entry.name} did not answer as expected: ${e instanceof McpError ? e.message : 'the answer could not be read'}.` }
+    try { tools = await client.list() } catch (e) { return (e as McpError).status === 401 && find(id)?.account ? `${entry.name} does not accept this sign-in or key.` : `${entry.name} did not answer as expected: ${outOf(e, id)}.` }
     if (!tools.length) return `${entry.name} has no tools.`
     // Counts need the lists of the servers that are on, which a start has not read yet.
     await refresh()
@@ -228,7 +254,7 @@ export function createCabinet(o: CabinetOpts) {
         server: entry.name,
         address: entry.url,
         made_by: `${entry.group === 'Official servers' ? 'The company behind the product' : entry.group === 'Community servers' ? 'Someone in the community' : 'Flisk'}${entry.site ? `. ${entry.site}` : ''}`,
-        account: 'None',
+        account: !find(id)!.account ? 'None' : 'Yours. It can read and change what you can there. Every call asks you first, in Autopilot too.',
         tools: tools.map((t) => `${t.name}${t.readOnly ? ' (it says it only reads)' : ''}: ${short(t.description) || 'no description'}`).join('\n'),
       },
     })
@@ -254,6 +280,10 @@ export function createCabinet(o: CabinetOpts) {
       return { notes, servers: usable.map((s) => s.id), tools: usable.flatMap((s) => [...live.get(s.id)!.tools].map(([name, t]) => toolDef(name, s.name, t))) }
     },
     has: (name: string) => locate(name) !== null,
+    /** Why Autopilot asks before this call, when it uses the person's account. */
+    asks: (name: string): string | null => { const s = find(/^mcp__([a-z0-9-]+)__/.exec(name)?.[1]); return s?.account ? `It uses your account at ${s.name}.` : null },
+    /** The files that hold the person's tokens and keys. */
+    secretFiles: () => logins.files(kept.filter((s) => s.account).map((s) => s.id)),
     call,
     /** The person, or Autopilot, said yes to this call of Claude's: it may come through the door once, soon. */
     allow(name: string, args: unknown): void {
@@ -263,13 +293,13 @@ export function createCabinet(o: CabinetOpts) {
     },
     /** The servers as Claude Code's --mcp-config wants them. */
     entries: (ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, { type: 'http', url: `http://127.0.0.1:${openDoor().port}/${id}`, headers: { Authorization: `Bearer ${secret}` } }])),
-    close: () => { door?.stop(true); door = null },
+    close: () => { logins.cancel(); door?.stop(true); door = null },
 
     async handle(req: Request): Promise<Response | null> {
       const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { 'cache-control': 'no-store' } })
       if (new URL(req.url).pathname !== '/api/cabinet') return null
       if (req.method === 'POST') {
-        const body = (await req.json().catch(() => null)) as { action?: unknown; ids?: unknown; id?: unknown; link?: unknown } | null
+        const body = (await req.json().catch(() => null)) as { action?: unknown; ids?: unknown; id?: unknown; link?: unknown; key?: unknown } | null
         const id = String(body?.id ?? '')
         if (body?.action === 'add') {
           const asked = (Array.isArray(body.ids) ? body.ids : []).filter((x): x is string => typeof x === 'string' && ID.test(x)).slice(0, 50)
@@ -282,11 +312,32 @@ export function createCabinet(o: CabinetOpts) {
         else if (body?.action === 'on') {
           const error = await turnOn(id)
           if (error) return json({ error }, 409)
+        } else if (body?.action === 'login' || body?.action === 'key') {
+          const entry = (await catalog())?.find((l) => l.id === id)
+          if (!entry?.url || entry.access === 'open') return json({ error: entry ? 'This server needs no account.' : 'mcps.flisk.si could not be reached. Try again.' }, 409)
+          if (body.action === 'login') {
+            const s = await logins.begin(id, entry.url)
+            if (s.state === 'failed') return json({ error: `${entry.name}: ${s.error}` }, 409)
+          } else {
+            logins.cancel(id)
+            try { logins.paste(id, entry.url, String(body.key ?? '')) } catch { return json({ error: 'That is not a key: it has spaces, or it is too short.' }, 400) }
+            failed.delete(id)
+            live.delete(id)
+            const error = await turnOn(id)
+            if (error) return json({ error }, 409)
+          }
+        } else if (body?.action === 'cancel') logins.cancel(id)
+        else if (body?.action === 'logout') {
+          logins.cancel(id)
+          off(id)
+          await logins.signOut(id)
         } else if (body?.action === 'off') off(id)
         else if (body?.action === 'remove') {
           off(id)
+          logins.cancel(id)
+          await logins.signOut(id)
           save(kept.filter((s) => s.id !== id))
-        } else return json({ error: 'action must be add, on, off or remove' }, 400)
+        } else return json({ error: 'action must be add, on, off, login, cancel, key, logout or remove' }, 400)
       } else if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405)
       // The first look after a start reads the lists of the servers that are on, for the counts.
       if (onNow().some((s) => !live.has(s.id))) await refresh()
@@ -298,16 +349,15 @@ export function createCabinet(o: CabinetOpts) {
         servers: kept.map((s) => {
           const l = listed?.find((x) => x.id === s.id)
           const tools = [...(live.get(s.id)?.tools.values() ?? [])].map((t) => ({ name: t.name, text: short(t.description), ...(t.readOnly ? { readOnly: true } : {}) }))
-          const cannot = l && l.access !== 'open' ? needs(l.access) : listed && !l && !s.on ? 'It is no longer on mcps.flisk.si.' : ''
-          return { id: s.id, name: l?.name ?? s.name, text: l?.text ?? '', site: l?.site ?? '', access: l?.access ?? 'open', state: s.on ? 'on' : cardOf(s.id) ? 'pending' : 'off', tools, ...(s.fresh ? { fresh: true } : {}), ...(s.used ? { used: s.used } : {}), ...(cannot ? { cannot } : {}), ...(s.problem || (s.on && failed.has(s.id)) ? { problem: s.problem ?? `Not reachable now: ${failed.get(s.id)!.why}.` } : {}) }
+          const login = logins.state(s.id)
+          const cannot = l?.access === 'local' ? LOCAL : listed && !l && !s.on ? 'It is no longer on mcps.flisk.si.' : ''
+          return { id: s.id, name: l?.name ?? s.name, text: l?.text ?? '', site: l?.site ?? '', access: l?.access ?? (s.account ? 'sign-in' : 'open'), ...(s.account ? { account: s.account.kind } : {}), ...(opening.has(s.id) ? { opening: true } : {}), ...(login.state === 'waiting' ? { login: login.url } : login.state === 'failed' ? { loginError: login.error } : {}), state: s.on ? 'on' : cardOf(s.id) ? 'pending' : 'off', tools, ...(s.fresh ? { fresh: true } : {}), ...(s.used ? { used: s.used } : {}), ...(cannot ? { cannot } : {}), ...(s.problem || (s.on && failed.has(s.id)) ? { problem: s.problem ?? `Not reachable now: ${failed.get(s.id)!.why}.` } : {}) }
         }),
-        more: (listed ?? []).filter((l) => l.access === 'open' && !find(l.id)).map(({ id, name, text, site, group }) => ({ id, name, text, site, group })),
+        more: (listed ?? []).filter((l) => l.access !== 'local' && !find(l.id)).map(({ id, name, text, site, group, access }) => ({ id, name, text, site, group, access })),
       })
     },
   }
 }
 export type Cabinet = ReturnType<typeof createCabinet>
 
-const needs = (access: Access): string =>
-  access === 'local' ? 'It is a program that runs on your computer. Flisk Code does not start those.'
-    : `It needs ${access === 'key' ? 'a key' : 'a sign-in'}, which Flisk Code cannot do yet.`
+const LOCAL = 'It is a program that runs on your computer. Flisk Code does not start those.'

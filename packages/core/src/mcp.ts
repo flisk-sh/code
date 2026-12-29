@@ -119,8 +119,8 @@ const textOf = (result: Json): string => {
 export interface McpClientOpts {
   url: string
   fetch?: typeof fetch
-  /** The Authorization header's token, read for every request. */
-  token?: () => Promise<string | null>
+  /** The Authorization header's token, read for every request, and once more when the server `refused` it. */
+  token?: (refused?: string) => Promise<string | null>
   /** For tests. */
   listMs?: number
   callMs?: number
@@ -132,17 +132,17 @@ export function createMcpClient(o: McpClientOpts) {
   // How this server talks, once known. `session` only for a server that opened one.
   let open: { version: string; session?: string } | null = null
 
-  async function post(method: string, params: Json, how: { version?: string; session?: string }, signal: AbortSignal, extra: Record<string, string> = {}): Promise<{ result: Json; session?: string }> {
+  async function post(method: string, params: Json, how: { version?: string; session?: string }, signal: AbortSignal, extra: Record<string, string> = {}, renewed?: string): Promise<{ result: Json; session?: string }> {
     const note = method.startsWith('notifications/')
     const id = ++ids
     const modern = how.version === MODERN
-    const token = await o.token?.()
+    const token = renewed ?? (await o.token?.())
     const body = { jsonrpc: '2.0', ...(note ? {} : { id }), method, params: modern ? { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MODERN, 'io.modelcontextprotocol/clientInfo': CLIENT, 'io.modelcontextprotocol/clientCapabilities': {} } } : params }
     let res: Response
     try {
       res = await (o.fetch ?? fetch)(url, {
         method: 'POST',
-        redirect: 'manual',
+        redirect: 'manual', // a token never follows to another address
         signal,
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'user-agent': 'flisk-code', ...(how.version ? { 'mcp-protocol-version': how.version } : {}), ...(how.session ? { 'mcp-session-id': how.session } : {}), ...(modern ? { 'mcp-method': method } : {}), ...extra, ...(token ? { authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(body),
@@ -152,6 +152,10 @@ export function createMcpClient(o: McpClientOpts) {
     }
     if (note) return void res.body?.cancel().catch(() => undefined), { result: {} }
     if (res.status >= 300 && res.status < 400) throw new McpError('the server sent us to another address, which Flisk Code does not follow', res.status)
+    if (res.status === 401 && token && renewed === undefined) {
+      const fresh = await o.token?.(token)
+      if (fresh && fresh !== token) return post(method, params, how, signal, extra, fresh)
+    }
     if (res.status === 401) throw new McpError('the server asks for a sign-in', 401, res.headers.get('www-authenticate') ?? '')
     let found: Json | null
     try {

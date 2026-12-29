@@ -201,7 +201,7 @@ Start with `--terminal` to type in your own shell in the Terminal panel. Open th
 
 Add `--mcp linear-server` to let Claude use that one server you added with `claude mcp add` (sign in once with `/mcp` in `claude`). It works in Co-pilot mode only, and every call asks you first ([ADR-128](docs/adr/0128-connectors-through-one-gateway.md)).
 
-Servers from [mcps.flisk.si](https://mcps.flisk.si) that need no account work with every model: Settings, Cabinet, then a yes on the approvals page for each one ([ADR-188](docs/adr/0188-cabinet-of-mcp-servers.md)).
+Servers from [mcps.flisk.si](https://mcps.flisk.si) work with every model: Settings, Cabinet, sign in or paste a key where one is needed, then a yes on the approvals page for each one ([ADR-188](docs/adr/0188-cabinet-of-mcp-servers.md)).
 
 ### Examples
 
@@ -443,7 +443,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 
 ## 🗺 Roadmap
 
-The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies, long-context compaction, and outside servers that need an account) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
+The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies and long-context compaction) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
 
 ## 🤝 Contributing
 

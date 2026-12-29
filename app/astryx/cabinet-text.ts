@@ -16,8 +16,9 @@ export const about = (s, now = Date.now()) => {
   const n = s.tools.length
   return [
     s.state === 'pending' ? 'Say yes on the approval card to turn it on.' : '',
+    s.opening ? 'Reading its tools…' : '',
     n ? `${n} ${n === 1 ? 'tool' : 'tools'}` : '',
     days < 0 ? '' : days === 0 ? 'Last used today' : days === 1 ? 'Last used yesterday' : `Last used ${days} days ago`,
-    !s.cannot && s.access === 'open' ? 'No account needed' : '',
+    s.cannot ? '' : s.access === 'open' ? 'No account needed' : s.account ? (s.account === 'key' ? 'Uses your key' : 'Signed in') : 'Needs your account',
   ].filter(Boolean).join(' · ')
 }

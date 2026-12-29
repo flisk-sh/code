@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMcpClient, mcpUrl, modelName } from '../../packages/core/src/mcp'
@@ -9,6 +9,7 @@ import { about, linkIds, matching } from '../astryx/cabinet-text'
 // @ts-ignore untyped page code
 import { view } from '../astryx/approvals'
 import { CATALOG_URL, createCabinet, MOST_TOOLS, readCatalog } from './cabinet'
+import { challengeOf, CLIENT_URL, covers, createMcpLogins } from './mcp-login'
 import { start } from './index'
 
 type Tool = { name: string; description?: string; inputSchema?: object; annotations?: object }
@@ -109,10 +110,10 @@ describe('the cabinet', () => {
   test('a link adds known ids, off and new; only the card turns one on, with a private file', async () => {
     const t = make()
     const added = (await t.post({ action: 'add', ids: ['a', 'nope', '../x', 'hub', 'prog'], link: true })).body
-    expect(added.servers.map((s: any) => [s.id, s.state, s.fresh, !!s.cannot])).toEqual([['a', 'off', true, false], ['hub', 'off', true, true], ['prog', 'off', true, true]])
+    expect(added.servers.map((s: any) => [s.id, s.state, s.fresh, !!s.cannot])).toEqual([['a', 'off', true, false], ['hub', 'off', true, false], ['prog', 'off', true, true]])
     expect(added.more.map((s: any) => s.id)).toEqual(['b'])
     expect((await t.c.ready()).tools).toEqual([])
-    expect((await t.post({ action: 'on', id: 'hub' })).body.error).toContain('needs a sign-in')
+    expect((await t.post({ action: 'on', id: 'hub' })).body.error).toContain('sign in or paste a key')
     expect((await t.post({ action: 'on', id: 'a' })).body.servers[0].state).toBe('pending')
     expect(t.cards[0]).toMatchObject({ tool: 'cabinet-on', args: { server: 'A', address: 'https://a.example/mcp', made_by: 'Someone in the community. https://a.example', tools: 'check (it says it only reads): Is it still supported?' } })
     expect((await t.c.ready()).tools).toEqual([])
@@ -235,4 +236,185 @@ test('in the app: a task of any model uses a server that is on, with a card for 
   expect(seen.filter((m) => m.method === 'tools/call')).toHaveLength(1)
   const said = JSON.stringify(await ask(`/api/tasks/${id}/messages`))
   expect(said).toContain('check says')
+})
+
+describe('an account at a server', () => {
+  const HUB = 'https://hub.example/mcp'
+  // One server with its own sign-in. `as` and `meta` change what it says about itself.
+  const make = (o: { reg?: object; token?: object; as?: object; meta?: object; cimd?: boolean } = {}) => {
+    let clock = 1_000_000
+    let n = 0
+    let made = 0
+    let good = ''
+    const forms: Record<string, string>[] = []
+    const sent: (string | undefined)[] = []
+    const registered: any[] = []
+    const cards: any[] = []
+    const states = new Map<string, string>()
+    const dir = mkdtempSync(join(tmpdir(), 'fc-acc-'))
+    const c = createCabinet({
+      path: join(dir, 'cabinet.json'),
+      now: () => clock,
+      approvals: { open: (p: unknown) => { cards.push(p); states.set(String(++n), 'pending'); return String(n) }, status: (id: string) => states.get(id) ?? 'unknown', cancel: (id: string) => { states.set(id, 'expired') } },
+      fetch: as((url, init) => {
+        if (url === CATALOG_URL) return Response.json({ servers: [listed('hub', { access: 'sign-in' }), listed('open')] })
+        if (url === CLIENT_URL) return o.cimd ? Response.json({ client_id: CLIENT_URL }) : new Response(null, { status: 404 })
+        if (url === 'https://hub.example/meta') return Response.json({ resource: HUB, authorization_servers: ['https://login.example/t'], scopes_supported: ['all'], ...o.meta })
+        if (url === 'https://login.example/.well-known/openid-configuration/t') return Response.json({ issuer: 'https://login.example/t', authorization_endpoint: 'https://login.example/go?x=1', token_endpoint: 'https://login.example/token', registration_endpoint: 'https://login.example/register', revocation_endpoint: 'https://login.example/revoke', code_challenge_methods_supported: ['S256'], scopes_supported: ['offline_access'], ...o.as })
+        if (url === 'https://login.example/register') { registered.push(JSON.parse(init.body)); return Response.json({ client_id: 'c1', client_secret: 'client-secret-1', ...o.reg }, { status: 201 }) }
+        if (url === 'https://login.example/token' || url === 'https://login.example/revoke') {
+          forms.push({ at: new URL(url).pathname, basic: init.headers.authorization ?? '', ...Object.fromEntries(new URLSearchParams(init.body)) })
+          good = `access-token-${++made}`
+          return Response.json({ access_token: good, token_type: 'Bearer', refresh_token: `refresh-token-${made}`, expires_in: 3600, ...o.token })
+        }
+        if (url !== HUB) return new Response(null, { status: 404 })
+        sent.push(init.headers.authorization)
+        if (init.headers.authorization !== `Bearer ${good}`) return new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer resource_metadata="https://hub.example/meta", scope="read write"' } })
+        return legacy(() => [EOL])(init)
+      }),
+    })
+    const post = async (body?: object) => { const r = (await c.handle(new Request('http://x/api/cabinet', body ? { method: 'POST', body: JSON.stringify(body) } : {})))!; const text = await r.text(); return { status: r.status, text, body: JSON.parse(text) as any } }
+    const hub = async () => (await post()).body.servers[0]
+    // The person says yes in their browser.
+    const back = (url: string, more: Record<string, string> = { code: 'the-code' }) => { const q = new URL(url).searchParams; return fetch(`${q.get('redirect_uri')}?${new URLSearchParams({ state: q.get('state')!, ...more })}`) }
+    const card = async () => { for (let i = 0; i < 100 && states.get(String(n)) !== 'pending'; i++) await Bun.sleep(5); states.set(String(n), 'approved'); c.decided(String(n), 'approved') }
+    return { c, post, hub, back, card, forms, sent, registered, cards, dir, later: (ms: number) => { clock += ms }, revokeAll: () => { good = 'none' }, take: (k: string) => { good = k } }
+  }
+  const add = { action: 'add', ids: ['hub'] }
+  const login = { action: 'login', id: 'hub' }
+
+  test('sign in, card, call, renewal and sign-out; no token reaches the page', async () => {
+    const t = make()
+    await t.post(add)
+    expect((await t.post({ action: 'on', id: 'hub' })).body.error).toContain('sign in or paste a key')
+    const url = (await t.post(login)).body.servers[0].login
+    const q = Object.fromEntries(new URL(url).searchParams)
+    expect(q).toMatchObject({ x: '1', response_type: 'code', client_id: 'c1', code_challenge_method: 'S256', resource: HUB, scope: 'read write offline_access' })
+    expect(t.registered[0]).toMatchObject({ application_type: 'native', redirect_uris: [q.redirect_uri], token_endpoint_auth_method: 'none' })
+    expect((await t.back(url)).status).toBe(200)
+    expect(t.forms[0]).toMatchObject({ grant_type: 'authorization_code', code: 'the-code', resource: HUB, client_id: 'c1', basic: `Basic ${btoa('c1:client-secret-1')}`, redirect_uri: q.redirect_uri! })
+    expect(t.forms[0]).not.toHaveProperty('client_secret')
+    expect(new Bun.CryptoHasher('sha256').update(t.forms[0]!.code_verifier!).digest('base64url')).toBe(q.code_challenge!)
+    await t.card()
+    expect(t.cards[0].args.account).toContain('Every call asks you first')
+    expect(await t.hub()).toMatchObject({ state: 'on', account: 'sign-in' })
+    const token = join(t.dir, 'mcp-hub.token')
+    expect(statSync(token).mode & 0o777).toBe(0o600)
+    expect(t.c.secretFiles()).toContain(token)
+    expect(readFileSync(join(t.dir, 'cabinet.json'), 'utf8')).not.toMatch(/-token-|client-secret/)
+    expect((await t.post()).text).not.toMatch(/-token-|client-secret/)
+    expect(t.c.asks('mcp__hub__check')).toContain('your account at HUB')
+    expect(t.c.asks('mcp__open__check')).toBeNull()
+    // Renewed before it ends, and once when the server refuses it. Calls at the same time share one renewal.
+    t.later(3_590_000)
+    const both = await Promise.all([t.c.call('mcp__hub__check', {}), t.c.call('mcp__hub__check', {})])
+    expect(both.every((r) => r.ok)).toBe(true)
+    expect(t.forms.slice(1)).toMatchObject([{ grant_type: 'refresh_token', refresh_token: 'refresh-token-1' }])
+    t.revokeAll()
+    expect((await t.c.call('mcp__hub__check', {})).ok).toBe(true)
+    expect(t.forms[2]).toMatchObject({ refresh_token: 'refresh-token-2' })
+    expect((await t.post({ action: 'logout', id: 'hub' })).body.servers[0]).toMatchObject({ state: 'off' })
+    expect(t.forms[3]).toMatchObject({ at: '/revoke', token: 'refresh-token-3' })
+    expect(existsSync(token)).toBe(false)
+    t.c.close()
+  })
+
+  test('signing in again: a bad answer keeps the old one, a good one ends it at the server', async () => {
+    const o = { reg: { token_endpoint_auth_method: 'client_secret_post' }, token: {} as object }
+    const t = make(o)
+    await t.post(add)
+    await t.back((await t.post(login)).body.servers[0].login)
+    expect(t.forms[0]).toMatchObject({ client_secret: 'client-secret-1', basic: '' })
+    await t.card()
+    const file = join(t.dir, 'mcp-hub.token')
+    o.token = { access_token: 'bad one' }
+    expect((await t.back((await t.post(login)).body.servers[0].login)).status).toBe(400)
+    expect(readFileSync(file, 'utf8')).toBe('access-token-1')
+    o.token = {}
+    expect((await t.back((await t.post(login)).body.servers[0].login)).status).toBe(200)
+    expect(readFileSync(file, 'utf8')).not.toBe('access-token-1')
+    expect(t.forms.filter((f) => f.at === '/revoke').map((f) => f.token)).toContain('refresh-token-1')
+    // The card's yes still holds, and Autopilot asks also while the tools are not read again yet.
+    expect(await t.c.asks('mcp__hub__check')).toContain('your account')
+    expect((await t.hub()).state).toBe('on')
+    t.c.close()
+  })
+
+  test('a server taken out during a sign-in leaves nothing behind', async () => {
+    const t = make()
+    await t.post(add)
+    const url = (await t.post(login)).body.servers[0].login
+    await t.post({ action: 'remove', id: 'hub' })
+    await t.back(url).catch(() => undefined)
+    expect((await t.post({ action: 'key', id: 'hub', key: 'some-key-123' })).status).toBe(404)
+    expect(existsSync(join(t.dir, 'mcp-hub.token'))).toBe(false)
+    t.c.close()
+  })
+
+  test('an answer from another sign-in, a no, and a wrong state save nothing', async () => {
+    const t = make({ as: { authorization_response_iss_parameter_supported: true } })
+    await t.post(add)
+    for (const [more, says] of [[{ code: 'x', iss: 'https://evil.example' }, 'did not finish'], [{ code: 'x' }, 'did not finish'], [{ error: 'access_denied', iss: 'https://login.example/t' }, 'did not allow']] as const) {
+      expect((await t.back((await t.post(login)).body.servers[0].login, more)).status).toBe(400)
+      expect((await t.hub()).loginError).toContain(says)
+    }
+    expect((await t.back((await t.post(login)).body.servers[0].login, { code: 'x', state: 'other' })).status).toBe(400)
+    expect(t.forms).toEqual([])
+    expect(existsSync(join(t.dir, 'mcp-hub.token'))).toBe(false)
+    t.c.close()
+  })
+
+  test('a server of the first versions is its own sign-in, also with a slash at the end of its name', async () => {
+    const at = 'https://hub.example'
+    const logins = createMcpLogins({ dataDir: mkdtempSync(join(tmpdir(), 'fc-old-')), has: () => true, account: () => undefined, keep: () => {}, done: () => {}, fetch: as((url) => {
+      if (url === `${at}/.well-known/oauth-authorization-server`) return Response.json({ issuer: `${at}/`, authorization_endpoint: `${at}/go`, token_endpoint: `${at}/token`, registration_endpoint: `${at}/register`, code_challenge_methods_supported: ['S256'] })
+      return url === `${at}/register` ? Response.json({ client_id: 'c1' }) : new Response(null, { status: url === HUB ? 401 : 404 })
+    }) })
+    expect(await logins.begin('hub', HUB)).toMatchObject({ state: 'waiting', url: expect.stringContaining(`${at}/go?`) })
+    logins.cancel()
+  })
+
+  test('its own address is the name where that is supported; a sign-in that is not safe is refused', async () => {
+    const t = make({ cimd: true, as: { client_id_metadata_document_supported: true } })
+    await t.post(add)
+    expect(new URL((await t.post(login)).body.servers[0].login).searchParams.get('client_id')).toBe(CLIENT_URL)
+    expect(t.registered).toEqual([])
+    t.c.close()
+    for (const [o, says] of [
+      [{ reg: { client_secret: 'short' } }, 'did not accept'],
+      [{ meta: { resource: 'https://other.example/mcp' } }, 'another address'],
+      [{ as: { issuer: 'https://honest.example' } }, 'could not be read'],
+      [{ as: { token_endpoint: 'http://login.example/token' } }, 'could not be read'],
+      [{ as: { code_challenge_methods_supported: undefined } }, 'no PKCE'],
+      [{ as: { registration_endpoint: undefined } }, 'only apps it knows'],
+    ] as const) {
+      const bad = make(o)
+      await bad.post(add)
+      expect(await bad.post(login)).toMatchObject({ status: 409, body: { error: expect.stringContaining(says) } })
+      bad.c.close()
+    }
+    const doc = JSON.parse(readFileSync(join(import.meta.dir, '../../website/public/site/oauth-client.json'), 'utf8'))
+    expect(doc).toMatchObject({ client_id: CLIENT_URL, redirect_uris: ['http://127.0.0.1/callback'] })
+  })
+
+  test('a pasted key goes only to its server and leaves with it', async () => {
+    const t = make()
+    await t.post(add)
+    expect((await t.post({ action: 'key', id: 'hub', key: 'two words' })).status).toBe(400)
+    expect(await t.post({ action: 'key', id: 'hub', key: 'wrong-key-123' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('does not accept') } })
+    t.take('right-key-123')
+    expect((await t.post({ action: 'key', id: 'hub', key: ' Bearer right-key-123\n' })).body.servers[0]).toMatchObject({ state: 'pending', account: 'key' })
+    expect(t.sent.at(-1)).toBe('Bearer right-key-123')
+    await t.card()
+    expect((await t.c.call('mcp__hub__check', {})).ok).toBe(true)
+    await t.post({ action: 'remove', id: 'hub' })
+    expect(existsSync(join(t.dir, 'mcp-hub.token'))).toBe(false)
+    t.c.close()
+  })
+
+  test('the header of a 401, and which resource is this server', () => {
+    expect(challengeOf('Bearer error="invalid_token", resource_metadata="https://a.example/m", scope="a b"')).toEqual({ metadata: 'https://a.example/m', scope: 'a b' })
+    expect(challengeOf('')).toEqual({ metadata: undefined, scope: undefined })
+    expect(['https://hub.example', 'https://hub.example/mcp/', 'https://hub.example/m', 'https://x.example/mcp', 5].map((r) => covers(r, HUB))).toEqual([true, true, false, false, false])
+  })
 })

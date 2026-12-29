@@ -222,12 +222,12 @@ export function start(port = 0, deps: Deps = {}) {
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
   const keyPaths = [...new Set([keyPath, loginToken, chatgptRefresh, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
-  const savedKeys = (): string[] => keyPaths.flatMap((path) => {
+  const savedKeys = (): string[] => [...keyPaths, ...cabinet.secretFiles()].flatMap((path) => {
     try { return loadKey(path) || [] } catch { return [] }
   })
   const runtime = createAgentRuntime({
     keyPath,
-    moreKeyPaths: keyPaths.slice(1),
+    get moreKeyPaths() { return [...keyPaths.slice(1), ...cabinet.secretFiles()] },
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
     gh: deps.gh,

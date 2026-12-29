@@ -50,6 +50,7 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Every server without an account on mcps.flisk.si lists its tools | `[~]` 15 of 17, 2026-12-28; Context7 and Health Vietnam could not be reached from the test machine |
 | Add from a link, turn on through the card, show the tools, search | `[x]` browser, 2026-12-28 |
 | Claude Code lists and calls a server through the local address, and an unapproved call is refused | `[x]` real claude 2.1.358 with a scripted model, 2026-12-28 |
+| Sign in, use, renew and sign out at a server with an account | `[~]` covered by tests against a stand-in; at the real Flisk Connectors only up to its sign-in page, 2026-12-29. The other servers could not be reached from the test machine |
 | `flisk-code://cabinet?add=` opens the page in the Mac app | `[ ]` |
 
 ## Factory (ADR-158), Claude (this computer)

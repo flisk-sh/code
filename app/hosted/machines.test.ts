@@ -24,9 +24,9 @@ function world() {
   const fleetOf = (login: string) => {
     const act = <T>(name: string, v: T) => { w.calls.push(`${login} ${name}`); return Promise.resolve(v) }
     return {
-      connections: () => act('connections', { status: 200, body: { connections: w.connected ? [{ provider: 'x' }] : [] } }),
+      connections: () => act('connections', { status: 200, body: { connections: w.connected ? { e2b: { hint: 'x', created: 1 } } : {} } }),
       create: () => { const id = `pod${pods.size + 1}`; pods.set(id, { secret: '', owner: login }); return act('create', { status: 201, body: { id } }) },
-      write: (id: string, p: string, text: string) => { if (p.endsWith('secret')) pods.get(id)!.secret = text; return act('write', w.gone ? { status: 410, body: { error: 'gone' } } : OK) },
+      write: (id: string, p: string, text: string) => { if (p.endsWith('secret')) pods.get(id)!.secret = text; return act('write', w.gone ? { status: 404, body: { error: 'no such file or pod' } } : OK) },
       run: () => act('run', w.runs),
       share: (id: string) => act('share', { status: 200, body: { url: `https://${id}.example/` } }),
       stop: (id: string) => { pods.delete(id); return act('stop', OK) },

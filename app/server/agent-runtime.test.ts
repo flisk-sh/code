@@ -833,7 +833,9 @@ describe('TaskAgent hosted turns', () => {
     const turn = agent.run()
     await sleep(100)
     expect(agent.busy()).toBe(true)
-    expect(agent.messages.at(-1)).toEqual({ role: 'tool', content: 'Ran sleep 5', call: 'c1', at: expect.any(Number) })
+    // Not the whole row: on a slow machine the card's answer takes a millisecond, and the row then says `waited`.
+    expect(agent.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Ran sleep 5', call: 'c1', at: expect.any(Number) })
+    expect(agent.messages.at(-1)!.endedAt).toBeUndefined()
     expect(agent.stop()).toBe(true)
     // Not a finished turn: nothing queued in the page follows it (ADR-142).
     expect(await turn).toBe(false)

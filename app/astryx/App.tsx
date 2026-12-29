@@ -126,6 +126,8 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { AppUpdate, updateText, useAppUpdate } from './AppUpdate'
 import { SetAside } from './SetAside'
+import { cabinetCall, CabinetPanel } from './Cabinet'
+import { linkIds } from './cabinet-text'
 import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, ProposedGoal, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
@@ -152,7 +154,7 @@ import { ParallelView } from './Parallel'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { ServerStackIcon } from '@heroicons/react/24/outline'
+import { PuzzlePieceIcon, ServerStackIcon } from '@heroicons/react/24/outline'
 import { AUTOPILOT_SUB } from './autopilot-copy'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
@@ -1875,8 +1877,9 @@ function ProfilePanel({ status, setStatus, onChanged }) {
 }
 
 // The settings dialog: a navigation rail of panels and the open panel. Status is loaded when it opens.
-function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
+function SettingsDialog({ isOpen, onOpenChange, onChanged, link }) {
   const [panel, setPanel] = useState('providers')
+  useEffect(() => { if (link) setPanel('cabinet') }, [link])
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
   // The providers panel mounts once the status of this opening is here: it starts on the active provider and lists its models.
@@ -1900,14 +1903,16 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
             </SideNavSection>
             <SideNavSection title="Workspace" isHeaderHidden>
               <SideNavItem label="Providers" icon={PROVIDER_ICON} isSelected={panel === 'providers'} href="#" onClick={(e) => { e.preventDefault(); setPanel('providers') }} />
+              <SideNavItem label="Cabinet" icon={PuzzlePieceIcon} isSelected={panel === 'cabinet'} href="#" onClick={(e) => { e.preventDefault(); setPanel('cabinet') }} />
             </SideNavSection>
           </SideNav>
         </VStack>
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16, overflowY: 'auto' }}>
-          <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
+          <Heading level={2}>{panel === 'profile' ? 'Profile' : panel === 'cabinet' ? 'Cabinet' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
           <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} onChanged={onChanged} /></div>
+          <div hidden={panel !== 'cabinet'}><CabinetPanel shown={isOpen && panel === 'cabinet' && (link ?? true)} /></div>
           <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
@@ -1977,6 +1982,7 @@ export function App() {
   }, [])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
+  const [cabinetLink, setCabinetLink] = useState(null)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
   const [previewOpen, setPreviewOpen] = useState(() => panelStartsOpen(window.innerWidth))
   const railRef = useRef(null)
@@ -2170,8 +2176,17 @@ export function App() {
   }
   useEffect(() => {
     window.fliskPrefill = (text) => openLink.current(text)
+    // flisk-code://cabinet?add=<ids>: the servers are put in the cabinet, off, and the page is opened. Nothing is turned on.
+    window.fliskCabinet = async (raw) => {
+      const ids = linkIds(raw)
+      if (!ids.length) return
+      const { error } = await cabinetCall({ action: 'add', ids, link: true })
+      if (error) toast({ body: error, uniqueID: 'cabinet' })
+      setCabinetLink({})
+      setKeyOpen(true)
+    }
     window.webkit?.messageHandlers?.prefillReady?.postMessage(true)
-    return () => { delete window.fliskPrefill }
+    return () => { delete window.fliskPrefill; delete window.fliskCabinet }
   }, [])
   useEffect(() => {
     const onKey = (e) => {
@@ -2292,7 +2307,7 @@ export function App() {
         }}
       />
       <RenameDialog onUpdate={updateTask} task={renaming} onClose={() => setRenaming(null)} />
-      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
+      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} link={cabinetLink} />
     </AppShell></Card>
   )
 }

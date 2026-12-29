@@ -24,7 +24,7 @@ import { loadKey } from '../../packages/core/src/keystore'
 import { isSecretPath, linkedRoots } from '../../packages/core/src/paths'
 import { maskOwnLinks, redact } from '../../packages/core/src/redact'
 import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
-import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
+import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState, type ToolDef } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { gitRead } from '../../packages/core/src/git'
@@ -34,6 +34,7 @@ import { AgentError, planOf, type ClaudeTurn, type StopWhy } from './claude-agen
 import { missingParts, removeWorktree, restoreWorktree, trusted, view, type Kept, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
+import type { Cabinet } from './cabinet'
 
 // A command result is JSON for the model; the person reads what it printed.
 export function printed(result: string): { text: string; failed: boolean } {
@@ -122,6 +123,8 @@ export interface RuntimeOpts {
   /** Why nothing may be sent now, for example settings that could not be read (ADR-172). */
   blocked?: (pin?: Pin) => string | undefined
   maxSteps?: number
+  /** The person's MCP servers (ADR-188): their tools join every turn, except a Factory run's. */
+  cabinet?: Pick<Cabinet, 'ready' | 'has' | 'call' | 'allow' | 'entries'>
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
   /** The provider and model a new task starts with. The task keeps them for its whole life. */
@@ -668,9 +671,18 @@ export class TaskAgent implements AgentSession {
     return [`Earlier in this task, not in your session (another model, or a turn that did not finish). What the person asked there still holds:\n\n${text}\n\nThe new message:`]
   }
 
+  // The servers of the cabinet for this turn. One that is left out is named in the thread, once in a row.
+  private async servers(): Promise<{ tools: ToolDef[]; names: string[] }> {
+    if (!this.o.cabinet || this.o.unattended?.(this.id, { name: 'mcp__cabinet__any', args: {} })) return { tools: [], names: [] }
+    const { tools, notes, servers } = await this.o.cabinet.ready()
+    for (const content of notes) if (this.messages.findLast((m) => m.notice)?.content !== content) this.say({ role: 'tool', notice: true, content })
+    return { tools, names: servers }
+  }
+
   private async runExternal(external: ExternalTurn, askAgain: string): Promise<boolean> {
     let finished = true
     let unsent = false
+    const { names } = await this.servers()
     const turn = this.pendingUser.splice(0)
     const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()
@@ -689,13 +701,18 @@ export class TaskAgent implements AgentSession {
         root: this.cwd,
         folders: this.folders,
         skillFolders: [...this.skillFolders],
+        ...(names.length ? { mcp: this.o.cabinet!.entries(names) } : {}),
         say: (m) => this.say(m),
         changed: () => this.keep(),
         plan: (checklist) => {
           if (this.goal) this.goal = { ...this.goal, checklist }
           this.keep()
         },
-        approve: (call, gone) => this.awaitApproval(call, gone),
+        approve: async (call, gone) => {
+          const answer = await this.awaitApproval(call, gone)
+          if ((answer === true || answer === 'auto') && this.o.cabinet?.has(call.name)) this.o.cabinet.allow(call.name, JSON.parse(String((call.args as { arguments?: unknown }).arguments ?? '{}')))
+          return answer
+        },
         signal: this.stopper.signal,
         halt: () => { finished = false },
         stopped: (why) => { this.lastStop = why },
@@ -770,6 +787,7 @@ export class TaskAgent implements AgentSession {
     this.pickedThen = undefined
     const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external, askAgain)
+    const { tools: outside } = await this.servers()
     const snapshot = [...this.history]
     // A resend after a turn that produced nothing: the unanswered copy is already there.
     for (const m of this.pendingUser.splice(0).map(wire)) if (!same(this.history.at(-1), m)) this.history.push(m)
@@ -798,6 +816,10 @@ export class TaskAgent implements AgentSession {
           }
           if (call.name === 'subagents') return this.runSubagents(call, stopper.signal)
           if (call.name === 'workflow') return this.runWorkflow(call, stopper.signal)
+          if (this.o.cabinet?.has(call.name)) {
+            const r = await this.o.cabinet.call(call.name, call.args, stopper.signal)
+            return redact(JSON.stringify(r.ok ? { ok: true, result: r.text } : { ok: false, error: r.text }), this.knownKeys())
+          }
           const out = await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })
           if (call.name === 'web_fetch' || out.outsideRoot) this.outside = true
           return out.output
@@ -838,7 +860,7 @@ export class TaskAgent implements AgentSession {
         },
         messages: [...pre, ...this.history],
         maxSteps: this.o.maxSteps ?? MAX_STEPS,
-        tools: TOOLS,
+        tools: [...TOOLS, ...outside],
       })
     } catch (err) {
       // A failed turn stays in the history: the model must know what it already did.

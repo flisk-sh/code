@@ -57,8 +57,12 @@ async function hook(event, body) {
 
 // noHooksOnCall: n leaves the hooks out of the n-th program start (1-based, the preflight counts) and no other.
 const nth = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').length
+// The servers of --mcp-config, listed and called as Claude Code does.
+const servers = flag('--mcp-config') ? JSON.parse(readFileSync(flag('--mcp-config'), 'utf8')).mcpServers : {}
+const rpc = async (s, method, params = {}) => (await (await fetch(s.url, { method: 'POST', headers: s.headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()).result
+const mcpTools = (await Promise.all(Object.entries(servers).map(async ([name, s]) => (await rpc(s, 'tools/list')).tools.map((t) => `mcp__${name}__${t.name}`)))).flat()
 const init = () => emit({
-  type: 'system', subtype: 'init', cwd: process.cwd(), session_id: session, tools: flag('--tools').split(','), mcp_servers: [],
+  type: 'system', subtype: 'init', cwd: process.cwd(), session_id: session, tools: [...flag('--tools').split(','), ...mcpTools], mcp_servers: Object.keys(servers).map((name) => ({ name, status: 'connected' })),
   permissionMode: mode, apiKeySource: 'none', plugins: [{ name: 'x', path: 'builtin', source: 'x@builtin' }], ...config.init,
 })
 // endsOnStart: the first n starts after --version and auth end without printing anything.
@@ -150,7 +154,8 @@ async function tool(step, at) {
     content = `outside ${process.cwd()}; --restricted confines the file tools to the working directory.`
   } else if (allowed) {
     try {
-      content = run(step.tool, step.input)
+      const [, server, name] = step.tool.match(/^mcp__(.+?)__(.+)$/) ?? []
+      content = server ? (await rpc(servers[server], 'tools/call', { name, arguments: step.input })).content[0].text : run(step.tool, step.input)
     } catch (e) {
       failed = true
       content = `Exit code ${e.status}\n${e.stderr ?? e.message}`

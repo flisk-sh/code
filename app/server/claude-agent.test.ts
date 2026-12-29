@@ -477,6 +477,31 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(await error()).toContain(file)
   })
 
+  test('a server of the cabinet works for Claude in both modes, each call approved and passed on once (ADR-188)', async () => {
+    const calls: unknown[] = []
+    const a = app({ fetch: (async (url: any, init: any) => {
+      if (String(url).endsWith('/servers.json')) return Response.json({ servers: [{ id: 'eol', name: 'EOL', text: 'x', site: 'https://e.example', group: 'x', access: 'open', url: 'https://e.example/mcp' }] })
+      const m = JSON.parse(init.body)
+      if (m.method === 'tools/call') calls.push(m.params.arguments)
+      return Response.json({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/call' ? { content: [{ type: 'text', text: 'supported' }] } : m.method === 'tools/list' ? { tools: [{ name: 'check', inputSchema: { type: 'object' } }] } : { protocolVersion: '2025-06-18' } })
+    }) as unknown as typeof fetch })
+    await a.api('/api/cabinet', 'POST', { action: 'add', ids: ['eol'] })
+    await a.api('/api/cabinet', 'POST', { action: 'on', id: 'eol' })
+    await a.decide(await a.nextCard(), '/approve')
+    const id = await a.task()
+    const turn = a.send(id, [{ tool: 'mcp__eol__check', input: { product: 'bun' } }, { tool: 'mcp__eol__check', input: { product: 'node' } }, { text: 'ok' }])
+    const card = await a.nextCard()
+    expect(card.payload).toMatchObject({ tool: 'mcp__eol__check', args: { arguments: '{"product":"bun"}' } })
+    await a.decide(card, '/approve')
+    await a.decide(await a.nextCard(), '/deny')
+    expect((await turn).status).toBe(201)
+    expect(calls).toEqual([{ product: 'bun' }])
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual([true, false])
+    await a.autopilot()
+    expect((await a.send(await a.task('autopilot'), [{ tool: 'mcp__eol__check', input: { product: 'go' } }, { text: 'ok' }])).status).toBe(201)
+    expect(calls).toEqual([{ product: 'bun' }, { product: 'go' }])
+  })
+
   test('an extra tool, an MCP server, another permission mode or a foreign plugin stops the run', async () => {
     const a = app()
     for (const [init, why] of [

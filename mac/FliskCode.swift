@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var generation = 0  // a restart bumps it so the old child's late output is ignored
   var lifeline: Pipe?
   var unsent = false  // the page holds queued messages that a reload or restart would drop (ADR-142)
+  var linkCabinet: String?  // ids from a flisk-code://cabinet link, waiting in the same way
   var linkPrompt: String?  // from a flisk-code:// link, waiting until the page can take it
 
   var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
@@ -31,10 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   // MARK: links
   /// flisk-code://new?q=<prompt>. Any page or app can open such a link, so the text only fills the message box of a
   /// New Task: it is never sent, and nothing else is read from the link.
+  /// flisk-code://cabinet?add=<id>,<id> puts servers of mcps.flisk.si in the cabinet, turned off (ADR-188). Only ids are read.
   func application(_ a: NSApplication, open urls: [URL]) {
     for u in urls where u.scheme == "flisk-code" {
-      guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.host == "new",
-            let q = c.queryItems?.first(where: { $0.name == "q" })?.value, !q.isEmpty else { continue }
+      guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { continue }
+      if c.host == "cabinet", let ids = c.queryItems?.first(where: { $0.name == "add" })?.value,
+         ids.range(of: "^[a-z0-9][a-z0-9,-]{0,2000}$", options: .regularExpression) != nil { linkCabinet = ids }
+      guard c.host == "new", let q = c.queryItems?.first(where: { $0.name == "q" })?.value, !q.isEmpty else { continue }
       linkPrompt = String(q.prefix(40000))
     }
     window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
@@ -43,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // When the app is only starting, the page is not there yet: it says "prefillReady" once it is.
   func deliverLink() {
+    if let ids = linkCabinet, let w = web, w.url?.host == "127.0.0.1" {
+      linkCabinet = nil
+      w.callAsyncJavaScript("if (!window.fliskCabinet) return false; window.fliskCabinet(ids); return true", arguments: ["ids": ids], in: nil, in: .page) { [weak self] r in
+        if (try? r.get()) as? Bool != true, self?.linkCabinet == nil { self?.linkCabinet = ids }
+      }
+    }
     guard let q = linkPrompt, let w = web, w.url?.host == "127.0.0.1" else { return }
     linkPrompt = nil
     w.callAsyncJavaScript("if (!window.fliskPrefill) return false; window.fliskPrefill(q); return true", arguments: ["q": q], in: nil, in: .page) { [weak self] r in

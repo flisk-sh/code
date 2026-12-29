@@ -1,4 +1,4 @@
-// The front page of code.flisk.si. The hosted app keeps the domain; wrangler.toml sends only "/", "/signin" and
+// The front page of code.flisk.si. The hosted app keeps the domain; wrangler.toml sends only "/", "/sign-in", "/signin" and
 // "/site/*" here. fetch(request) from a route goes on to the app behind it. Removing these routes undoes all of this.
 // The app's sign-in page is one bare link. This shows the same link with what comes before and after it.
 const signinPage = (link) => `<!doctype html>
@@ -43,7 +43,8 @@ export default {
     const url = new URL(request.url);
     if (url.hostname !== 'code.flisk.si') return Response.redirect('https://code.flisk.si/', 301); // moved for good
     // The app's own sign-in page (it sets the cookie its sign-in needs).
-    if (url.pathname === '/signin') return signin(await fetch(new Request(new URL('/', url), request)));
+    if (url.pathname === '/signin') return Response.redirect('https://code.flisk.si/sign-in', 301); // the old address
+    if (url.pathname === '/sign-in') return signin(await fetch(new Request(new URL('/', url), request)));
     // Someone signed in gets the app. The app says 401 to everyone else, who gets the website.
     if (url.pathname === '/' && /__Host-hx/.test(request.headers.get('cookie') || '')) {
       const app = await fetch(request);

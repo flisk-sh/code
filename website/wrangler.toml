@@ -7,6 +7,7 @@ main = "worker.js"
 compatibility_date = "2026-11-09"
 routes = [
   { pattern = "code.flisk.si/", zone_name = "flisk.si" },
+  { pattern = "code.flisk.si/sign-in", zone_name = "flisk.si" },
   { pattern = "code.flisk.si/signin", zone_name = "flisk.si" },
   { pattern = "code.flisk.si/site/*", zone_name = "flisk.si" },
   { pattern = "getcode.flisk.si", custom_domain = true },

@@ -124,7 +124,7 @@ export interface RuntimeOpts {
   blocked?: (pin?: Pin) => string | undefined
   maxSteps?: number
   /** The person's MCP servers (ADR-188): their tools join every turn, except a Factory run's. */
-  cabinet?: Pick<Cabinet, 'ready' | 'has' | 'call' | 'allow' | 'entries'>
+  cabinet?: Pick<Cabinet, 'ready' | 'has' | 'asks' | 'call' | 'allow' | 'entries'>
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
   external?: (pin?: Pin) => ExternalTurn | null
   /** The provider and model a new task starts with. The task keeps them for its whole life. */
@@ -1106,7 +1106,8 @@ export class TaskAgent implements AgentSession {
     const granted = this.o.unattended?.(this.id, call)
     if (granted) return gone?.aborted ? false : granted === 'allow' ? 'auto' : { note: granted.note, system: true }
     const autopilot = this.session.mode === 'autopilot' && this.o.approvals.autopilot?.() === 'on'
-    const why = autopilot ? whyAsk(call.name, call.args, this.ownAsks()) : null
+    // A server of the cabinet that uses the person's account asks too: what it changes there cannot be undone here (ADR-188).
+    const why = autopilot ? (this.o.cabinet?.asks(call.name) ?? whyAsk(call.name, call.args, this.ownAsks())) : null
     if (autopilot && !sendsOut && !why) {
       return gone?.aborted ? false : 'auto'
     }

@@ -42,6 +42,7 @@ ICE is impact × confidence × ease, each 1 to 10. Sizes are estimates.
 
 - **Stage 1** needs one click, "Open in Flisk Code", after picking. The Mac app needs a new version, because today's app ignores the link.
 - **Stage 2** signs in as ADR-170 does: PKCE and a loopback listener, with the token in a 0600 file on the redaction list. Flisk Code names itself with a metadata document at an https address, the way the [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) now prefers, and falls back to dynamic registration, which that version deprecates. Flisk Connectors comes first: it is one server for everything connected to a Flisk Account, and the only one whose sign-in was checked here.
+  Built that way on 2026-12-28. The document is `website/public/site/oauth-client.json`. A registration is made anew for each sign-in, because the return address has a new port each time. A pasted key is offered for every server with an account, since some refuse apps they do not know. The token goes only to the address it was made for, and is ended at the server on sign-out where the server has a way.
 - **Stage 3** is the full wish: pick on the website and it is in Flisk Code. A synced server still arrives off (point 4), so someone who gets into the website account cannot give the agent a tool.
 - **Stage 4** starts other people's programs, often the newest npm version, with the person's own rights. It needs its own decision.
 

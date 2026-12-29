@@ -1,7 +1,8 @@
 # The gate of the browser version on code.flisk.si. website/wrangler.toml puts the front page and /signin before it.
 # Deployed by hand: cd app/hosted && bunx wrangler@4 deploy --keep-vars
 # Set in Cloudflare, not here: FLISK_HOSTED_LOGINS (who may come in, separated by commas) and the secrets
-# FLISK_HOSTED_SESSION_SECRET, FLISK_POD_SECRET and FLISK_POD_URL.
+# FLISK_HOSTED_SESSION_SECRET and FS1_KEY_<time> (made by flisk-sh/secrets). FLISK_POD_SECRET and FLISK_POD_URL are the old shared
+# pod: taking out the MACHINES binding and deploying goes back to it (a rollback past the first Durable Object is not possible).
 name = "flisk-code-stub"
 main = "worker.ts"
 compatibility_date = "2026-12-01"
@@ -22,3 +23,12 @@ FLISK_HOSTED_LOGIN_PUBLIC_KEY = "g_3cGlqaMDf4mM4Bgfv8EO6js7yW_bcSW7cOUpSwLc0"
 [observability.logs]
 enabled = true
 invocation_logs = false
+
+# Which machine belongs to whom: one Durable Object for each person (machines.ts).
+[[durable_objects.bindings]]
+name = "MACHINES"
+class_name = "Machine"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Machine"]

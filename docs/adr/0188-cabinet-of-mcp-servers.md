@@ -1,6 +1,6 @@
 # ADR-188: A cabinet of MCP servers, filled from mcps.flisk.si
 
-**Status:** Proposed
+**Status:** Accepted by the owner
 **Date:** 2026-12-28
 **Amends:** ADR-128 (connectors), ADR-125 point 5 (Claude's MCP check). Stages 2 and 3 also amend ADR-108 (no connector tokens in the app) and ADR-148 (Autopilot allows every call)
 
@@ -25,7 +25,7 @@ It can be done. The website is where a person chooses; Flisk Code is where a ser
 3. **A Cabinet page in Settings.** It shows the kept servers with a switch, what each needs, its tools and when it was last used. "Add more" searches the same list. Servers from a link appear there, off, marked "New".
 4. **Turning on is a card on the approval origin** (ADR-105), as for Claude's sign-in (ADR-125). The card names the address, who made it and the tools. The main page and a link can only ask. Taking a server out or turning it off needs no card.
 5. **What was approved is what runs.** The address and a hash of the tool list are saved with the approval in `~/.flisk-code/cabinet.json` (0600). When either changes, the server is off until the person looks again.
-6. **Every model gets the same servers.** `packages/core` gets a small MCP client for https servers. Claude (this computer) gets the same set through `--mcp-config`; the strict flag stays, and the check at its start allows exactly those names.
+6. **Every model gets the same servers.** `packages/core` gets a small MCP client for https servers. Claude (this computer) gets the same set through `--mcp-config`; the strict flag stays, and the check at its start allows exactly those names. The addresses it gets are on 127.0.0.1: Flisk Code passes each call on itself, once, and only after its approval. So the limits of point 8 hold for Claude too, and no address or token of a server is in its files.
 7. **Calls.** In Co-pilot every call has a card with its arguments. A server's own "read only" mark is shown but not trusted. Results are outside content (ADR-115). In Autopilot, servers without an account follow ADR-148. Servers with an account always ask, because a change at Stripe or GitHub cannot be undone here.
 8. **Limits.** https only, no redirects, a time limit and a size limit for answers. At most 40 tools are on at once; the page shows the count and refuses the next server with the reason.
 
@@ -42,6 +42,7 @@ ICE is impact × confidence × ease, each 1 to 10. Sizes are estimates.
 
 - **Stage 1** needs one click, "Open in Flisk Code", after picking. The Mac app needs a new version, because today's app ignores the link.
 - **Stage 2** signs in as ADR-170 does: PKCE and a loopback listener, with the token in a 0600 file on the redaction list. Flisk Code names itself with a metadata document at an https address, the way the [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) now prefers, and falls back to dynamic registration, which that version deprecates. Flisk Connectors comes first: it is one server for everything connected to a Flisk Account, and the only one whose sign-in was checked here.
+  Built that way on 2026-12-28. The document is `website/public/site/oauth-client.json`. A registration is made anew for each sign-in, because the return address has a new port each time. A pasted key is offered for every server with an account, since some refuse apps they do not know. The token goes only to the address it was made for, and is ended at the server on sign-out where the server has a way.
 - **Stage 3** is the full wish: pick on the website and it is in Flisk Code. A synced server still arrives off (point 4), so someone who gets into the website account cannot give the agent a tool.
 - **Stage 4** starts other people's programs, often the newest npm version, with the person's own rights. It needs its own decision.
 
@@ -64,7 +65,7 @@ The browser version (ADR-187) gets the same page. Its button is a link to code.f
 - `--mcp` stays for a server that is not on the list.
 - The servers tried answer to protocol versions of 2025. Version 2026-07-28 drops the opening handshake and sessions, so the client has to speak both.
 
-## Open (owner)
+## Owner's answers
 
-1. Build stage 1?
-2. Point 7: may servers with an account still ask in Autopilot? This ADR assumes yes.
+1. 2026-12-28: build stages 1 and 2.
+2. Point 7: servers with an account ask in Autopilot too, unless the owner says otherwise.

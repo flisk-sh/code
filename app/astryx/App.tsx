@@ -109,7 +109,7 @@ import {
   WrenchScrewdriverIcon,
   BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
-import { useAgent, approvalsBy, openApprovals, chooseFolder, DEMO } from './agent'
+import { useAgent, HOSTED, approvalsBy, openApprovals, chooseFolder, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
@@ -126,6 +126,8 @@ import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
 import { AppUpdate, updateText, useAppUpdate } from './AppUpdate'
 import { SetAside } from './SetAside'
+import { cabinetCall, CabinetPanel } from './Cabinet'
+import { linkIds } from './cabinet-text'
 import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, ProposedGoal, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
@@ -152,7 +154,7 @@ import { ParallelView } from './Parallel'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { ServerStackIcon } from '@heroicons/react/24/outline'
+import { PuzzlePieceIcon, ServerStackIcon } from '@heroicons/react/24/outline'
 import { AUTOPILOT_SUB } from './autopilot-copy'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
@@ -1641,7 +1643,9 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
           <Divider />
-          {current?.signIn && <>
+          {/* The sign-in answers to an address on this computer (ADR-170), which a cloud machine does not have. */}
+          {current?.signIn && HOSTED && <Text type="supporting" color="secondary">Make a free key at <a href="https://inference.flisk.si" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>inference.flisk.si</a> and paste it here. It is saved on your cloud machine only.</Text>}
+          {current?.signIn && !HOSTED && <>
             <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
               <VStack gap={0}>
                 <Text type="label" weight="semibold">Flisk account</Text>
@@ -1654,7 +1658,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </>}
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
-              <Text type="label" weight="semibold">{current?.signIn ? 'Or an API key' : 'API key'}</Text>
+              <Text type="label" weight="semibold">{current?.signIn && !HOSTED ? 'Or an API key' : 'API key'}</Text>
               <Text type="supporting" color="secondary">{current?.signedIn ? 'Comes from your sign-in. A pasted key replaces it.' : current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
@@ -1808,11 +1812,17 @@ function ProfilePanel({ status, setStatus, onChanged }) {
           {failNote('factoryMode')}
         </VStack>
       </Card>
+      {HOSTED && <Card variant="muted" padding={3}>
+        <VStack gap={1}>
+          <Text type="label" weight="semibold">Your cloud machine</Text>
+          <Text type="supporting" color="secondary">Your files and tasks are on a machine of your own. <a href="/__hosted/machine" style={{ textDecoration: 'underline' }}>Sign out or delete it</a></Text>
+        </VStack>
+      </Card>}
       <Card variant="muted" padding={3}>
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
             {release && <Text type="supporting" color={release.error ? 'error' : 'secondary'} role="status">{release.title}{release.text ? `. ${release.text}` : ''}</Text>}
             {app.update && !app.update.step && (
@@ -1867,8 +1877,9 @@ function ProfilePanel({ status, setStatus, onChanged }) {
 }
 
 // The settings dialog: a navigation rail of panels and the open panel. Status is loaded when it opens.
-function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
+function SettingsDialog({ isOpen, onOpenChange, onChanged, link }) {
   const [panel, setPanel] = useState('providers')
+  useEffect(() => { if (link) setPanel('cabinet') }, [link])
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
   // The providers panel mounts once the status of this opening is here: it starts on the active provider and lists its models.
@@ -1892,14 +1903,16 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
             </SideNavSection>
             <SideNavSection title="Workspace" isHeaderHidden>
               <SideNavItem label="Providers" icon={PROVIDER_ICON} isSelected={panel === 'providers'} href="#" onClick={(e) => { e.preventDefault(); setPanel('providers') }} />
+              <SideNavItem label="Cabinet" icon={PuzzlePieceIcon} isSelected={panel === 'cabinet'} href="#" onClick={(e) => { e.preventDefault(); setPanel('cabinet') }} />
             </SideNavSection>
           </SideNav>
         </VStack>
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16, overflowY: 'auto' }}>
-          <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
+          <Heading level={2}>{panel === 'profile' ? 'Profile' : panel === 'cabinet' ? 'Cabinet' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
           <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} onChanged={onChanged} /></div>
+          <div hidden={panel !== 'cabinet'}><CabinetPanel shown={isOpen && panel === 'cabinet' && (link ?? true)} /></div>
           <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>
         </VStack>
       </HStack>
@@ -1969,6 +1982,7 @@ export function App() {
   }, [])
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
+  const [cabinetLink, setCabinetLink] = useState(null)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
   const [previewOpen, setPreviewOpen] = useState(() => panelStartsOpen(window.innerWidth))
   const railRef = useRef(null)
@@ -2162,8 +2176,17 @@ export function App() {
   }
   useEffect(() => {
     window.fliskPrefill = (text) => openLink.current(text)
+    // flisk-code://cabinet?add=<ids>: the servers are put in the cabinet, off, and the page is opened. Nothing is turned on.
+    window.fliskCabinet = async (raw) => {
+      const ids = linkIds(raw)
+      if (!ids.length) return
+      const { error } = await cabinetCall({ action: 'add', ids, link: true })
+      if (error) toast({ body: error, uniqueID: 'cabinet' })
+      setCabinetLink({})
+      setKeyOpen(true)
+    }
     window.webkit?.messageHandlers?.prefillReady?.postMessage(true)
-    return () => { delete window.fliskPrefill }
+    return () => { delete window.fliskPrefill; delete window.fliskCabinet }
   }, [])
   useEffect(() => {
     const onKey = (e) => {
@@ -2284,7 +2307,7 @@ export function App() {
         }}
       />
       <RenameDialog onUpdate={updateTask} task={renaming} onClose={() => setRenaming(null)} />
-      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
+      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} link={cabinetLink} />
     </AppShell></Card>
   )
 }

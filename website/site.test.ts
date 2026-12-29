@@ -110,6 +110,15 @@ test('install.sh asks for no password and changes no macOS setting', () => {
   expect(read('index.html')).toContain('curl -fsSL https://code.flisk.si/site/install.sh | sh')
 })
 
+test('a download is the first way in, and the page says how to open the file', () => {
+  const html = read('index.html')
+  expect(html.indexOf('data-tab="Download"')).toBeLessThan(html.indexOf('data-tab="Terminal"'))
+  expect(html).toContain('<b>Open Anyway</b>')
+  expect(html).toContain('Flisk-Code-macOS.zip" data-get')
+  expect(html).toContain('href="/signin">Start coding in your browser</a>')
+  expect(html).toContain('browser version is for invited accounts')
+})
+
 // The page's script in a stand-in page: every part of the page is a thing that accepts anything.
 test('site.js handles a promise that fails, so none is left unhandled', async () => {
   const anything = (): any => {

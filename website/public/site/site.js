@@ -204,6 +204,8 @@ once($('#duo'), () => $('#duo').classList.add('seen'), 0.5);
   buttons.forEach((b, i) => b.addEventListener('click', () => open(i)));
   tabs.hidden = false;
   open(0);
+  // A download button also shows what to do with the file.
+  $$('[data-get]').forEach((a) => a.addEventListener('click', () => { open(0); $('#install').scrollIntoView(); }));
 }
 
 document.addEventListener('click', async (event) => {

@@ -908,6 +908,16 @@ describe('TaskAgent hosted turns', () => {
     expect(cards).toBe(0)
   })
 
+  test('autopilot asks before a call that uses the person\'s account at a server of the cabinet (ADR-188)', async () => {
+    const opened: any[] = []
+    const cabinet = { asks: (name: string) => (name === 'mcp__hub__add' ? 'It uses your account at Hub.' : null) } as any
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, cabinet, approvals: { open: (p) => String(opened.push(p)), status: () => 'approved', autopilot: () => 'on' }, pollMs: 1 }, 'task-acc', 'autopilot')
+    const ask = (name: string) => (agent as any).awaitApproval({ id: 'c', name, args: {} })
+    expect([await ask('mcp__open__add'), await ask('mcp__hub__add')]).toEqual(['auto', true])
+    expect(opened).toHaveLength(1)
+    expect(JSON.stringify(opened[0])).toContain('It uses your account at Hub.')
+  })
+
   test('autopilot keeps answering once another folder or web content entered the task (ADR-148)', async () => {
     let cards = 0
     const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'denied', autopilot: () => 'on' }, pollMs: 1 }, 'task-out', 'autopilot')

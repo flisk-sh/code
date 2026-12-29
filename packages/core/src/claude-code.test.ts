@@ -386,7 +386,7 @@ describe('journal around an outside write', () => {
 })
 
 describe('one MCP server from the person (ADR-128)', () => {
-  const w = { root: process.cwd(), dataDir: '/tmp/none', maxChars: 200, mcp: 'linear-server' }
+  const w = { root: process.cwd(), dataDir: '/tmp/none', maxChars: 200, mcp: ['linear-server'] }
   const init = (tools: string[], name: string) => ({ tools, mcp_servers: [{ name }], permissionMode: 'default', plugins: [] })
 
   test('every call to that server is carded; another server is refused', () => {
@@ -396,8 +396,8 @@ describe('one MCP server from the person (ADR-128)', () => {
   })
 
   test('only that server may load', () => {
-    expect(checkInit(init(['mcp__linear-server__x'], 'linear-server'), 'linear-server')).toBeNull()
-    expect(checkInit(init([], 'other'), 'linear-server')).toBe('Claude Code loaded an MCP server')
+    expect(checkInit(init(['mcp__linear-server__x'], 'linear-server'), ['linear-server'])).toBeNull()
+    expect(checkInit(init([], 'other'), ['linear-server'])).toBe('Claude Code loaded an MCP server')
     expect(checkInit(init([], 'linear-server'))).toBe('Claude Code loaded an MCP server')
   })
 

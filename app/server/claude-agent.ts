@@ -126,6 +126,8 @@ export interface ClaudeTurn {
   approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true; expired?: true }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
+  /** Servers of the cabinet, as entries of an --mcp-config file (ADR-188). In every mode. */
+  mcp?: Record<string, unknown>
   /** The turn returns an answer but did not finish: Claude stopped part way. */
   halt?(): void
   /** The turn ended before the prompt was sent, so the message goes with the next one. */
@@ -175,10 +177,11 @@ export interface ClaudeOpts {
 type Event = Record<string, any>
 
 export function createClaudeAgent(o: ClaudeOpts) {
-  // Plan mode changes nothing, and Flisk cannot tell a server's reads from its writes, so it gets no server there.
   const attributed = () => o.attribution?.() !== false
-  const mcpFor = (t: ClaudeTurn) => (t.mode === 'autopilot' ? undefined : o.mcp)
-  const mcpArgs = (t: ClaudeTurn, settingsPath: string) => (mcpFor(t) ? { mcpConfig: `${settingsPath}.mcp` } : {})
+  // The person's own server (--mcp) goes only with a card for each call.
+  const ownMcp = (t: ClaudeTurn) => (t.mode === 'autopilot' ? undefined : o.mcp)
+  const mcpFor = (t: ClaudeTurn): string[] => [...new Set([...Object.keys(t.mcp ?? {}), ...(ownMcp(t) ? [ownMcp(t)!] : [])])]
+  const mcpArgs = (t: ClaudeTurn, settingsPath: string) => (mcpFor(t).length ? { mcpConfig: `${settingsPath}.mcp` } : {})
   const definition = readDefinition(o.definition)
   const children = new Set<ChildProcess>()
   const openPaths = new Map<string, string>() // real path -> journal key of a write that has not reported back
@@ -769,16 +772,16 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const settingsPath = join(settingsDir, `${randomUUID()}.json`)
     writeFileSync(settingsPath, JSON.stringify(hookSettings(hooks.port, attributed())), { mode: 0o600 })
     try {
-      const mcp = mcpFor(t)
+      const mcp = ownMcp(t)
+      const servers: Record<string, unknown> = { ...t.mcp }
       if (mcp) {
-        let entry
         try {
-          entry = mcpEntry(JSON.parse(readFileSync(join(String(o.env.HOME), '.claude.json'), 'utf8')), safeReal(o.root), mcp)
+          servers[mcp] = mcpEntry(JSON.parse(readFileSync(join(String(o.env.HOME), '.claude.json'), 'utf8')), safeReal(o.root), mcp)
         } catch (e) {
           throw new AgentError(`${(e as Error).message}.`)
         }
-        writeFileSync(`${settingsPath}.mcp`, JSON.stringify({ mcpServers: { [mcp]: entry } }), { mode: 0o600 })
       }
+      if (mcpFor(t).length) writeFileSync(`${settingsPath}.mcp`, JSON.stringify({ mcpServers: servers }), { mode: 0o600 })
       // A folder that was moved or swapped for a link since it was allowed has to be allowed again.
       t.folders.splice(0, Infinity, ...t.folders.filter((d) => safeReal(d) === d && existsSync(d)))
       await preflight(bin, hooks, settingsPath, model, t, info.version)

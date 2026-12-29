@@ -24,6 +24,7 @@ import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests, type PullRequest } from './pull-requests'
 import { createRoutines, everyText, parseLoop } from './routines'
 import { createBabysit, ghView } from './babysit'
+import { createCabinet } from './cabinet'
 import { createFactory } from './factory/engine'
 import { LIMITS } from './factory/gates'
 import { exec, factoryTasks, notify } from './factory/host'
@@ -167,7 +168,10 @@ export function start(port = 0, deps: Deps = {}) {
     // The hash names the whole payload; the detail says in short what it was, with saved keys taken out.
     const detail = p.args === undefined ? undefined : redactAll(JSON.stringify(p.args), savedKeys()).slice(0, 500)
     appendDecision(dataDir, 'approval', { approvalId: d.approvalId, payloadSha256: d.payloadSha256, decision: d.decision, tool: p.tool ?? (p.autopilot ? 'turn on Autopilot' : p.aiLogin ? 'turn on Claude (this computer)' : 'unknown'), ...(p.task ? { task: p.task } : {}), ...(d.tokens ? { tokens: d.tokens } : {}), ...(d.always ? { always: true } : {}), ...(detail === undefined ? {} : { detail }) })
+    cabinet.decided(d.approvalId, d.decision)
   } })
+  // The person's MCP servers from mcps.flisk.si (ADR-188). Only a card on the approval origin turns one on.
+  const cabinet = createCabinet({ path: join(dataDir, 'cabinet.json'), fetch: deps.fetch, approvals: approval })
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => (p.plan ? settings.chatgptPlan === true : !p.agent || claudeOn())
   const approvalsLink = `${approval.url}/#${approvalSecret}`
@@ -218,17 +222,18 @@ export function start(port = 0, deps: Deps = {}) {
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
   const keyPaths = [...new Set([keyPath, loginToken, chatgptRefresh, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
-  const savedKeys = (): string[] => keyPaths.flatMap((path) => {
+  const savedKeys = (): string[] => [...keyPaths, ...cabinet.secretFiles()].flatMap((path) => {
     try { return loadKey(path) || [] } catch { return [] }
   })
   const runtime = createAgentRuntime({
     keyPath,
-    moreKeyPaths: keyPaths.slice(1),
+    get moreKeyPaths() { return [...keyPaths.slice(1), ...cabinet.secretFiles()] },
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
     gh: deps.gh,
     dataDir,
     approvals: approval,
+    cabinet,
     skillsDir,
     keepThreads: deps.keepThreads,
     approvalTtlMs: deps.approvalTtlMs,
@@ -459,6 +464,10 @@ export function start(port = 0, deps: Deps = {}) {
           approval.aiLogin.off()
           return json({ state: byFlag ? 'on' : 'off' })
         }
+        if (pathname === '/api/cabinet') {
+          srv.timeout(req, 0) // a server may take its time to list its tools
+          return (await cabinet.handle(req))!
+        }
         if (pathname === '/api/flisk-login') {
           if (req.method === 'GET') return json(fliskLogin.state())
           if (req.method === 'DELETE') { fliskLogin.cancel(); return json(fliskLogin.state()) }
@@ -579,7 +588,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** Where the agent key is, when --agent-api is on. */
     agentApi: api?.file ?? null,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { fliskLogin.cancel(); chatgpt.cancel(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { fliskLogin.cancel(); chatgpt.cancel(); cabinet.close(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

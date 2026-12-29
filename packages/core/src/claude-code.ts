@@ -214,13 +214,13 @@ export function hookSettings(port: number, attributed = true) {
 }
 
 /** Why a `system/init` event cannot be trusted, or null. */
-export function checkInit(init: Record<string, unknown>, mcp?: string): string | null {
+export function checkInit(init: Record<string, unknown>, mcp: readonly string[] = []): string | null {
   const tools = Array.isArray(init.tools) ? init.tools.map(String) : null
   // system/init calls the Agent tool "Task".
   // EndConversation cannot be removed with --tools. It touches nothing.
-  const extra = tools?.find((t) => t !== 'EndConversation' && t !== 'Task' && !AGENT_TOOLS.includes(t) && !(mcp && t.startsWith(`mcp__${mcp}__`)))
+  const extra = tools?.find((t) => t !== 'EndConversation' && t !== 'Task' && !AGENT_TOOLS.includes(t) && !mcp.some((name) => t.startsWith(`mcp__${name}__`)))
   if (!tools || extra) return `Claude Code offered a tool that was not asked for${extra ? `: ${extra.slice(0, 60)}` : ''}`
-  if (!Array.isArray(init.mcp_servers) || !init.mcp_servers.every((s) => mcp !== undefined && (s as { name?: unknown })?.name === mcp)) return 'Claude Code loaded an MCP server'
+  if (!Array.isArray(init.mcp_servers) || !init.mcp_servers.every((s) => mcp.includes(String((s as { name?: unknown })?.name)))) return 'Claude Code loaded an MCP server'
   if (init.permissionMode !== INIT_MODE) return 'Claude Code started in a different permission mode'
   const plugins = (Array.isArray(init.plugins) ? init.plugins : []) as { source?: unknown }[]
   if (!plugins.every((p) => String(p?.source ?? '').endsWith('@builtin'))) return 'Claude Code loaded a plugin that is not built in'
@@ -232,8 +232,8 @@ export interface Where {
   dataDir: string
   /** Longest argument the approval page shows in full. */
   maxChars: number
-  /** The one MCP server this run was started with, if any. */
-  mcp?: string
+  /** The MCP servers this run was started with, by name. */
+  mcp?: readonly string[]
   /** Real paths of the other folders this run was started with (ADR-135). */
   folders?: readonly string[]
   /** Real paths of the folders of skills the person named: Read, Glob and Grep may look in them, nothing may change them (ADR-140). */
@@ -343,7 +343,7 @@ function otherFolder(real: string, w: Where): Verdict {
 
 function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict {
   // A server's own words about what a tool does are not trusted: every call is carded, and only where changes are.
-  if (w.mcp && tool.startsWith(`mcp__${w.mcp}__`)) {
+  if (w.mcp?.some((name) => tool.startsWith(`mcp__${name}__`))) {
     const sent = JSON.stringify(input)
     if (sent.length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters)`)
     return { kind: 'card', target: tool.slice(5), args: { arguments: sent } }

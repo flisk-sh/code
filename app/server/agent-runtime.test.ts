@@ -834,7 +834,9 @@ describe('TaskAgent hosted turns', () => {
     await sleep(100)
     expect(agent.busy()).toBe(true)
     // Not the whole row: on a slow machine the card's answer takes a millisecond, and the row then says `waited`.
-    expect(agent.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Ran sleep 5', call: 'c1', at: expect.any(Number) })
+    // No expect.any inside toMatchObject: Bun writes the matcher into the row.
+    expect(agent.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Ran sleep 5', call: 'c1' })
+    expect(typeof agent.messages.at(-1)!.at).toBe('number')
     expect(agent.messages.at(-1)!.endedAt).toBeUndefined()
     expect(agent.stop()).toBe(true)
     // Not a finished turn: nothing queued in the page follows it (ADR-142).

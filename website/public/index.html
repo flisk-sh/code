@@ -36,7 +36,8 @@
 <section class="hero"><div class="wrap"><div class="stage" id="stage"><svg class="wires" aria-hidden="true"></svg>
 <div class="copy"><h1>It asks first. <span class="px">Then it codes.</span></h1>
 <p class="lead">A coding agent that runs on your machine. It shows you each change and command, and waits for your yes.</p>
-<div class="acts"><a class="btn" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a><a class="btn alt" href="#install">Install from source</a></div></div>
+<div class="acts"><a class="btn" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip" data-get>Download for Mac</a><a class="btn alt" href="/signin">Start coding in your browser</a></div>
+<p class="note">Free and open source. macOS 13 or later, Apple Silicon or Intel. macOS asks you to confirm the first time: <a href="#install">how to open it</a>. The browser version is for invited accounts for now.</p></div>
 <div class="flow">
 <div class="node"><span class="ball" id="you"><svg width="36" height="36" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8.5A2.5 2.5 0 0 1 7.5 6h19A2.5 2.5 0 0 1 29 8.5v12a2.5 2.5 0 0 1-2.5 2.5H15l-6.5 5.5V23h-1A2.5 2.5 0 0 1 5 20.5z"/><path d="M11 12h12M11 17h7"/></svg></span><b>Your task</b><span class="cap">plain words</span></div>
 <span class="key" id="key"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 3.5h4l1.5 2h6.9v7.5H1.8z"/></svg><span>your folder</span></span>
@@ -124,12 +125,15 @@
 <div class="strip"><div><b>10 min</b><p>for each approval<span>then the card expires</span></p></div><div><b>1 use</b><p>and it is spent<span>the next change asks again</span></p></div><div><b>16</b><p>helpers in one call, at most<span>they read, they never write</span></p></div></div>
 </div></section>
 
-<section class="alt"><div class="wrap" id="install"><h2>Run it <span class="px">here</span></h2><p class="lead">Early software. You need a Flisk sign-in, a provider key or your own Claude Code.</p>
+<section class="alt"><div class="wrap" id="install"><h2>Get it <span class="px">running</span></h2><p class="lead">Early software. You need a Flisk sign-in, a provider key or your own Claude Code.</p>
 <div class="dark" id="ways"><div class="tabs" id="tabs" hidden></div>
-<div class="way" data-tab="Mac app"><h3>Mac app</h3><p>For macOS 13 and later. Paste this in Terminal. It downloads the app, checks it, puts it in Applications and opens it. <a href="/site/install.sh">Read the script</a>.</p>
+<div class="way" data-tab="Download"><h3>Download</h3>
+<ol class="steps"><li><a href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip" data-get>Download the app</a> and open the zip. Drag <b>Flisk Code</b> into Applications.</li>
+<li>Open it. macOS stops it, because Apple has not notarized the app yet. Close that message.</li>
+<li>Choose Apple menu &gt; System Settings &gt; Privacy &amp; Security, scroll down and click <b>Open Anyway</b>. You do this once. <a href="https://support.apple.com/en-us/102445">Apple’s guide</a>.</li></ol>
+<p>On macOS 13 or 14, you can instead Control-click the app and choose Open.</p></div>
+<div class="way" data-tab="Terminal"><h3>Terminal</h3><p>One line, and no warning from macOS. It downloads the app, checks it, puts it in Applications and opens it. <a href="/site/install.sh">Read the script</a>.</p>
 <div class="command"><code>curl -fsSL https://code.flisk.si/site/install.sh | sh</code><button type="button" data-copy>Copy</button></div></div>
-<div class="way" data-tab="Mac zip"><h3>Mac zip</h3><p><a href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download the zip</a>. Apple has not notarized the app, so move it to Applications, then run this once:</p>
-<div class="command"><code>xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"</code><button type="button" data-copy>Copy</button></div></div>
 <div class="way" data-tab="From source"><h3>From source</h3><p>For macOS and Linux. You need <a href="https://bun.sh">Bun</a>. Get it, then start it from your project.</p>
 <div class="command"><code>git clone https://github.com/flisk-sh/code ~/flisk-code</code><button type="button" data-copy>Copy</button></div>
 <div class="command"><code>cd ~/your-project &amp;&amp; bun ~/flisk-code/bin/flisk-code.ts</code><button type="button" data-copy>Copy</button></div></div>

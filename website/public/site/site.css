@@ -228,6 +228,9 @@ html:not(.js) .jobs { display: none; }
 .way p { max-width: 44em; color: #b9b6bb; margin-bottom: 18px; }
 .way h3 { margin-bottom: 10px; }
 .js .way h3 { display: none; }
+.way .steps { max-width: 44em; margin-bottom: 18px; padding-left: 20px; list-style: decimal; color: #b9b6bb; display: grid; gap: 10px; }
+.way .steps b { color: #fff; font-weight: 500; }
+.way .steps a { color: var(--acc); text-underline-offset: 3px; }
 .js .dark { min-height: 290px; }
 .command { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 6px 6px 6px 18px; border: 1px solid #2c2a2f; border-radius: 12px; background: #1a181c; }
 .command code { flex: 1; overflow-x: auto; white-space: nowrap; padding-block: 10px; font: 15px var(--mono); }

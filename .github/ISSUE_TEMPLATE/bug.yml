@@ -1,0 +1,70 @@
+name: Bug report
+description: Report something that is not working in Flisk Code.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include API keys, tokens, or private code in this report.
+        For a security problem, follow the private reporting steps in [SECURITY.md](https://github.com/flisk-sh/code/blob/main/SECURITY.md#reporting-a-vulnerability) instead of opening an issue.
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Describe what the app did, including any error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Describe what you thought would happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest set of steps needed to reproduce the bug.
+      placeholder: |
+        1. Start Flisk Code...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Flisk Code version
+      description: Run flisk-code version or give the version shown in the app.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did this happen?
+      description: Choose the app or environment you were using.
+      options:
+        - Mac app
+        - macOS terminal
+        - Linux
+        - WSL2
+        - Browser version
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      description: If relevant, name the provider and model (never include keys).
+  - type: dropdown
+    id: permission-mode
+    attributes:
+      label: Permission mode
+      options:
+        - Co-pilot
+        - Autopilot
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: If useful, attach logs or screenshots after removing secrets and private code.

@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement to Flisk Code.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include API keys, tokens, or private code.
+        To report a security problem privately, follow [SECURITY.md](https://github.com/flisk-sh/code/blob/main/SECURITY.md#reporting-a-vulnerability).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the problem or limitation, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: audience
+    attributes:
+      label: Who has this problem?
+      description: Describe who would benefit and when they encounter the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Proposed result
+      description: Describe what you would like to happen.
+    validations:
+      required: true

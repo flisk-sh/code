@@ -1,0 +1,7 @@
+# Keep a blank issue available for reports that do not fit the forms and
+# the no-details fallback described in SECURITY.md.
+blank_issues_enabled: true
+contact_links:
+  - name: Private security reporting
+    url: https://github.com/flisk-sh/code/blob/main/SECURITY.md#reporting-a-vulnerability
+    about: Follow the private reporting steps. Do not report vulnerabilities in public issues.

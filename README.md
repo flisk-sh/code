@@ -105,7 +105,7 @@ flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a 
 
 ### Prerequisites
 
-- **Bun.** To run from a checkout; the repo does not pin a version, and Bun 1.4.4 passes the full suite. The macOS app build uses Bun once and the app then needs nothing else.
+- **Bun.** To run from a checkout. Contributors should use the Bun version pinned by CI (1.4.5); see the [contributing guide](CONTRIBUTING.md). The macOS app build uses Bun once and the app then needs nothing else.
 - **Node.js.** Only for `node scripts/check-budget.mjs`. The launcher itself runs on Bun.
 - **macOS or Linux.** `--open` uses `open` on macOS and `xdg-open` on Linux, and prints the URL elsewhere. The app build needs macOS with the Xcode command-line tools (`swiftc`).
 
@@ -446,6 +446,8 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies and long-context compaction) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
 
 ## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete guide, from claiming an issue and setting up a fresh checkout to running CI checks and opening a pull request.
 
 Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget.mjs`. A cap rises only with an ADR that the owner accepts, in a pull request of its own ([ADR-102](docs/adr/0102-budgets-in-budget-json.md)): CI reads the caps from the default branch. Keep `bun test` green before you open a change.
 

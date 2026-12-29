@@ -21,7 +21,8 @@ const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-o
 // The Mac app shows the approvals page in a window of its own. This page never sees that link (ADR-105).
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 // The browser version has its approvals page next door, behind the same sign-in (app/hosted). It gets its key there, not here.
-const hostedApprovals = location.hostname === 'code.flisk.si' ? 'https://code-approve.flisk.si/' : null
+export const HOSTED = location.hostname === 'code.flisk.si'
+const hostedApprovals = HOSTED ? 'https://code-approve.flisk.si/' : null
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : hostedApprovals ? () => { window.open(hostedApprovals, 'flisk-approvals') } : null
 /** How the page is reached, for the words around it: the Mac app's shortcut, the button alone, or the link in the terminal. */
 export const approvalsBy = nativeApprovals ? 'shortcut' : hostedApprovals ? 'button' : 'link'

@@ -15,7 +15,8 @@ import { line as mcpLine, prs as mcpPrs, watchLine as mcpWatchLine, watchDetail 
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
-const fakeFetch = (async (_u: any, init: any) => {
+const fakeFetch = (async (u: any, init: any) => {
+  if (String(u).endsWith('/guest/messages')) return Response.json({ content: [{ type: 'text', text: `trial ${init.headers.authorization ?? 'no key'}` }] })
   sentAuth = init.headers.authorization
   return Response.json({ model: 'm', choices: [{ message: { content: `echo ${sentAuth}` } }] })
 }) as unknown as typeof fetch
@@ -24,9 +25,11 @@ afterAll(() => s.server.stop(true))
 const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
-test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, factoryTokens: 50_000_000, canUpdate: expect.any(Boolean), ...(process.platform === 'darwin' ? { notify: true } : {}), project: expect.any(String), gitRepo: expect.any(Boolean) })
-  expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
+test('with no key, status says so and chat uses the free trial without one (ADR-189)', async () => {
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: true, trial: true, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, defaultMode: 'ask', prePrompt: expect.stringContaining('## Session naming'), prePromptIsDefault: true, tokenWarn: 25_000_000, tokenStop: 75_000_000, factoryTokens: 50_000_000, canUpdate: expect.any(Boolean), ...(process.platform === 'darwin' ? { notify: true } : {}), project: expect.any(String), gitRepo: expect.any(Boolean) })
+  const res = await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })
+  expect(await res.text()).toContain('trial no key')
+  expect(sentAuth).toBe('')
 })
 test('damaged settings send nothing until a provider is picked, and a key file others can read is explained (ADR-172)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'fcr-damaged-'))
@@ -659,7 +662,7 @@ describe('token usage store (ADR-145)', () => {
     expect((await rows()).sort()).toEqual([first, typo].sort())
     expect((await c(`/api/usage/account?id=${typo}`, 'DELETE')).status).toBe(409)
     expect((await c('/api/key?provider=flisk', 'DELETE')).status).toBe(200)
-    expect((await c('/api/status', 'GET').then((x) => x.json()) as any).hasKey).toBe(false)
+    expect(await c('/api/status', 'GET').then((x) => x.json())).toMatchObject({ trial: true })
     expect((await c(`/api/usage/account?id=${typo}`, 'DELETE')).status).toBe(200)
     expect(await rows()).toEqual([first])
     expect((await c('/api/usage/account?id=nope', 'DELETE')).status).toBe(404)
@@ -889,7 +892,7 @@ test('/loop makes one routine per prompt, only once a message was accepted, and 
   const sent: string[] = []
   const model = (async (_u: any, init: any) => { sent.push(init.body); return Response.json({ model: 'm', choices: [{ message: { content: 'ok' } }] }) }) as unknown as typeof fetch
   const file = join(dir, 'key')
-  const app = start(0, { keyPath: file, fetch: model, dataDir: join(dir, 'data'), projectRoot: dir })
+  const app = start(0, { keyPath: file, fetch: model, dataDir: join(dir, 'data'), projectRoot: dir, baseUrl: 'https://own.example' }) // no free trial there
   const api = async (path: string, method = 'GET', body?: unknown) => (await (await fetch(app.url + path, { method, headers: { authorization: `Bearer ${app.token}`, 'content-type': 'application/json', origin: app.url }, body: body ? JSON.stringify(body) : undefined })).json()) as any
   const { id } = await api('/api/tasks', 'POST', { goal: { text: 'loop', budget: { unit: 'steps', ceiling: 5 } } })
   const typed = '/loop 10m check the build'

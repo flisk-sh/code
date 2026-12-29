@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { guestChat } from './guest'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -153,6 +154,8 @@ export function start(port = 0, deps: Deps = {}) {
     if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
   } })
   const onFlisk = () => apiUrl(settings.providers.flisk.baseUrl, '') === apiUrl(FLISK_AI_URL, '')
+  // With no key saved, Flisk Inference still answers the first messages (ADR-189).
+  const trial = (id: string) => { if (id !== 'flisk' || !onFlisk()) return false; try { return loadKey(keyPathFor(presetOf(id)!.keyFile)) === null } catch { return false } }
   // A provider's key, ready to send, and the usage account it counts for.
   const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : loadKey(keyPathFor(preset.keyFile)))
   const accountOf = (preset: { plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : keyAccount(key, preset.label))
@@ -190,6 +193,7 @@ export function start(port = 0, deps: Deps = {}) {
     const p = preset && pin ? { id: preset.id, label: preset.label, plan: preset.plan, keyFile: preset.keyFile, ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
     const key = await keyOf(p)
     if (!key && p.plan) throw new InferenceError('auth', 'not signed in', undefined, 'signin')
+    if (!key && trial(p.id)) return guestChat({ baseUrl: p.baseUrl, messages, fetch: deps.fetch, signal })
     if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
     if (!p.model) throw new InferenceError('client', 'no model chosen', undefined, 'no-model')
     return counted(p, key, await (p.plan ? chatResponses : chat)({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal, session, onWait }))
@@ -455,7 +459,7 @@ export function start(port = 0, deps: Deps = {}) {
           const damaged = setAsideIn(dataDir)
           // A key that is refused is there: the page says what is wrong instead of asking for a new one.
           const hasKey = (() => { try { return presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null } catch (e) { keyProblem = (e as Error).message; return true } })()
-          return json({ hasKey: presetOf(a.id)?.agent ? true : hasKey, ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), ...(process.platform === 'darwin' ? { notify: settings.notify !== false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, factoryTokens: settings.factoryTokens || LIMITS.tokens, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: hasKey || trial(a.id), ...(trial(a.id) ? { trial: true } : {}), ...(keyProblem ? { keyProblem } : {}), ...(settings.unconfirmed ? { unconfirmed: PICK_AGAIN } : {}), ...(damaged.length ? { setAside: damaged } : {}), active: a.id, model: a.model, baseUrl: a.baseUrl, providers, ...(settings.historyTokens ? { historyTokens: settings.historyTokens } : {}), ...(settings.allowEnv?.length ? { allowEnv: settings.allowEnv } : {}), attribution: settings.attribution, defaultMode: settings.defaultMode ?? 'ask', ...(approval.autopilot() === 'on' ? { autopilot: { since: statSync(autopilotPath, { throwIfNoEntry: false })?.mtimeMs, ...(announceAutopilot ? { kept: true } : {}) } } : {}), ...(settings.factoryAutoStart === false ? { factoryAutoStart: false } : {}), ...(settings.factoryMode === 'co' ? { factoryMode: 'co' } : {}), ...(settings.autoUpdate === false ? { autoUpdate: false } : {}), ...(process.platform === 'darwin' ? { notify: settings.notify !== false } : {}), canUpdate: Boolean(appUpdate) || existsSync(join(selfRoot, '.git')), tokenWarn: tokenCeilings(settings).warn, tokenStop: tokenCeilings(settings).stop, factoryTokens: settings.factoryTokens || LIMITS.tokens, prePrompt: prePromptOf(settings), prePromptIsDefault: settings.prePrompt === null, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -554,11 +558,12 @@ export function start(port = 0, deps: Deps = {}) {
           if (settings.unconfirmed) return json({ error: PICK_AGAIN }, 409)
           if (presetOf(a.id)?.agent) return json({ error: 'plain chat for this provider runs through the agent only' }, 400)
           const key = await keyOf(a)
-          if (!key) return json({ error: 'no key' }, 400)
+          if (!key && !trial(a.id)) return json({ error: 'no key' }, 400)
           const body = (await jsonObject(req)) as { messages?: Msg[]; maxTokens?: number } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)
           if (!a.model) return json({ error: 'choose a model' }, 400)
+          if (!key) return json(await guestChat({ baseUrl: a.baseUrl, messages: body.messages, fetch: deps.fetch }).then((r) => ({ text: r.text, model: r.model })))
           const r = counted(a, key, await (a.plan ? chatResponses : chat)({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch }))
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }

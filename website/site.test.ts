@@ -115,6 +115,8 @@ test('a download is the first way in, and the page says how to open the file', (
   expect(html.indexOf('data-tab="Download"')).toBeLessThan(html.indexOf('data-tab="Terminal"'))
   expect(html).toContain('<b>Open Anyway</b>')
   expect(html).toContain('Flisk-Code-macOS.zip" data-get')
+  expect(html).toContain('href="/signin">Start coding in your browser</a>')
+  expect(html).toContain('browser version is for invited accounts')
 })
 
 // The page's script in a stand-in page: every part of the page is a thing that accepts anything.

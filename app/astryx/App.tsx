@@ -109,7 +109,7 @@ import {
   WrenchScrewdriverIcon,
   BuildingOffice2Icon,
 } from '@heroicons/react/24/outline'
-import { useAgent, approvalsBy, openApprovals, chooseFolder, DEMO } from './agent'
+import { useAgent, HOSTED, approvalsBy, openApprovals, chooseFolder, DEMO } from './agent'
 import { BabysitPanel, DAYS, useBabysit } from './Babysit'
 import { chipMode } from './watches'
 // When a card appears, the thread's last rows move up above the native card instead of under it. Stable, so it runs once.
@@ -1643,7 +1643,9 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
           <Divider />
-          {current?.signIn && <>
+          {/* The sign-in answers to an address on this computer (ADR-170), which a cloud machine does not have. */}
+          {current?.signIn && HOSTED && <Text type="supporting" color="secondary">Make a free key at <a href="https://inference.flisk.si" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>inference.flisk.si</a> and paste it here. It is saved on your cloud machine only.</Text>}
+          {current?.signIn && !HOSTED && <>
             <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
               <VStack gap={0}>
                 <Text type="label" weight="semibold">Flisk account</Text>
@@ -1656,7 +1658,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </>}
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
-              <Text type="label" weight="semibold">{current?.signIn ? 'Or an API key' : 'API key'}</Text>
+              <Text type="label" weight="semibold">{current?.signIn && !HOSTED ? 'Or an API key' : 'API key'}</Text>
               <Text type="supporting" color="secondary">{current?.signedIn ? 'Comes from your sign-in. A pasted key replaces it.' : current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
@@ -1810,11 +1812,17 @@ function ProfilePanel({ status, setStatus, onChanged }) {
           {failNote('factoryMode')}
         </VStack>
       </Card>
+      {HOSTED && <Card variant="muted" padding={3}>
+        <VStack gap={1}>
+          <Text type="label" weight="semibold">Your cloud machine</Text>
+          <Text type="supporting" color="secondary">Your files and tasks are on a machine of your own. <a href="/__hosted/machine" style={{ textDecoration: 'underline' }}>Sign out or delete it</a></Text>
+        </VStack>
+      </Card>}
       <Card variant="muted" padding={3}>
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
             <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the Mac app rebuilds from a newer main and restarts.'}</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
             {release && <Text type="supporting" color={release.error ? 'error' : 'secondary'} role="status">{release.title}{release.text ? `. ${release.text}` : ''}</Text>}
             {app.update && !app.update.step && (

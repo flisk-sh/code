@@ -62,11 +62,12 @@ function page(status: number, title: string, body: string, refresh = false): Res
 const home = () => new Response(null, { status: 303, headers: { location: '/', 'cache-control': 'no-store' } })
 const why = (a: { status: number; body: Record<string, unknown> }) => String(a.body.stderr || a.body.error || `Fleet answered ${a.status}`).slice(0, 300)
 
+const isGone = (a: { status: number }) => a.status === 410 || a.status === 404 // Fleet answers either for a machine that has ended
 const secretOf = (r: Row, secret: string) => createHmac('sha256', secret).update(`machine:${r.login}:${r.nonce}`).digest('hex')
 
 /** Creates the machine when there is none yet, then starts the app on it. `save` answers false when this set-up is no longer wanted. */
 export async function setUp(r: Row, fleet: Fleet, secret: string, save: (change: Partial<Row>) => Promise<boolean>): Promise<void> {
-  const failed = (a: { status: number; body: Record<string, unknown> }) => save({ state: 'failed', error: why(a), gone: a.status === 410 })
+  const failed = (a: { status: number; body: Record<string, unknown> }) => save({ state: 'failed', error: why(a), gone: isGone(a) })
   try {
     let id = r.pod
     if (!id) {
@@ -135,7 +136,7 @@ export function machineFor(o: MachineOpts) {
   async function first(): Promise<Response> {
     const c = await o.fleet.connections().catch(() => ({ status: 0, body: {} as Record<string, unknown> }))
     if (c.status !== 200) return page(502, 'Fleet did not answer', '<p>Try again in a minute.</p>')
-    if (!Array.isArray(c.body.connections) || c.body.connections.length === 0) return page(200, 'Connect an account first', `<p>Your code runs on a cloud machine of your own, on an account that you connect once in Fleet.</p><p><a href="${CONSOLE}">Connect an account in Fleet</a>, then <a href="/">come back here</a>.</p>`)
+    if (Object.keys(c.body.connections ?? {}).length === 0) return page(200, 'Connect an account first', `<p>Your code runs on a cloud machine of your own, on an account that you connect once in Fleet.</p><p><a href="${CONSOLE}">Connect an account in Fleet</a>, then <a href="/">come back here</a>.</p>`)
     await o.store.claim(0, { login, nonce: randomBytes(16).toString('hex'), at: now(), state: 'starting' })
     return starting()
   }
@@ -149,7 +150,7 @@ export function machineFor(o: MachineOpts) {
     if (action === 'delete' && r) {
       if (r.state === 'starting' && now() - r.at < STUCK_MS) return page(409, 'Your machine is still starting', '<p>Delete it once it has started. <a href="/">Back</a></p>')
       const s = r.pod ? await o.fleet.stop(r.pod) : { status: 200, body: {} }
-      if (s.status !== 200 && s.status !== 410) return page(502, 'Not deleted', `<p>${esc(why(s))}</p><p><a href="${MACHINE_PATH}">Try again</a></p>`)
+      if (s.status !== 200 && !isGone(s)) return page(502, 'Not deleted', `<p>${esc(why(s))}</p><p><a href="${MACHINE_PATH}">Try again</a></p>`)
       await o.store.clear()
       return page(200, 'Your machine is deleted', '<p>Its files are gone. <a href="/">Start a new one</a></p>')
     }

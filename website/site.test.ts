@@ -115,7 +115,7 @@ test('a download is the first way in, and the page says how to open the file', (
   expect(html.indexOf('data-tab="Download"')).toBeLessThan(html.indexOf('data-tab="Terminal"'))
   expect(html).toContain('<b>Open Anyway</b>')
   expect(html).toContain('Flisk-Code-macOS.zip" data-get')
-  expect(html).toContain('href="/signin">Start coding in your browser</a>')
+  expect(html).toContain('href="/sign-in">Start coding in your browser</a>')
   expect(html).toContain('browser version is for invited accounts')
 })
 
@@ -168,7 +168,7 @@ test('the sign-in page keeps the link and the cookie of the app, and sends a sig
   const link = 'https://login.flisk.si/start?post=1&#38;return=https%3A%2F%2Fcode.flisk.si%2F__hosted%2Fhandoff%3Fs%3Dabc'
   const go = async (res: Response) => {
     globalThis.fetch = (async () => res) as unknown as typeof fetch
-    try { return await site.fetch(new Request('https://code.flisk.si/signin'), {}) } finally { globalThis.fetch = real }
+    try { return await site.fetch(new Request('https://code.flisk.si/sign-in'), {}) } finally { globalThis.fetch = real }
   }
   const page = await go(new Response(`<a href="${link}">Sign in with Flisk</a>`, { status: 401, headers: { 'set-cookie': '__Host-hx_login=abc; Path=/; Secure' } }))
   expect(page.status).toBe(200)
@@ -179,4 +179,10 @@ test('the sign-in page keeps the link and the cookie of the app, and sends a sig
   const signedIn = await go(new Response('app'))
   expect([signedIn.status, signedIn.headers.get('location')]).toEqual([302, '/'])
   expect((await go(new Response('down', { status: 502 }))).status).toBe(502)
+})
+
+test('the old address /signin goes to /sign-in', async () => {
+  const { default: site } = await import('./worker.js')
+  const res = await site.fetch(new Request('https://code.flisk.si/signin'), {})
+  expect([res.status, res.headers.get('location')]).toEqual([301, 'https://code.flisk.si/sign-in'])
 })

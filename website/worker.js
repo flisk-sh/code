@@ -44,7 +44,7 @@ export default {
     if (url.hostname !== 'code.flisk.si') return Response.redirect('https://code.flisk.si/', 301); // moved for good
     // The app's own sign-in page (it sets the cookie its sign-in needs).
     if (url.pathname === '/signin') return Response.redirect('https://code.flisk.si/sign-in', 301); // the old address
-    if ((url.pathname === '/auth/start' || url.pathname === '/sign-in')) return signin(await fetch(new Request(new URL('/', url), request)));
+    if (url.pathname === '/sign-in') return signin(await fetch(new Request(new URL('/', url), request)));
     // Someone signed in gets the app. The app says 401 to everyone else, who gets the website.
     if (url.pathname === '/' && /__Host-hx/.test(request.headers.get('cookie') || '')) {
       const app = await fetch(request);

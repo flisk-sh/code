@@ -87,7 +87,7 @@ export interface Row {
   search: string
 }
 
-export interface Provider { id: string; label: string; plan?: boolean; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string; off?: boolean; pending?: boolean; canTurnOff?: boolean }
+export interface Provider { id: string; label: string; plan?: boolean; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string; off?: boolean; pending?: boolean; canTurnOff?: boolean; signIn?: boolean }
 export interface CatalogModel { id: string; name: string; provider: string; providerName: string; price: string; free: boolean; model: string }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -128,7 +128,7 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], provid
     add({ id: `key/${m.provider}/${m.id}`, label, company: companyOf(m.model, m.provider), group: KEYED, provider: m.provider, providerName: m.providerName, kind: 'key', meta: m.model ? m.price : undefined })
   }
   for (const p of keyed.filter((x) => !x.hasKey)) {
-    add({ id: `add/${p.id}`, label: p.label, company: companyOf('', p.id), group: KEYED, provider: p.id, providerName: p.label, kind: 'settings', meta: p.plan ? 'sign in in Settings' : 'add in Settings' })
+    add({ id: `add/${p.id}`, label: p.label, company: companyOf('', p.id), group: KEYED, provider: p.id, providerName: p.label, kind: 'settings', meta: p.plan || p.signIn ? 'sign in in Settings' : 'add in Settings' })
   }
   return rows
 }

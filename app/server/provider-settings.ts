@@ -36,6 +36,8 @@ export const PRESETS: readonly ProviderPreset[] = [
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
   // Its chat completions address, which serves every Go model, also those that speak another API: opencode.ai/docs/console/harnesses.
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: '', keyFile: 'opencode-key' },
+  // Its own sign-in gives the key (ADR-190). "openrouter/free" picks a free model that can do what the request needs.
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyFile: 'openrouter-key' },
   { id: 'chatgpt', label: 'ChatGPT plan', baseUrl: 'https://api.openai.com/v1', model: '', keyFile: 'chatgpt-key', plan: true },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
@@ -207,6 +209,8 @@ export function saveSettings(path: string, value: Settings): void {
   renameSync(tmp, path)
 }
 
+const isFreeId = (id: string) => id === 'openrouter/free' || id.endsWith(':free')
+
 const NON_CHAT_MODEL_RE = /(?:^|[-_/:])(embed(?:ding)?|rerank(?:er)?)(?:[-_/:]|$)/i
 
 function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown }): boolean {
@@ -239,7 +243,10 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
     const size = [...CONTEXT_FIELDS.map((f) => all[f]), (all.limit as { context?: unknown } | undefined)?.context].find((v) => Number.isSafeInteger(v) && (v as number) > 0)
     if (size) contexts.set(`${baseUrl} ${String(m.id)}`, size as number)
   }
-  return (body.data ?? []).filter(isChatModel).map((m) => String(m.id)).slice(0, 500)
+  const ids = (body.data ?? []).filter(isChatModel).map((m) => String(m.id))
+  // OpenRouter lists hundreds: the free ones come first.
+  if (URL.parse(baseUrl)?.hostname === 'openrouter.ai') ids.sort((a, b) => Number(isFreeId(b)) - Number(isFreeId(a)))
+  return ids.slice(0, 500)
 }
 
 export interface CatalogEntry { id: string; name: string; provider: string; providerName: string; description: string; price: string; free: boolean; model: string }

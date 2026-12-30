@@ -12,6 +12,8 @@ import { withTextTools } from '../../packages/core/src/text-tools'
 import { createFileLog } from './filelog'
 import { createChatgptLogin } from './chatgpt-login'
 import { createFliskLogin, FLISK_AI_URL } from './flisk-login'
+import { createOpencodeLogin } from './opencode-login'
+import { createOpenrouterLogin } from './openrouter-login'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { redact as redactAll } from '../../packages/core/src/redact'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
@@ -75,6 +77,8 @@ export interface Deps {
   /** Port for the approval origin; 0 picks a free one. */
   approvalPort?: number
   approvalPollMs?: number
+  /** Overrides for tests: how often the OpenCode sign-in asks whether the person said yes. */
+  signInPollMs?: number
   /** The person's own shell on its own origin (ADR-127). Off by default. */
   terminal?: boolean
   /** Keep threads across restarts (ADR-131). The launcher turns it on. */
@@ -153,12 +157,23 @@ export function start(port = 0, deps: Deps = {}) {
     const next = validateSettings({ active: 'chatgpt', providers: { chatgpt: { model } } }, settings)
     if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
   } })
+  // Continue with OpenCode and with OpenRouter (ADR-190). After the sign-in that provider is the active one.
+  const use = (id: 'opencode-go' | 'openrouter', known: string[] = []) => {
+    const saved = settings.providers[id].model
+    const model = known.length && !known.includes(saved) ? known[0] : saved
+    const next = validateSettings({ active: model ? id : undefined, providers: { [id]: { model } } }, settings)
+    if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
+  }
+  const opencodeRefresh = join(dataDir, 'opencode-refresh')
+  const opencode = createOpencodeLogin({ keyPath: keyPathFor('opencode-key'), refreshPath: opencodeRefresh, accountPath: join(dataDir, 'opencode-account'), fetch: deps.fetch, pollMs: deps.signInPollMs, models: (key) => listModels(settings.providers['opencode-go'].baseUrl, key, deps.fetch), onSignedIn: (known) => use('opencode-go', known) })
+  const openrouter = createOpenrouterLogin({ keyPath: keyPathFor('openrouter-key'), fetch: deps.fetch, onSignedIn: () => use('openrouter') })
+  const signIns: Record<string, { begin: () => Promise<unknown>; cancel: () => void; state: () => object }> = { '/api/opencode-login': opencode, '/api/openrouter-login': openrouter }
   const onFlisk = () => apiUrl(settings.providers.flisk.baseUrl, '') === apiUrl(FLISK_AI_URL, '')
   // With no key saved, Flisk Inference still answers the first messages (ADR-189).
   const trial = (id: string) => { if (id !== 'flisk' || !onFlisk()) return false; try { return loadKey(keyPathFor(presetOf(id)!.keyFile)) === null } catch { return false } }
   // A provider's key, ready to send, and the usage account it counts for.
-  const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : loadKey(keyPathFor(preset.keyFile)))
-  const accountOf = (preset: { plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : keyAccount(key, preset.label))
+  const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : preset.keyFile === 'opencode-key' ? opencode.key() : loadKey(keyPathFor(preset.keyFile)))
+  const accountOf = (preset: { id?: string; plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : preset.id === 'opencode-go' && opencode.signedIn() ? opencode.usageAccount() : keyAccount(key, preset.label))
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -225,7 +240,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
-  const keyPaths = [...new Set([keyPath, loginToken, chatgptRefresh, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
+  const keyPaths = [...new Set([keyPath, loginToken, chatgptRefresh, opencodeRefresh, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
   const savedKeys = (): string[] => [...keyPaths, ...cabinet.secretFiles()].flatMap((path) => {
     try { return loadKey(path) || [] } catch { return [] }
   })
@@ -453,6 +468,8 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.id === 'flisk' && onFlisk() ? { signIn: true, signedIn: fliskLogin.signedIn() } : {}),
             ...(preset.plan ? { plan: true } : {}),
+            ...(preset.id === 'opencode-go' ? { signIn: true, signedIn: opencode.signedIn() } : {}),
+            ...(preset.id === 'openrouter' ? { signIn: true, signedIn: (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })() } : {}),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
           let keyProblem = ''
@@ -479,6 +496,12 @@ export function start(port = 0, deps: Deps = {}) {
           if (!onFlisk()) return json({ error: `sign-in works only with ${FLISK_AI_URL}` }, 400)
           if (req.method === 'POST') return json(await fliskLogin.begin())
         }
+        const signer = Object.hasOwn(signIns, pathname) ? signIns[pathname] : undefined
+        if (signer) {
+          if (req.method === 'GET') return json(signer.state())
+          if (req.method === 'DELETE') { signer.cancel(); return json(signer.state()) }
+          if (req.method === 'POST') return json(await signer.begin())
+        }
         if (pathname === '/api/chatgpt-login') {
           if (req.method === 'GET') return json({ ...chatgpt.state(), active: settings.active === 'chatgpt' })
           if (req.method === 'DELETE') { chatgpt.cancel(); return json(chatgpt.state()) }
@@ -503,6 +526,7 @@ export function start(port = 0, deps: Deps = {}) {
           }
           // A pasted key replaces the one from the sign-in, which nothing uses any more.
           if (preset.id === 'flisk') void fliskLogin.signOut()
+          if (preset.id === 'opencode-go') void opencode.signOut(false)
           // A rotated key is a new fingerprint, so a new usage account, unless the person says it is the same one.
           const same = body.sameAccount === true && !!old && old !== fresh && usage.alias(keyAccount(fresh, preset.label).id, keyAccount(old, preset.label).id)
           return json({ ok: true, ...(same ? { sameAccount: true } : {}) }) // never echo the key
@@ -512,8 +536,9 @@ export function start(port = 0, deps: Deps = {}) {
           if (!preset || preset.agent) return json({ error: 'unknown provider' }, 400)
           srv.timeout(req, 0) // signing out waits for the other side; Bun would close a quiet request after 10 seconds
           if (preset.plan) return json({ ok: true, ...((await chatgpt.signOut()) ? {} : { stillConnected: true }) })
+          const gone = preset.id === 'opencode-go' ? await opencode.signOut() : true
           rmSync(keyPathFor(preset.keyFile), { force: true })
-          return json({ ok: true, ...(preset.id === 'flisk' && !(await fliskLogin.signOut()) ? { stillConnected: true } : {}) })
+          return json({ ok: true, ...(!gone || (preset.id === 'flisk' && !(await fliskLogin.signOut())) ? { stillConnected: true } : {}) })
         }
         if (pathname === '/api/app-update' && req.method === 'GET') return json({ update: appUpdate?.view() ?? null })
         if (pathname === '/api/app-update' && req.method === 'POST') {
@@ -593,7 +618,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** Where the agent key is, when --agent-api is on. */
     agentApi: api?.file ?? null,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { fliskLogin.cancel(); chatgpt.cancel(); cabinet.close(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { fliskLogin.cancel(); chatgpt.cancel(); opencode.cancel(); openrouter.cancel(); cabinet.close(); api?.close(); routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

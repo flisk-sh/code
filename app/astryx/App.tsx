@@ -131,6 +131,7 @@ import { AutopilotCard, AutopilotKept } from './AutopilotOn'
 import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { FactoryProgress, ProposedGoal, QuestionCard, useAsk, useFactory, waitsOn, waitsOnCard } from './Factory'
 import { daysShown, goalHint, hideAsk, hideFactoryData, planningRow, onlySpaces, panelStartsOpen, placeholderFor, restateStopped, rovingNext, sendLabelFor, skillsClick, stoppedNote, waitsOnAutopilot, where as approvalsWhere } from './factory-steps'
+import { SIGN_INS } from './sign-ins'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -927,7 +928,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
       if (!status?.ok) return failed('Could not switch model. Try again.')
       const body = status.body ?? {}
       const p = providerFor(body.providers ?? [], target)
-      if (!p) return failed(`No provider matches “${target}”. Try flisk, chatgpt, nexus, opencode-go or claude-local.`)
+      if (!p) return failed(`No provider matches “${target}”. Try flisk, openrouter, chatgpt, nexus, opencode-go or claude-local.`)
       if (p.off) {
         setOpenModel((n) => n + 1)
         return failed(`${p.label} is off. Pick one of its models to turn it on.`)
@@ -1484,7 +1485,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   // Sign in with Flisk (ADR-170): the page in the browser and this card show the same code until the person answers there.
   // Continue with ChatGPT (ADR-182) goes the same way, without a code. `login.at` is the route of the sign-in that is open.
   const [login, setLogin] = useState(null)
-  const loginAt = current?.plan ? '/api/chatgpt-login' : '/api/flisk-login'
+  const service = SIGN_INS[current?.id]
+  const loginAt = current?.plan ? '/api/chatgpt-login' : service?.at ?? '/api/flisk-login'
   const waiting = login?.at === loginAt ? login : null
   const signIn = async () => {
     setMessage('')
@@ -1498,7 +1500,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   // A key that was pasted cannot be read back, so the person says yes before a sign-in takes its place.
   const askSignIn = () => (!current.hasKey || current.signedIn ? signIn() : confirm.show({
     title: 'Replace the saved key?',
-    description: 'When you finish signing in, the key from your Flisk account takes the place of the saved one. Flisk Code cannot bring the old key back.',
+    description: `When you finish signing in, the key from your ${service.title} takes the place of the saved one. Flisk Code cannot bring the old key back.`,
     actionLabel: 'Sign in',
     onAction: () => { confirm.hide(); void signIn() },
   }))
@@ -1516,7 +1518,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   }
   // Settings were closed while the browser page was still open: show the code again.
   useEffect(() => {
-    if (!DEMO) for (const at of ['/api/flisk-login', '/api/chatgpt-login']) call(keyFetch, at).then((r) => { if (r?.body?.state === 'waiting') setLogin({ ...r.body, at }) }).catch(() => {})
+    if (!DEMO) for (const at of ['/api/chatgpt-login', ...Object.values(SIGN_INS).map((s) => s.at)]) call(keyFetch, at).then((r) => { if (r?.body?.state === 'waiting') setLogin({ ...r.body, at }) }).catch(() => {})
   }, [])
   useEffect(() => {
     if (!login) return
@@ -1529,6 +1531,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         const plan = login.at === '/api/chatgpt-login'
         // Without a model list nothing was switched, so Settings stays open for the person to pick one.
         if (plan) toast({ body: r.body.active ? "You're using your ChatGPT plan" : 'Signed in to ChatGPT. Pick a model and turn on Use for chat.', uniqueID: 'plan' })
+        else toast({ body: 'Signed in', uniqueID: 'plan' })
         onSaved(!plan || r.body.active)
       }
       else setMessage(r.body?.error ?? 'The sign-in stopped. Try again.')
@@ -1596,8 +1599,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   const modelOptions = settingsModelOptions(tab, models[tab] ?? [], catalog ?? [], draft.model)
   const isActive = status?.active === tab
   const askRemoveKey = () => confirm.show({
-    title: current.plan ? 'Sign out of ChatGPT?' : current.signedIn ? 'Sign out of Flisk?' : `Remove the saved ${current.label} key?`,
-    description: current.plan ? 'Flisk Code stops using your plan, also for tasks that are running.' : current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
+    title: current.plan ? 'Sign out of ChatGPT?' : current.signedIn ? `Sign out of ${service?.name}?` : `Remove the saved ${current.label} key?`,
+    description: current.plan ? 'Flisk Code stops using your plan, also for tasks that are running.' : current.id === 'openrouter' ? 'Flisk Code forgets the key. To end it there too, delete it at openrouter.ai/settings/keys.' : current.signedIn ? 'Its key stops working, also for tasks that are running.' : 'Tasks already running on it will stop being able to call it.',
     actionLabel: current.plan || current.signedIn ? 'Sign out' : 'Remove',
     onAction: () => { confirm.hide(); void removeKey() },
   })
@@ -1605,7 +1608,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
     setModels((m) => ({ ...m, [tab]: undefined }))
-    if (r.body?.stillConnected) setMessage(current.plan ? 'Signed out on this computer, but OpenAI did not answer. Disconnect Flisk Code in your ChatGPT settings too.' : 'The key is gone from this computer, but Flisk did not answer. Disconnect the app at account.flisk.si too.')
+    if (r.body?.stillConnected) setMessage(current.plan ? 'Signed out on this computer, but OpenAI did not answer. Disconnect Flisk Code in your ChatGPT settings too.' : `The key is gone from this computer, but ${service?.name ?? 'the provider'} did not answer. Disconnect Flisk Code in your account there too.`)
     onSaved(!r.body?.stillConnected)
   }
   const turnOff = async () => {
@@ -1615,7 +1618,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   }
   return (
     <VStack gap={3}>
-      <SegmentedControl value={tab} onChange={setTab} label="Provider">
+      <SegmentedControl value={tab} onChange={setTab} label="Provider" style={{ flexWrap: 'wrap', height: 'auto' }}>
         {providers.map((p) => <SegmentedControlItem key={p.id} value={p.id} label={p.label} />)}
       </SegmentedControl>
       <Card variant="muted" padding={3}>
@@ -1645,21 +1648,21 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </HStack>
           <Divider />
           {/* The sign-in answers to an address on this computer (ADR-170), which a cloud machine does not have. */}
-          {current?.signIn && HOSTED && <Text type="supporting" color="secondary">Make a free key at <a href="https://inference.flisk.si" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>inference.flisk.si</a> and paste it here. It is saved on your cloud machine only.</Text>}
-          {current?.signIn && !HOSTED && <>
+          {current?.signIn && HOSTED && current.id === 'flisk' && <Text type="supporting" color="secondary">Make a free key at <a href="https://inference.flisk.si" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>inference.flisk.si</a> and paste it here. It is saved on your cloud machine only.</Text>}
+          {service && current?.signIn && (!HOSTED || service.hosted) && <>
             <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
               <VStack gap={0}>
-                <Text type="label" weight="semibold">Flisk account</Text>
-                <Text type="supporting" color="secondary">{waiting ? 'Tick "Flisk AI" on the page in your browser, then press Allow.' : current.signedIn ? 'Signed in.' : 'Free. No key to copy.'}</Text>
+                <Text type="label" weight="semibold">{service.title}</Text>
+                <Text type="supporting" color="secondary">{waiting ? service.wait : current.signedIn ? 'Signed in.' : service.about}</Text>
               </VStack>
-              {waiting ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : 'Sign in with Flisk'} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askSignIn} />}
+              {waiting ? <Button label="Cancel" variant="ghost" onClick={stopSignIn} /> : <Button label={current.signedIn ? 'Sign in again' : service.button} variant={current.hasKey ? 'secondary' : 'primary'} isDisabled={busy} onClick={askSignIn} />}
             </HStack>
-            {waiting && <Text role="status">The page must show the code <strong>{waiting.code}</strong>. <a href={waiting.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
+            {waiting && <Text role="status">{waiting.code && <>The page must show the code <strong>{waiting.code}</strong>. </>}<a href={waiting.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Open the page again</a></Text>}
             <Divider />
           </>}
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
-              <Text type="label" weight="semibold">{current?.signIn && !HOSTED ? 'Or an API key' : 'API key'}</Text>
+              <Text type="label" weight="semibold">{current?.signIn && (!HOSTED || service?.hosted) ? 'Or an API key' : 'API key'}</Text>
               <Text type="supporting" color="secondary">{current?.signedIn ? 'Comes from your sign-in. A pasted key replaces it.' : current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />

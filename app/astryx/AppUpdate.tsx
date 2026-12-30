@@ -1,5 +1,5 @@
 // @ts-nocheck
-// The installed Mac app offers the published release and installs it after a click (ADR-180). A checkout shows none of this.
+// The installed Mac app offers the published release and installs it by itself (ADR-191) or after a click (ADR-180). A checkout shows none of this.
 import { useEffect, useState } from 'react'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -13,6 +13,9 @@ const later = () => { try { return localStorage.getItem(LATER) } catch { return 
 /** The words of the offer, or null when there is nothing to say. `asked`: the person looks at Settings, so every answer counts. */
 export function updateText(u, { put = null, asked = false } = {}) {
   if (!u) return null
+  // Nobody clicked, so a download is only worth a line where the person looks for it.
+  if (u.auto && u.step === 'downloading' && !asked) return null
+  if (u.auto && u.step === 'waiting') return !asked && put === u.latest ? null : { title: `Flisk Code ${u.latest} is ready`, text: 'It is installed by itself when nothing is working and you are not using the app.', button: 'Restart now' }
   if (u.step === 'downloading') return { title: `Downloading Flisk Code ${u.latest}`, text: 'You can keep working.' }
   if (u.step === 'waiting') return { title: `Flisk Code ${u.latest} is ready`, text: 'It is installed and the app restarts when no task or Factory run is working and no message waits to be sent.' }
   if (u.latest && u.problem) return { title: u.problem, text: '', error: true, button: 'Try again' }

@@ -434,6 +434,7 @@ describe('terminal origin', () => {
 
   test('it says when a watched command has finished', async () => {
     const ws = new WebSocket(`${t.url.replace('http', 'ws')}/ws`, { headers: { origin: t.url } } as any)
+    let busy: Promise<boolean> | undefined
     const started = Date.now()
     await new Promise<void>((resolve) => {
       ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', secret }))
@@ -442,9 +443,14 @@ describe('terminal origin', () => {
         if (e.data !== 'ready') return
         ws.send(JSON.stringify({ t: 'in', data: 'sleep 1.2\n' }))
         ws.send(JSON.stringify({ t: 'watch' }))
+        // An automatic update waits for this command (ADR-191).
+        busy = Bun.sleep(700).then(() => t.busy())
       }
     })
     ws.close()
+    expect(await busy).toBe(true)
+    await Bun.sleep(50)
+    expect(await t.busy()).toBe(false)
     expect(Date.now() - started).toBeGreaterThan(1200)
   })
 

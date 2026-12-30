@@ -664,6 +664,11 @@ test('the update offer shows once per version over the composer, and always in S
   expect(updateText(u, { put: '0.5.0' })).toBe(null)
   expect(updateText(u, { put: '0.5.0', asked: true })?.button).toBe('Update to 0.5.0')
   expect(updateText({ ...u, step: 'waiting' }, { put: '0.5.0' })?.title).toBe('Flisk Code 0.5.0 is ready')
+  // An automatic update (ADR-191) downloads quietly and then offers a restart now.
+  expect(updateText({ ...u, step: 'downloading', auto: true })).toBe(null)
+  expect(updateText({ ...u, step: 'downloading', auto: true }, { asked: true })?.title).toBe('Downloading Flisk Code 0.5.0')
+  expect(updateText({ ...u, step: 'waiting', auto: true })?.button).toBe('Restart now')
+  expect(updateText({ ...u, step: 'waiting', auto: true }, { put: '0.5.0' })).toBe(null)
   expect(updateText({ ...u, problem: 'No.' })).toMatchObject({ error: true, button: 'Try again' })
   // A failed daily check is not worth a banner; in Settings it is said.
   expect(updateText({ current: '0.4.0', problem: 'No.' })).toBe(null)

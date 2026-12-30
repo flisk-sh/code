@@ -1,10 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { start } from './index'
-import { type AppUpdateView, createAppUpdate, createSelfUpdate, INSTALL_LINE, INSTALLER_URL, isNewer, readRelease, RELAUNCH_LINE, shouldUpdate } from './self-update'
+import { type AppUpdateView, createAppUpdate, createSelfUpdate, INSTALL_LINE, INSTALLER_URL, isNewer, QUIET_INSTALL_LINE, readRelease, RELAUNCH_LINE, shouldUpdate } from './self-update'
 
 const idle = { enabled: true, newer: true, runs: [{ state: 'done' }, { state: 'stopped' }], working: false }
 
@@ -58,12 +58,12 @@ describe('createSelfUpdate', () => {
 describe('the installed app (ADR-180)', () => {
   const zip = new TextEncoder().encode('the published zip')
   const sum = createHash('sha256').update(zip).digest('hex')
-  const make = (over: { script?: string; body?: Uint8Array; fails?: string; version?: string; idle?: boolean; enabled?: boolean; bundle?: string; offline?: boolean } = {}) => {
+  const make = (over: { script?: string; body?: Uint8Array; fails?: string; version?: string; idle?: boolean; enabled?: boolean; terminal?: boolean; bundle?: string; offline?: boolean } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'app-update-'))
     const [asked, ran, said] = [[] as string[], [] as string[], [] as string[]]
-    const at = { now: 1000, idle: over.idle ?? true }
+    const at = { now: 1000, idle: over.idle ?? true, enabled: over.enabled ?? true, terminal: over.terminal ?? false }
     const u = createAppUpdate({
-      bundle: over.bundle ?? join(dir, 'Flisk Code.app'), current: '0.4.0', folder: join(dir, 'update'), enabled: () => over.enabled ?? true, idle: async () => at.idle, announce: (l) => said.push(l), now: () => at.now,
+      bundle: over.bundle ?? join(dir, 'Flisk Code.app'), current: '0.4.0', folder: join(dir, 'update'), enabled: () => at.enabled, idle: async () => at.idle, terminalBusy: async () => at.terminal, announce: (l) => said.push(l), now: () => at.now,
       exec: async (argv) => {
         ran.push(argv[0]!.split('/').pop()!)
         const out = argv.includes('CFBundleIdentifier') ? 'sh.flisk.code\n' : argv.includes('CFBundleShortVersionString') ? `${over.version ?? '0.5.0'}\n` : ''
@@ -86,13 +86,57 @@ describe('the installed app (ADR-180)', () => {
     expect(readRelease('version=1.2.3\nsha256=abc')).toBe(null)
     expect([isNewer('0.10.0', '0.9.9'), isNewer('0.4.0', '0.4.0'), isNewer('0.3.9', '0.4.0')]).toEqual([true, false, false])
   })
-  test('once a day it asks for the version, and downloads nothing before the click', async () => {
-    const t = make()
+  const DAY = 24 * 60 * 60 * 1000
+  test('switched on, a newer version is installed with no click, and the app is told that nobody clicked', async () => {
+    const t = make({ idle: false, terminal: true })
+    await t.u.tick()
+    await t.settled()
+    expect(t.u.view()).toMatchObject({ latest: '0.5.0', step: 'waiting', auto: true })
+    await t.u.tick()
+    t.at.idle = true
+    await t.u.tick()
+    expect(t.said).toEqual([])
+    t.at.terminal = false
+    await t.u.tick()
+    expect(t.said).toEqual([QUIET_INSTALL_LINE])
+    t.u.install()
+    await Bun.sleep(5)
+    expect(t.said).toEqual([QUIET_INSTALL_LINE, INSTALL_LINE])
+  })
+  test('switched off before it was installed, the copy goes away and nothing is installed', async () => {
+    const t = make({ idle: false })
+    await t.u.tick()
+    await t.settled()
+    Object.assign(t.at, { enabled: false, idle: true })
+    await t.u.tick()
+    expect(t.said).toEqual([])
+    expect(t.u.view().step).toBeUndefined()
+    expect(existsSync(join(t.dir, 'update'))).toBe(false)
+  })
+  test('a failed update is tried again after a day, also when the app was started again', async () => {
+    const t = make({ body: new TextEncoder().encode('swapped') })
+    const downloads = () => t.asked.filter((u) => u !== INSTALLER_URL).length
+    await t.u.tick()
+    await t.settled()
+    await t.u.tick()
+    expect(downloads()).toBe(1)
+    expect(readFileSync(join(t.dir, 'update-failed'), 'utf8')).toBe('1000')
+    t.at.now += DAY
+    await t.u.tick()
+    await t.settled()
+    expect(downloads()).toBe(2)
+    const after = make()
+    writeFileSync(join(after.dir, 'update-failed'), '1000')
+    await after.u.tick()
+    expect(after.asked).toEqual([INSTALLER_URL])
+    expect(after.u.view().step).toBeUndefined()
+  })
+  test('without a newer version it asks once a day', async () => {
+    const t = make({ script: `version=0.4.0\nsha256=${sum}` })
     await t.u.tick()
     await t.u.tick()
     expect(t.asked).toEqual([INSTALLER_URL])
-    expect(t.u.view()).toEqual({ current: '0.4.0', latest: '0.5.0', notes: 'https://github.com/flisk-sh/code/releases/tag/v0.5.0' })
-    t.at.now += 24 * 60 * 60 * 1000
+    t.at.now += DAY
     await t.u.tick()
     expect(t.asked).toHaveLength(2)
   })

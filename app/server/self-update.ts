@@ -1,7 +1,7 @@
 // Self-update: when a newer main exists and nothing is working, rebuild from it and ask the Mac app to relaunch.
 // The decision is pure; the runner does the git and bun work and prints the line the Mac app listens for.
 import { createHash } from 'node:crypto'
-import { accessSync, constants, createWriteStream, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { finished } from 'node:stream/promises'
@@ -90,10 +90,12 @@ export function createSelfUpdate(deps: {
   }
 }
 
-// The finished app that people download has no checkout. It offers the published release and installs it after a click (ADR-180).
+// The finished app that people download has no checkout. It installs the published release by itself (ADR-191), or after a click (ADR-180).
 
 /** The line that asks the Mac app to put the checked copy in its place. It carries no path: the app knows the one folder. */
 export const INSTALL_LINE = 'relaunch: install'
+/** The same without a click: the app also waits until the person is not using it. */
+export const QUIET_INSTALL_LINE = 'relaunch: install when away'
 /** Holds the version and the checksum of the published release. It is read, never run. */
 export const INSTALLER_URL = 'https://code.flisk.si/site/install.sh'
 const DAY = 24 * 60 * 60 * 1000
@@ -117,6 +119,8 @@ export interface AppUpdateView {
   latest?: string
   notes?: string
   step?: 'downloading' | 'waiting'
+  /** Nobody clicked: the app installs this one by itself. */
+  auto?: true
   /** Why the last check or install did not work. Nothing was changed then. */
   problem?: string
 }
@@ -131,6 +135,8 @@ export function createAppUpdate(deps: {
   enabled: () => boolean
   /** No task and no Factory run is working. */
   idle: () => Promise<boolean>
+  /** A command runs in the person's own terminal. An update that nobody clicked waits for it. */
+  terminalBusy?: () => Promise<boolean>
   announce: (line: string) => void
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   now?: () => number
@@ -141,11 +147,15 @@ export function createAppUpdate(deps: {
   let step: AppUpdateView['step']
   let problem = ''
   let checkedAt = -Infinity
+  let clicked = false
+  // When the last install failed. The Mac app writes it too, and it outlives a restart, so a failing update is not tried in a loop.
+  const failedPath = `${deps.folder}-failed`
+  const failedAt = () => { try { return Number(readFileSync(failedPath, 'utf8')) || 0 } catch { return -Infinity } }
 
   const view = (): AppUpdateView => ({
     current: deps.current,
     ...(release ? { latest: release.version, notes: `https://github.com/flisk-sh/code/releases/tag/v${release.version}` } : {}),
-    ...(step ? { step } : {}),
+    ...(step ? { step, ...(clicked ? {} : { auto: true as const }) } : {}),
     ...(problem ? { problem } : {}),
   })
 
@@ -207,7 +217,22 @@ export function createAppUpdate(deps: {
 
   /** The app declines while messages wait in its window, so the line is said again on each tick until it restarts. */
   async function offer(): Promise<void> {
-    if (step === 'waiting' && (await deps.idle())) deps.announce(INSTALL_LINE)
+    if (step !== 'waiting' || !(await deps.idle())) return
+    if (clicked) return deps.announce(INSTALL_LINE)
+    if (!(await deps.terminalBusy?.())) deps.announce(QUIET_INSTALL_LINE)
+  }
+
+  function start(): void {
+    if (step || !release) return
+    const r = release
+    step = 'downloading'
+    problem = ''
+    void prepare(r).then(() => { step = 'waiting'; return offer() }).catch((e) => {
+      step = undefined
+      problem = `The update was not installed: ${(e as Error).message}. Nothing was changed.`
+      rmSync(deps.folder, { recursive: true, force: true })
+      try { writeFileSync(failedPath, String(now()), { mode: 0o600 }) } catch { /* tried again after a restart */ }
+    })
   }
 
   return {
@@ -215,20 +240,23 @@ export function createAppUpdate(deps: {
     check,
     /** The click. Returns at once; the page reads view() for the rest. */
     install(): AppUpdateView {
-      if (step || !release) return view()
-      const r = release
-      step = 'downloading'
-      problem = ''
-      void prepare(r).then(() => { step = 'waiting'; return offer() }).catch((e) => {
-        step = undefined
-        problem = `The update was not installed: ${(e as Error).message}. Nothing was changed.`
-        rmSync(deps.folder, { recursive: true, force: true })
-      })
+      clicked = true
+      if (step) void offer().catch(() => {})
+      else start()
       return view()
     },
     async tick(): Promise<void> {
+      // Switched off before it was installed: the copy that nobody asked for goes away.
+      if (step === 'waiting' && !clicked && !deps.enabled()) {
+        step = undefined
+        rmSync(deps.folder, { recursive: true, force: true })
+      }
       if (step) return offer()
-      if (deps.enabled() && now() - checkedAt >= DAY) await check()
+      if (!deps.enabled()) return
+      if (now() - checkedAt >= DAY) await check()
+      if (!release || now() - failedAt() < DAY) return
+      clicked = false
+      start()
     },
   }
 }

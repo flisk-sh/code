@@ -32,6 +32,7 @@ export function startTerminal(o: TerminalOpts) {
     try { return (await new Response(Bun.spawn(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { stderr: 'ignore' }).stdout).text()).match(/^n(\/.*)$/m)?.[1] ?? '' } catch { return '' }
   }
   type Data = { proc?: ReturnType<typeof Bun.spawn>; watching?: boolean }
+  const open = new Set<number>()
   const server = Bun.serve<Data, never>({
     hostname: '127.0.0.1',
     port: 0,
@@ -67,7 +68,9 @@ export function startTerminal(o: TerminalOpts) {
             env: { ...env, TERM: 'xterm-256color' },
             terminal: { cols: 80, rows: 24, data: (_t, bytes) => void ws.send(bytes) },
           })
-          void ws.data.proc.exited.then(() => ws.close(1000))
+          const { pid } = ws.data.proc
+          open.add(pid)
+          void ws.data.proc.exited.then(() => { open.delete(pid); ws.close(1000) })
           return void ws.send('ready')
         }
         if (m.t === 'in' && typeof m.data === 'string') proc.terminal?.write(m.data)
@@ -86,11 +89,14 @@ export function startTerminal(o: TerminalOpts) {
         if (m.t === 'size' && size(m.cols) && size(m.rows)) proc.terminal?.resize(m.cols as number, m.rows as number)
       },
       close(ws) {
+        if (ws.data.proc) open.delete(ws.data.proc.pid)
         ws.data.proc?.terminal?.close()
         ws.data.proc?.kill('SIGHUP')
       },
     },
   })
   const url = `http://127.0.0.1:${server.port}`
-  return { server, url, link: `${url}/#${o.secret}` }
+  /** A command runs in one of the open shells. */
+  const busy = async () => (await Promise.all([...open].map(idle))).includes(false)
+  return { server, url, link: `${url}/#${o.secret}`, busy }
 }

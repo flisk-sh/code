@@ -148,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       if !unsent { startServer() }
     } else if line == "relaunch: install" {
       if !unsent { installUpdate() }
+    } else if line == "relaunch: install when away" {
+      // Nobody clicked (ADR-191): not under the hands of someone who is using the app. The server asks again each minute.
+      let still = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+      if !unsent && (!NSApp.isActive || still > 300) { installUpdate(clicked: false) }
     } else if line.hasPrefix("approvals: ") {
       let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
       if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true; watchApprovals(u) }
@@ -159,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   /// Puts the release that the server downloaded and checked in the place of this app, then starts it (ADR-180). The new
   /// copy is next to this one before this one goes to the Trash, so a full disk or a refused write changes nothing.
-  func installUpdate() {
+  func installUpdate(clicked: Bool = true) {
     let fm = FileManager.default, here = Bundle.main.bundleURL
     let new = URL(fileURLWithPath: NSHomeDirectory() + "/.flisk-code/update/Flisk Code.app")
     guard Bundle.main.url(forResource: "flisk-code", withExtension: nil) != nil, fm.fileExists(atPath: new.path) else { return }
@@ -177,6 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     } catch {
       try? fm.removeItem(at: side)
       try? fm.removeItem(at: new)
+      // The server reads this and does not try again by itself for a day.
+      try? String(Int(Date().timeIntervalSince1970 * 1000)).write(toFile: NSHomeDirectory() + "/.flisk-code/update-failed", atomically: true, encoding: .utf8)
+      guard clicked else { startServer(); return }
       let alert = NSAlert()
       alert.messageText = "The update was not installed"
       alert.informativeText = "\(error.localizedDescription) This version keeps working."
@@ -187,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     try? fm.removeItem(at: new.deletingLastPathComponent())
     let next = Process()
     next.executableURL = URL(fileURLWithPath: "/bin/sh")
-    next.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec open \"$2\"", "sh", String(ProcessInfo.processInfo.processIdentifier), here.path]
+    next.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec open $3 \"$2\"", "sh", String(ProcessInfo.processInfo.processIdentifier), here.path, clicked || NSApp.isActive ? "" : "-g"]  // -g: not in front of the app in use
     try? next.run()
     NSApp.terminate(nil)
   }

@@ -26,7 +26,7 @@ The Mac app is a window around the same local server, with flisk-code compiled i
 curl -fsSL https://code.flisk.si/site/install.sh | sh
 ```
 
-The installed app asks code.flisk.si once a day for a newer version and installs it only after you click. Settings turns the request off.
+The installed app updates itself. It looks for a newer version when it opens and once a day, and installs it when nothing is working and you are not using it ([ADR-191](docs/adr/0191-automatic-updates.md)). Settings > Automatic updates turns that off.
 
 **Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag **Flisk Code.app** to Applications, then run this once to clear the quarantine flag (Apple has not notarized the build):
 
@@ -408,6 +408,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-188](docs/adr/0188-cabinet-of-mcp-servers.md) A cabinet of MCP servers, filled from mcps.flisk.si
 - [ADR-189](docs/adr/0189-first-messages-with-no-key.md) The first messages need no key
 - [ADR-190](docs/adr/0190-ai-accounts-through-flisk-inference.md) AI accounts are connected through Flisk Inference
+- [ADR-191](docs/adr/0191-automatic-updates.md) Automatic updates, on or off in Settings
 - [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
 - [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
 - [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access

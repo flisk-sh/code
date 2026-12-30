@@ -1847,18 +1847,18 @@ function ProfilePanel({ status, setStatus, onChanged }) {
       <Card variant="muted" padding={3}>
         <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
           <VStack gap={1}>
-            <Text type="label" weight="semibold">Update itself</Text>
-            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Asks code.flisk.si once a day for a newer version. Nothing is downloaded before you click. Off means no request.' : 'When no Factory run or task is working, the app rebuilds from a newer main and restarts.'}</Text>
+            <Text type="label" weight="semibold">Automatic updates</Text>
+            <Text type="supporting" color="secondary">{status?.canUpdate === false ? 'This app was installed as a finished build, so it cannot update itself. Install a newer build to update it.' : app.update ? 'Looks for a newer version when the app opens and once a day, and installs it when nothing is working and you are not using the app. Off means no request and no update until you ask.' : 'When no Factory run or task is working, the app rebuilds from a newer main and restarts.'}</Text>
             {failNote('autoUpdate')}
             {release && <Text type="supporting" color={release.error ? 'error' : 'secondary'} role="status">{release.title}{release.text ? `. ${release.text}` : ''}</Text>}
-            {app.update && !app.update.step && (
+            {app.update && (!app.update.step || release?.button) && (
               <HStack gap={2}>
-                <Button label="Check for updates" variant="secondary" size="sm" isLoading={checking} onClick={async () => { setChecking(true); await app.check(); setChecking(false) }} />
+                {!app.update.step && <Button label="Check for updates" variant="secondary" size="sm" isLoading={checking} onClick={async () => { setChecking(true); await app.check(); setChecking(false) }} />}
                 {release?.button && <Button label={release.button} variant="primary" size="sm" onClick={app.install} />}
               </HStack>
             )}
           </VStack>
-          <Switch label="Update itself" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
+          <Switch label="Automatic updates" isLabelHidden value={autoUpdate && status?.canUpdate !== false} isDisabled={!status || status.canUpdate === false} onChange={(v) => change('autoUpdate', v, autoUpdate)} />
         </HStack>
       </Card>
       {status?.notify !== undefined && <Card variant="muted" padding={3}>

@@ -23,7 +23,7 @@ test('an invited person reaches the app and its API through the Worker and the p
   const page = await go('/')
   expect([page.status, page.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8'])
   expect(await page.text()).toContain('/astryx.js')
-  expect(((await (await go('/api/status')).json()) as { project: string }).project).toBe(dir.split('/').pop()!)
+  expect(((await (await go('/api/status')).json()) as { project: string }).project).toBe(dir.split(/[\\/]/).pop()!)
   const made = await go('/api/tasks', { method: 'POST', headers: { origin: 'https://code.flisk.si', 'content-type': 'application/json' }, body: JSON.stringify({ goal: { text: 'x', budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' }) })
   expect(made.ok).toBe(true)
 })

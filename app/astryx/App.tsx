@@ -878,6 +878,8 @@ function usePrettify({ at, textOf, setValue, disabled }) {
 function Composer({ agent, babysit, factory, value, textOf, setValue, files, setFiles, lostImages, onOpenSettings, skillsOpen, setSkillsOpen, limits, onUsage }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
+  // Ready to type on open. Not on touch screens, where focus would put the keyboard over the page.
+  useEffect(() => { if (!matchMedia('(pointer: coarse)').matches) focusBox() }, [])
   // Babysit is Autopilot plus a watch; picking Co-pilot or Autopilot itself takes the choice back.
   const pickMode = (v) => {
     babysit.choose(v === 'babysit')

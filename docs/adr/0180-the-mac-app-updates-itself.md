@@ -3,7 +3,8 @@
 **Status:** Accepted by the owner
 **Date:** 2026-12-25
 **Extends:** ADR-110 (distribution)
-**Since 2026-12-30:** releases and the two lines of the installer are made by CI, with no click by us ([flisk-sh/.github ADR 0023](https://github.com/flisk-sh/.github/blob/main/docs/adr/0023-a-mac-app-releases-itself.md)). The click in decision 2, by the person who uses the app, stays.
+**Since 2026-12-30:** releases and the two lines of the installer are made by CI, with no click by us ([flisk-sh/.github ADR 0023](https://github.com/flisk-sh/.github/blob/main/docs/adr/0023-a-mac-app-releases-itself.md)).
+**Superseded in part by:** [ADR-191](0191-automatic-updates.md): with the switch on, decisions 2 and 3 need no click.
 
 ## Context
 

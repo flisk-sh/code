@@ -403,7 +403,7 @@ export function start(port = 0, deps: Deps = {}) {
   // The finished Mac app says where it is and which version it has. A checkout does not: it rebuilds from main instead.
   const [bundle, version] = [process.env.FLISK_APP_BUNDLE, process.env.FLISK_APP_VERSION]
   const appUpdate = bundle && version && deps.keepThreads
-    ? createAppUpdate({ ...update, bundle, current: version, folder: join(dataDir, 'update'), idle: async () => shouldUpdate({ enabled: true, newer: true, runs: await runs(), working: await working() }) })
+    ? createAppUpdate({ ...update, bundle, current: version, folder: join(dataDir, 'update'), idle: async () => shouldUpdate({ enabled: true, newer: true, runs: await runs(), working: await working() }), terminalBusy: async () => (await terminal?.busy()) ?? false })
     : null
   let updateTicks = 0
   const routines = createRoutines({

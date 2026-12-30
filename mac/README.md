@@ -7,9 +7,10 @@ cannot reach it.
 
 **Install**: `curl -fsSL https://code.flisk.si/site/install.sh | sh`. The script holds the version and the checksum of the release it installs.
 
-**Updates** (ADR-180): once a day, and on Settings > Check for updates, the installed app reads the version and checksum in that
-script (it does not run it). It offers a newer release over the message box. After a click it downloads the zip, checks it, waits
-until nothing is working, moves the old copy to the Trash and starts the new one. The "Update itself" switch turns the daily request off.
+**Updates** (ADR-180, ADR-191): when it opens, once a day, and on Settings > Check for updates, the installed app reads the version
+and checksum in that script (it does not run it). With "Automatic updates" on, it downloads a newer release, checks it, waits until
+nothing is working and you are not using the app, moves the old copy to the Trash and starts the new one. "Restart now" skips the
+wait for you. With the switch off it makes no request, and "Check for updates" and "Update to X" still work.
 
 **A new release** happens by itself. A merge to main that changes the app is tested, built, started once and published as the next
 version, and the website deploy then puts it into the installer. Nobody presses anything ([how and why](https://github.com/flisk-sh/.github/blob/main/docs/adr/0023-a-mac-app-releases-itself.md)).

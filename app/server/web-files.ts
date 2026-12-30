@@ -28,6 +28,7 @@ import f16 from '../web/keyboard-wire.js' with { type: 'file' }
 import f17 from '../web/mode-control.js' with { type: 'file' }
 import f18 from '../web/mode-state.js' with { type: 'file' }
 import f19 from '../web/model.js' with { type: 'file' }
+import fVoiceMic from '../web/voice-mic.js' with { type: 'file' }
 import fPrettify from '../web/prettify.js' with { type: 'file' }
 import fRoutines from '../web/routines.js' with { type: 'file' }
 import f20 from '../web/panels.js' with { type: 'file' }
@@ -41,6 +42,7 @@ export const WEB_FILES: Readonly<Record<string, string>> = {
   'terminal.html': t1 as unknown as string,
   'terminal.js': t2,
   'api.js': f0,
+  'voice-mic.js': fVoiceMic,
   'astryx.css': f27,
   'astryx.html': f28,
   'astryx.js': f29,

@@ -39,6 +39,7 @@ export const FILES: ReadonlyMap<string, string> = new Map([
   ['/step-groups.js', 'step-groups.js'],
   ['/tasks-list.js', 'tasks-list.js'],
   ['/lang-switch.js', 'lang-switch.js'],
+  ['/voice-mic.js', 'voice-mic.js'],
   ['/styles.css', 'styles.css'],
   ['/components.css', 'components.css'],
 ])
@@ -59,6 +60,9 @@ export const ASTRYX_STYLE_HASHES: readonly string[] = [
   'sha256-nUaxN+Xj32j7E1jjan+ER6spNK/44XZ1+gUEHWFUxwo=', // CodeBlock syntax colours
 ]
 
+// The microphone of the composer listens in a frame of Flisk Inference (flisk-inference ADR 0010): the page may frame that one origin.
+export const VOICE = 'https://inference.flisk.si'
+
 // Reads one whitelisted file. Returns 404 when the file is missing on disk.
 export async function serveFile(name: string, headers: Record<string, string>): Promise<Response> {
   const path = WEB_FILES[name]
@@ -70,7 +74,10 @@ export async function serveFile(name: string, headers: Record<string, string>): 
   const style = `style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`
   if (name === 'astryx.html' && csp) {
     // Screenshots come from this origin (the image route) or from a blob: the page made itself for a composer preview. No data:, no other host (ADR-141).
-    out['content-security-policy'] = `${csp.replace("img-src 'none'", "img-src 'self' blob:")}; ${style}`
+    const shown = csp.replace("img-src 'none'", "img-src 'self' blob:")
+    // One frame-src only, as a browser ignores a second one: the terminal's origin may already be in it.
+    const framed = shown.includes('frame-src ') ? shown.replace('frame-src ', `frame-src ${VOICE} `) : `${shown}; frame-src ${VOICE}`
+    out['content-security-policy'] = `${framed}; ${style}`
   }
   // The approval card is built with Astryx too (ADR-105): its CSP already names style-src, so the hashes join that one.
   if (name === 'approvals.html' && csp) out['content-security-policy'] = csp.replace("style-src 'self'", style)

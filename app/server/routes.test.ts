@@ -107,7 +107,7 @@ test('chat route serves the exact CSP and frame headers', async () => {
   const r = await call('/', 'GET')
   expect(r.headers.get('content-security-policy')).toBe(
     "default-src 'self'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'" +
-      `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`,
+      `; frame-src https://inference.flisk.si; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`,
   )
   expect(r.headers.get('x-frame-options')).toBe('DENY')
   expect(r.headers.get('cache-control')).toBe('no-store')

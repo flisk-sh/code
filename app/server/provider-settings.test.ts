@@ -7,6 +7,7 @@ import { CLAUDE_MODELS, contextOf, DEFAULT_PRE_PROMPT, defaultSettings, listMode
 const COLUMN_LABEL: Record<string, string> = {
   flisk: 'Flisk inference',
   'opencode-go': 'OpenCode Go',
+  openrouter: 'OpenRouter',
   nexus: 'Nexus (Fireworks)',
   'claude-local': 'Claude (this computer)',
 }

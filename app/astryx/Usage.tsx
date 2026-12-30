@@ -22,7 +22,7 @@ import { SetAside } from './SetAside'
 const REFRESH_MS = 10_000
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 const RANGES = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This week' }, { value: 'all', label: 'All time' }]
-const PROVIDERS = { flisk: 'Flisk', nexus: 'Nexus', 'opencode-go': 'OpenCode Go', chatgpt: 'ChatGPT plan', 'claude-local': 'Claude (this computer)' }
+const PROVIDERS = { flisk: 'Flisk', nexus: 'Nexus', 'opencode-go': 'OpenCode Go', openrouter: 'OpenRouter', chatgpt: 'ChatGPT plan', 'claude-local': 'Claude (this computer)' }
 const EMPTY = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, unreported: 0 }
 const DEMO_REPORT = {
   rows: [

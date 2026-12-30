@@ -38,7 +38,8 @@ export function createLoopbackLogin(steps: LoginSteps) {
     now = { state: 'idle' }
   }
 
-  async function begin(): Promise<LoginState> {
+  /** `next`: where the browser goes on to once the person is signed in, in place of our own page. */
+  async function begin(next?: () => Promise<string | null>): Promise<LoginState> {
     cancel()
     const mine = attempt
     const verifier = randomBytes(32).toString('base64url')
@@ -63,7 +64,9 @@ export function createLoopbackLogin(steps: LoginSteps) {
         answered = true
         self.timeout(req, 0) // the answer waits for several requests; Bun would close a quiet one after 10 seconds
         const error = await steps.answer(url.searchParams, me).catch(() => FAILED)
+        const onward = error || !me.live() ? null : await next?.().catch(() => null)
         finish(error ? { state: 'failed', error } : { state: 'done' })
+        if (onward) return new Response(null, { status: 302, headers: { location: onward, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } })
         return page(error ?? 'You are signed in. You can close this page and go back to Flisk Code.', error ? 400 : 200)
       },
     })

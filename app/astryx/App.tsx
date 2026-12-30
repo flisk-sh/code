@@ -1644,7 +1644,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           </> : <>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
-            <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
+            <TextInput label="Base URL" isLabelHidden isDisabled={current?.id === 'openrouter'} value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
           <Divider />
           {/* The sign-in answers to an address on this computer (ADR-170), which a cloud machine does not have. */}

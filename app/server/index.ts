@@ -161,18 +161,26 @@ export function start(port = 0, deps: Deps = {}) {
   const use = (id: 'opencode-go' | 'openrouter', known: string[] = []) => {
     const saved = settings.providers[id].model
     const model = known.length && !known.includes(saved) ? known[0] : saved
-    const next = validateSettings({ active: model ? id : undefined, providers: { [id]: { model } } }, settings)
+    // What the sign-in gave goes to the service's own address, not to one typed in earlier.
+    const next = validateSettings({ active: model ? id : undefined, providers: { [id]: { model, baseUrl: presetOf(id)!.baseUrl } } }, settings)
     if (next.ok) { saveSettings(settingsPath, next.value); settings = next.value }
   }
   const opencodeRefresh = join(dataDir, 'opencode-refresh')
-  const opencode = createOpencodeLogin({ keyPath: keyPathFor('opencode-key'), refreshPath: opencodeRefresh, accountPath: join(dataDir, 'opencode-account'), fetch: deps.fetch, pollMs: deps.signInPollMs, models: (key) => listModels(settings.providers['opencode-go'].baseUrl, key, deps.fetch), onSignedIn: (known) => use('opencode-go', known) })
+  const opencode = createOpencodeLogin({ keyPath: keyPathFor('opencode-key'), refreshPath: opencodeRefresh, accountPath: join(dataDir, 'opencode-account'), fetch: deps.fetch, pollMs: deps.signInPollMs, models: (key) => listModels(presetOf('opencode-go')!.baseUrl, key, deps.fetch), onSignedIn: (known) => use('opencode-go', known) })
   const openrouter = createOpenrouterLogin({ keyPath: keyPathFor('openrouter-key'), fetch: deps.fetch, onSignedIn: () => use('openrouter') })
   const signIns: Record<string, { begin: () => Promise<unknown>; cancel: () => void; state: () => object }> = { '/api/opencode-login': opencode, '/api/openrouter-login': openrouter }
   const onFlisk = () => apiUrl(settings.providers.flisk.baseUrl, '') === apiUrl(FLISK_AI_URL, '')
   // With no key saved, Flisk Inference still answers the first messages (ADR-189).
   const trial = (id: string) => { if (id !== 'flisk' || !onFlisk()) return false; try { return loadKey(keyPathFor(presetOf(id)!.keyFile)) === null } catch { return false } }
   // A provider's key, ready to send, and the usage account it counts for.
-  const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : preset.keyFile === 'opencode-key' ? opencode.key() : loadKey(keyPathFor(preset.keyFile)))
+  const keyOf = async (preset: { plan?: boolean; keyFile: string }) => (preset.plan ? chatgpt.key() : preset.keyFile === 'opencode-key' ? opencodeKey() : loadKey(keyPathFor(preset.keyFile)))
+  // The signed-in OpenCode token is only ever sent to OpenCode. A pasted key goes where the person says.
+  const opencodeKey = async () => {
+    if (opencode.signedIn() && URL.parse(settings.providers['opencode-go'].baseUrl)?.origin !== 'https://opencode.ai') {
+      throw Object.assign(new InferenceError('auth', 'sign-in is for opencode.ai only'), { hint: 'Your OpenCode sign-in works only with opencode.ai. In Settings, set the OpenCode Go base URL back to it, or paste a key for the other address.' })
+    }
+    return opencode.key()
+  }
   const accountOf = (preset: { id?: string; plan?: boolean; label: string }, key: string) => (preset.plan ? chatgpt.usageAccount() : preset.id === 'opencode-go' && opencode.signedIn() ? opencode.usageAccount() : keyAccount(key, preset.label))
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.

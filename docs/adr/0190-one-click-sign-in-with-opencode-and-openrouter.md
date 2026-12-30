@@ -13,8 +13,9 @@ To use OpenCode Go a person had to make a key on opencode.ai and paste it. OpenR
 1. **OpenCode** uses OAuth's device flow at `opencode.ai/console`: Flisk Code asks for a code, opens the page, and waits for the yes. The person picks the workspace there. Tokens go to 0600 files (`opencode-key`, `opencode-refresh`, `opencode-account`). The access token is renewed five minutes before its end, one renewal at a time. A renewal that is refused removes the sign-in.
 2. **OpenRouter** is a new provider. It uses OpenRouter's PKCE sign-in, which comes back to a one-time listener on `127.0.0.1` (shared with ADR-170) and gives a key of the person's own. It starts on `openrouter/free`, and its free models are listed first.
 3. Both buttons are in Settings, Providers, next to each provider's models. Nothing new is put on the other screens.
-4. A finished sign-in makes that provider the active one. Nothing falls back to another provider.
-5. A pasted key still works, and takes the sign-in's place.
+4. The OpenCode token is only sent to `opencode.ai`, also when another base URL was saved. OpenRouter's address is fixed.
+5. A finished sign-in makes that provider the active one. Nothing falls back to another provider.
+6. A pasted key still works, and takes the sign-in's place.
 
 ## Alternatives considered
 

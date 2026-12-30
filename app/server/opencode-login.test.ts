@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createOpencodeLogin } from './opencode-login'
+import { defaultSettings, validateSettings } from './provider-settings'
 import { createOpenrouterLogin } from './openrouter-login'
 
 const stops: (() => void)[] = []
@@ -77,4 +78,9 @@ test('OpenRouter: the code is exchanged with PKCE for a key', async () => {
   expect(await (await fetch(callback)).text()).toContain('You are signed in')
   expect(readFileSync(keyPath, 'utf8').trim()).toBe('sk-or-v1-test')
   expect([sent[0][0], sent[0][1].code, sent[0][1].code_verifier.length > 30]).toEqual(['https://openrouter.ai/api/v1/auth/keys', 'c1', true])
+})
+
+test('OpenRouter keeps its own address', () => {
+  const typed = validateSettings({ providers: { openrouter: { baseUrl: 'https://elsewhere.example/v1' } } }, defaultSettings())
+  expect(typed.ok && typed.value.providers.openrouter.baseUrl).toBe('https://openrouter.ai/api/v1')
 })

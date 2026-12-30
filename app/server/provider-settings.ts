@@ -110,8 +110,8 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   if (presetOf(id)?.agent) {
     return CLAUDE_MODELS.includes(model) ? { ok: true, value: { baseUrl: '', model } } : { ok: false, error: `model must be one of: ${CLAUDE_MODELS.join(', ')}` }
   }
-  // The sign-in is only ever sent to OpenAI.
-  const url = checkBaseUrl(presetOf(id)?.plan ? presetOf(id)!.baseUrl : baseUrl)
+  // A sign-in is only ever sent to the service it came from. OpenRouter's key has that one address too.
+  const url = checkBaseUrl(presetOf(id)?.plan || id === 'openrouter' ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   // The Go address that Flisk Code saved up to 0.6.0. OpenCode's docs no longer name it.

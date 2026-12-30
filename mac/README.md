@@ -11,9 +11,10 @@ cannot reach it.
 script (it does not run it). It offers a newer release over the message box. After a click it downloads the zip, checks it, waits
 until nothing is working, moves the old copy to the Trash and starts the new one. The "Update itself" switch turns the daily request off.
 
-**A new release**: raise `version` in the root `package.json`. On main, CI builds the zip, starts it once and puts it into a draft
-release `v<version>`. Check it, write the notes and publish it. Then put the two lines the build printed (version and sha256) into
-`website/public/site/install.sh`.
+**A new release** happens by itself. A merge to main that changes the app is tested, built, started once and published as the next
+version, and the website deploy then puts it into the installer. Nobody presses anything ([how and why](https://github.com/flisk-sh/.github/blob/main/docs/adr/0023-a-mac-app-releases-itself.md)).
+A change is the next patch, `feat:` the next minor. For another number raise `version` in the root `package.json`. Notes come from
+`docs/releases/<version>.md`, or else from the merged pull requests.
 
 **Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag to /Applications, then run `xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"` once to clear the quarantine flag.
 

@@ -89,11 +89,23 @@ jobs:
     # Intel: GitHub twice had no free Apple-chip Mac for this job. The release has both chips in it either way (mac/build.sh).
     runs-on: macos-15-intel
     outputs:
-      version: ${{ steps.release.outputs.version }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The version this change is released as, or none. It is written into package.json on this machine only (flisk-sh/.github ADR 0023).
+      - id: plan
+        uses: flisk-sh/.github/actions/mac-release-plan@main
+        with:
+          paths: app bin packages mac package.json bun.lock :(exclude,glob)**/*.test.* :(exclude)mac/README.md
       # Ratchet: the native shell must still compile.
       - run: xcrun swiftc -typecheck mac/FliskCode.swift
+      # What the website deploy does too: the newest release goes into the installer.
+      - uses: flisk-sh/.github/actions/mac-installer@main
+        with:
+          file: website/public/site/install.sh
+          asset: Flisk-Code-macOS.zip
       # The one-line install, with the real release: twice, so the second run replaces the first. Then macOS checks the app's seal.
       - run: |
           sh website/public/site/install.sh
@@ -110,11 +122,11 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       # Intel Macs here are slow and uneven: a test that takes 0.2 s in one run took over 5 s, Bun's limit, in another.
       - run: bun test --timeout 30000
-      # The zip a person publishes as a release (mac/README.md), made while package.json has a version without a release yet.
-      - id: release
+      # The zip that the release job publishes. A pull request builds it too, so a build that breaks is seen before the merge.
+      - if: steps.plan.outputs.version
+        env:
+          version: ${{ steps.plan.outputs.version }}
         run: |
-          version=$(bun -p 'require("./package.json").version')
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version"; then exit 0; fi
           bash mac/build.sh --release
           app="$PWD/mac/build/Flisk Code.app"
           codesign --verify --deep --strict "$app"
@@ -128,11 +140,10 @@ jobs:
           for _ in $(seq 1 30); do at=$(grep -oE '127\.0\.0\.1:[0-9]+' "$RUNNER_TEMP/out.txt" | head -1); [ -n "$at" ] && break; sleep 1; done
           curl -fsS "$at/astryx.html" | grep -q astryx.js
           kill "$pid"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - if: steps.release.outputs.version
+      - if: steps.plan.outputs.version
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Flisk-Code-macOS-${{ steps.release.outputs.version }}
+          name: Flisk-Code-macOS.zip
           path: mac/build/Flisk-Code-macOS.zip
   passed:
     # The check that main requires: nothing merges before the tests finish (flisk-sh/.github ADR 0014). It must run even
@@ -151,32 +162,25 @@ jobs:
           for result in $RESULTS; do
             case "$result" in success | skipped) ;; *) exit 1 ;; esac
           done
-  # Main's zip goes into a draft release, which only people who can write here see. A person checks and publishes it (mac/README.md).
-  draft-release:
-    needs: [mac, test]
+  # A merge that changed the app is a release, with no click by a person (flisk-sh/.github ADR 0023). The website deploy below then
+  # puts it into the installer, and installed apps offer it.
+  release:
+    needs: [lint, test, mac]
     if: github.ref == 'refs/heads/main' && needs.mac.outputs.version
-    runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read }
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.mac.outputs.version }}
-    steps:
-      - run: |
-          case "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" in
-            false) exit 0 ;; # published while this ran
-            true) gh release delete "v$VERSION" --yes ;; # an older commit's draft
-          esac
-          gh run download "$GITHUB_RUN_ID" --name "Flisk-Code-macOS-$VERSION"
-          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Flisk Code $VERSION" --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" Flisk-Code-macOS.zip
+    permissions: { contents: write, id-token: write, attestations: write }
+    uses: flisk-sh/.github/.github/workflows/mac-release.yml@main
+    with:
+      name: Flisk Code
+      version: ${{ needs.mac.outputs.version }}
+      asset: Flisk-Code-macOS.zip
   # code.flisk.si (website/) deploys itself after a merge to main, once lint and test are green on that commit, and only
-  # when website/ changed. The same pattern as the other flisk-sh sites: the "production" environment holds
+  # when website/ changed or a new app was released. A release that fails does not hold back the website. The same pattern as the other flisk-sh sites: the "production" environment holds
   # CLOUDFLARE_API_TOKEN, made and replaced by the rotator (flisk-sh/secrets, target code-site); CLOUDFLARE_ACCOUNT_ID is an
   # organization secret. A missing token fails the job, so green means deployed (or website/ did not change). The last
   # step reads the live page back, so green also means the new page is what visitors get.
   deploy-website:
-    needs: [lint, test]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && needs.lint.outputs.website == 'true'
+    needs: [lint, test, release]
+    if: ${{ !cancelled() && needs.lint.result == 'success' && needs.test.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch') && (needs.lint.outputs.website == 'true' || needs.release.outputs.version) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -187,6 +191,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: installer
+        uses: flisk-sh/.github/actions/mac-installer@main
+        with:
+          file: website/public/site/install.sh
+          asset: Flisk-Code-macOS.zip
       - name: Deploy
         working-directory: website
         env:
@@ -213,4 +222,14 @@ jobs:
             sleep 10
           done
           echo "::error::https://code.flisk.si/ does not serve website/public/index.html after the deploy"
+          exit 1
+      - name: The live installer installs the newest release
+        env:
+          VERSION: ${{ steps.installer.outputs.version }}
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 20 https://code.flisk.si/site/install.sh | grep -qx "version=$VERSION" && exit 0
+            sleep 10
+          done
+          echo "::error::https://code.flisk.si/site/install.sh does not install $VERSION after the deploy"
           exit 1

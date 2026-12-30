@@ -1930,13 +1930,15 @@ function SettingsDialog({ isOpen, onOpenChange, onChanged, link }) {
             <SideNavSection title="Workspace" isHeaderHidden>
               <SideNavItem label="Providers" icon={PROVIDER_ICON} isSelected={panel === 'providers'} href="#" onClick={(e) => { e.preventDefault(); setPanel('providers') }} />
               <SideNavItem label="Cabinet" icon={PuzzlePieceIcon} isSelected={panel === 'cabinet'} href="#" onClick={(e) => { e.preventDefault(); setPanel('cabinet') }} />
+              <SideNavItem label="Usage" icon={ChartBarIcon} isSelected={panel === 'usage'} href="#" onClick={(e) => { e.preventDefault(); setPanel('usage') }} />
             </SideNavSection>
           </SideNav>
         </VStack>
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16, overflowY: 'auto' }}>
-          <Heading level={2}>{panel === 'profile' ? 'Profile' : panel === 'cabinet' ? 'Cabinet' : 'Providers'}</Heading>
+          <Heading level={2}>{panel === 'profile' ? 'Profile' : panel === 'cabinet' ? 'Cabinet' : panel === 'usage' ? 'Usage' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
           {/* Both stay mounted, so what is typed in one is still there after a look at the other. */}
+          {isOpen && panel === 'usage' && <UsagePage status={status ?? {}} inDialog />}
           <div hidden={panel !== 'profile'}><ProfilePanel status={status} setStatus={setStatus} onChanged={onChanged} /></div>
           <div hidden={panel !== 'cabinet'}><CabinetPanel shown={isOpen && panel === 'cabinet' && (link ?? true)} /></div>
           <div hidden={panel !== 'providers'}>{ready && <ProviderPanel status={status} setStatus={setStatus} onSaved={(close = true) => { load(); onChanged(); if (close) onOpenChange(false) }} />}</div>

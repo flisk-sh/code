@@ -100,7 +100,7 @@ function Account({ acct, limit, onRemoved }) {
         {failed && <Banner status="error" title={failed} />}
         {confirm.element}
         {acct.rows.length > 0 && <table className="fl-usage-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Calls</th></tr></thead>
+          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Requests</th></tr></thead>
           <tbody>
             {acct.rows.map((r) => (
               <tr key={r.model}>
@@ -108,7 +108,7 @@ function Account({ acct, limit, onRemoved }) {
                 {cells(r).map((c, i) => <td key={i}>{c}</td>)}
               </tr>
             ))}
-            {acct.rows.some((r) => r.unreported > 0) && <tr><td colSpan={5}><Text type="supporting" color="secondary">{acct.rows.reduce((n, r) => n + r.unreported, 0)} call(s) did not report tokens (not reported, not estimated).</Text></td></tr>}
+            {acct.rows.some((r) => r.unreported > 0) && <tr><td colSpan={5}><Text type="supporting" color="secondary">{acct.rows.reduce((n, r) => n + r.unreported, 0)} request(s) did not report tokens (not reported, not estimated).</Text></td></tr>}
           </tbody>
         </table>}
         {limit && (
@@ -123,7 +123,26 @@ function Account({ acct, limit, onRemoved }) {
   )
 }
 
-export function UsagePage({ status }) {
+// The numbers on top, the same on every Flisk site (flisk-sh/.github ADR-0022). Code counts no cost, so none is shown.
+function Totals({ t }) {
+  const none = t.turns > 0 && t.unreported === t.turns
+  const tiles = [['Requests', String(t.turns), ''], ['Tokens', t.unreported === t.turns ? 'Tokens not reported' : fmtTokens(t.input + t.output), none ? '' : `${fmtTokens(t.input)} in / ${fmtTokens(t.output)} out`]]
+  return (
+    <HStack gap={3} wrap="wrap">
+      {tiles.map(([name, value, about]) => (
+        <Card key={name} padding={4} style={{ flex: '1 1 160px' }}>
+          <VStack gap={1}>
+            <Text color="secondary">{name}</Text>
+            <Heading level={2}>{value}</Heading>
+            {about && <Text type="supporting" color="secondary">{about}</Text>}
+          </VStack>
+        </Card>
+      ))}
+    </HStack>
+  )
+}
+
+export function UsagePage({ status, inDialog = false }) {
   const [range, setRange] = useState('today')
   const { report: loaded, error, reload } = useUsage(range)
   const report = loaded && (DEMO || loaded.range === range) ? loaded : null
@@ -140,10 +159,10 @@ export function UsagePage({ status }) {
   accounts.sort((x, y) => x.provider.localeCompare(y.provider) || x.label.localeCompare(y.label))
   const t = report?.totals
   return (
-    <VStack gap={4} hAlign="stretch" className="fl-usage" style={{ height: '100%', overflow: 'auto', padding: 24 }}>
+    <VStack gap={4} hAlign="stretch" className="fl-usage" style={inDialog ? undefined : { height: '100%', overflow: 'auto', padding: 24 }}>
       <HStack gap={3} vAlign="center" hAlign="between">
         <VStack gap={1}>
-          <Heading level={1} type="display-2">Usage</Heading>
+          {!inDialog && <Heading level={1} type="display-2">Usage</Heading>}
           <Text color="secondary">Tokens as each provider reported them, per account and model. Nothing here is estimated.</Text>
         </VStack>
         <Selector label="Period" value={range} onChange={setRange} options={RANGES} width={160} />
@@ -151,7 +170,7 @@ export function UsagePage({ status }) {
       <SetAside status={status} only="usage.json" />
       {report?.newer && <Banner status="warning" title="This history is from a newer Flisk Code" description="It is left as it is, and nothing is added to it. Update Flisk Code to see and continue it." />}
       {error && <Banner status="error" title="Could not load usage" description={error} />}
-      {t && t.turns > 0 && <Text>{t.turns > 0 && t.unreported === t.turns ? 'Tokens not reported' : `${fmtTokens(t.input)} in / ${fmtTokens(t.output)} out`} across {t.turns} call(s)</Text>}
+      {t && t.turns > 0 && <Totals t={t} />}
       {!report && !error && <Text color="secondary">Loading usage...</Text>}
       {report && accounts.length === 0 && !error && <EmptyState icon={<Icon icon={ChartBarIcon} size="md" />} title="No usage in this period" description="Tokens are counted as tasks run." />}
       {accounts.map((a) => <Account key={a.key} acct={a} limit={report.limits?.[a.id]} onRemoved={reload} />)}

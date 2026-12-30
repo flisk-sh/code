@@ -10,6 +10,7 @@ import { apiUrl, clientHeaders } from '../../packages/core/src/provider'
 import claudeLocal from '../connectors/claude-local.json'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
 import { FLISK_PROVIDER_LABEL } from '../astryx/models'
+import { FLISK_AI_URL } from './flisk-login'
 
 export { DEFAULT_PRE_PROMPT }
 export const PRE_PROMPT_MAX = 8000
@@ -25,7 +26,13 @@ export interface ProviderPreset {
   agent?: boolean
   /** The person's own ChatGPT plan (ADR-182): a sign-in instead of a key, a fixed address, and the Responses API. */
   plan?: boolean
+  /** One of the person's AI accounts, which Flisk Inference keeps (ADR-190). It has no key and no address of its own here. */
+  account?: boolean
 }
+
+/** Where Flisk Inference sends calls on to one of the person's AI accounts. The Flisk key goes there, and no other key. */
+export const accountUrl = (id: string) => `${FLISK_AI_URL}/providers/${id}/v1`
+export const isAccountUrl = (url: string) => url.startsWith(`${FLISK_AI_URL}/providers/`)
 
 /** The models of "Claude (this computer)", from its connector file. */
 export const CLAUDE_MODELS: readonly string[] = readDefinition(claudeLocal).models
@@ -36,8 +43,8 @@ export const PRESETS: readonly ProviderPreset[] = [
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
   // Its chat completions address, which serves every Go model, also those that speak another API: opencode.ai/docs/console/harnesses.
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/openai/v1', model: '', keyFile: 'opencode-key' },
-  // Its own sign-in gives the key (ADR-190). "openrouter/free" picks a free model that can do what the request needs.
-  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyFile: 'openrouter-key' },
+  // Only as an AI account (ADR-190). "openrouter/free" picks a free model that can do what the request needs.
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: accountUrl('openrouter'), model: 'openrouter/free', keyFile: 'key', account: true },
   { id: 'chatgpt', label: 'ChatGPT plan', baseUrl: 'https://api.openai.com/v1', model: '', keyFile: 'chatgpt-key', plan: true },
   // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
@@ -87,8 +94,16 @@ export type DefaultMode = (typeof DEFAULT_MODES)[number]
 
 const MODEL_PATTERN = /^[\w./:@+-]{0,120}$/
 
+// Providers that this version does not name, but Flisk Inference offers. A new one there needs no new release here.
+let offered: ProviderPreset[] = []
+/** Takes over the providers of Inference's list that this app does not know by itself. */
+export function offerAccounts(rows: readonly { provider: string; name: string }[]): void {
+  offered = rows.filter((r) => !PRESETS.some((p) => p.id === r.provider)).map((r) => ({ id: r.provider, label: r.name, baseUrl: accountUrl(r.provider), model: '', keyFile: 'key', account: true }))
+}
+export const allPresets = (): readonly ProviderPreset[] => [...PRESETS, ...offered]
+
 export function presetOf(id: unknown): ProviderPreset | null {
-  return PRESETS.find((p) => p.id === id) ?? null
+  return allPresets().find((p) => p.id === id) ?? null
 }
 
 export function defaultSettings(launch: { baseUrl?: string; model?: string } = {}): Settings {
@@ -110,9 +125,10 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   if (presetOf(id)?.agent) {
     return CLAUDE_MODELS.includes(model) ? { ok: true, value: { baseUrl: '', model } } : { ok: false, error: `model must be one of: ${CLAUDE_MODELS.join(', ')}` }
   }
-  // A sign-in is only ever sent to the service it came from. OpenRouter's key has that one address too.
-  const url = checkBaseUrl(presetOf(id)?.plan || id === 'openrouter' ? presetOf(id)!.baseUrl : baseUrl)
+  // A sign-in is only ever sent to the service it came from. An AI account has one address, at Inference.
+  const url = checkBaseUrl(presetOf(id)?.plan || presetOf(id)?.account ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
+  if (isAccountUrl(url.value) && url.value !== accountUrl(String(id))) return { ok: false, error: 'that address belongs to another provider' }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   // The Go address that Flisk Code saved up to 0.6.0. OpenCode's docs no longer name it.
   const old = id === 'opencode-go' && /^https:\/\/opencode\.ai\/zen\/go(?:\/v1)?$/.test(url.value)
@@ -143,7 +159,7 @@ export function validateSettings(input: { active?: unknown; attribution?: unknow
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
-    const checked = validateProvider(fields ?? {}, providers[id], id)
+    const checked = validateProvider(fields ?? {}, providers[id] ?? { baseUrl: presetOf(id)!.baseUrl, model: presetOf(id)!.model }, id)
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
@@ -245,7 +261,7 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
   }
   const ids = (body.data ?? []).filter(isChatModel).map((m) => String(m.id))
   // OpenRouter lists hundreds: the free ones come first.
-  if (URL.parse(baseUrl)?.hostname === 'openrouter.ai') ids.sort((a, b) => Number(isFreeId(b)) - Number(isFreeId(a)))
+  if (baseUrl === accountUrl('openrouter')) ids.sort((a, b) => Number(isFreeId(b)) - Number(isFreeId(a)))
   return ids.slice(0, 500)
 }
 

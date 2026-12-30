@@ -9,7 +9,7 @@
 **[See it on code.flisk.si](https://code.flisk.si)**
 
 flisk-code runs on your machine and works in the one project folder you start it from.<br/>
-It asks before it writes or runs anything. By default it talks to flisk-inference. OpenCode Go and OpenRouter are one sign-in away, with no key to make, and Nexus (Fireworks) is one key away.<br/>
+It asks before it writes or runs anything. By default it talks to flisk-inference. OpenRouter and OpenCode Go are one press away in Settings, through your Flisk account and with no key to make, and Nexus (Fireworks) is one key away.<br/>
 Press the microphone to talk instead of typing: a small frame of inference.flisk.si writes the words, on your computer where it can, and nothing is sent until you press Send.
 
 ```sh
@@ -179,7 +179,7 @@ Open the launch link once, then press **Sign in with Flisk** in the app, or past
 
 ### Configuration
 
-flisk-code calls one provider at a time, flisk-inference by default (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings. OpenCode Go and Nexus (Fireworks) list their own models once you save their key; the Nexus key is the Fireworks API key ([ADR-136](docs/adr/0136-nexus-fireworks-provider.md)). In Settings, Providers, "Continue with OpenCode" and "Continue with OpenRouter" connect your account in the browser, so there is no key to make or paste. OpenRouter starts on `openrouter/free`, which picks a free model, and lists its other free models first ([ADR-190](docs/adr/0190-one-click-sign-in-with-opencode-and-openrouter.md)). "Continue with ChatGPT", which uses your own ChatGPT Plus or Pro plan instead of a key, is built but off, because it was never tested with a real plan ([ADR-182](docs/adr/0182-continue-with-chatgpt.md)).
+flisk-code calls one provider at a time, flisk-inference by default (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings. OpenCode Go and Nexus (Fireworks) list their own models once you save their key; the Nexus key is the Fireworks API key ([ADR-136](docs/adr/0136-nexus-fireworks-provider.md)). In Settings, Providers, "Connect OpenRouter" and "Connect OpenCode Go" open your browser, so there is no key to make or paste. Flisk Inference keeps the login and passes your messages on, so the account also works in your other Flisk apps. OpenRouter starts on `openrouter/free`, which picks a free model, and lists its other free models first ([ADR-190](docs/adr/0190-ai-accounts-through-flisk-inference.md)). "Continue with ChatGPT", which uses your own ChatGPT Plus or Pro plan instead of a key, is built but off, because it was never tested with a real plan ([ADR-182](docs/adr/0182-continue-with-chatgpt.md)).
 
 In the message box, `/model` opens the model picker and `/model nexus` switches to a provider by its id or a word of its label (`/model fireworks`, `/model opencode`, `/model flisk`). A command is not a message: nothing is sent.
 
@@ -407,7 +407,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-187](docs/adr/0187-one-code-base-for-mac-and-browser.md) The Mac app and the browser version are one code base
 - [ADR-188](docs/adr/0188-cabinet-of-mcp-servers.md) A cabinet of MCP servers, filled from mcps.flisk.si
 - [ADR-189](docs/adr/0189-first-messages-with-no-key.md) The first messages need no key
-- [ADR-190](docs/adr/0190-one-click-sign-in-with-opencode-and-openrouter.md) One-click sign-in with OpenCode and OpenRouter
+- [ADR-190](docs/adr/0190-ai-accounts-through-flisk-inference.md) AI accounts are connected through Flisk Inference
 - [ADR-171](docs/adr/0171-prod-loc-cap-24000.md) The production line cap goes from 21000 to 24000
 - [ADR-172](docs/adr/0172-damaged-and-shared-state-files.md) A damaged state file is set aside, never overwritten, and a lock names its owner
 - [ADR-173](docs/adr/0173-one-list-of-sensitive-paths.md) One list says which paths are secret, and which run code or guard access

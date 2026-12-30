@@ -93,4 +93,4 @@ Index of the Flisk Code decision records. The status is the word in each ADR fil
 | 0187 | The Mac app and the browser version are one code base | Accepted | [0187-one-code-base-for-mac-and-browser.md](0187-one-code-base-for-mac-and-browser.md) |
 | 0188 | A cabinet of MCP servers, filled from mcps.flisk.si | Accepted | [0188-cabinet-of-mcp-servers.md](0188-cabinet-of-mcp-servers.md) |
 | 0189 | The first messages need no key | Accepted | [0189-first-messages-with-no-key.md](0189-first-messages-with-no-key.md) |
-| 0190 | One-click sign-in with OpenCode and OpenRouter | Accepted | [0190-one-click-sign-in-with-opencode-and-openrouter.md](0190-one-click-sign-in-with-opencode-and-openrouter.md) |
+| 0190 | AI accounts are connected through Flisk Inference | Accepted | [0190-ai-accounts-through-flisk-inference.md](0190-ai-accounts-through-flisk-inference.md) |

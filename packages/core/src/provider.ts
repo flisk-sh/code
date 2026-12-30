@@ -48,7 +48,10 @@ export function apiUrl(baseUrl: string, path: string): string {
 // https://opencode.ai/docs/go/. No other provider is sent either.
 const NO_TASK: string = crypto.randomUUID()
 export function clientHeaders(url: string, session = NO_TASK): Record<string, string> {
-  return URL.parse(url)?.hostname === 'opencode.ai' ? { 'user-agent': 'flisk-code', 'x-opencode-session': session } : {}
+  const to = URL.parse(url)
+  // Flisk Inference passes the session on when it sends the call to OpenCode (ADR-190).
+  if (to?.hostname === 'inference.flisk.si' && to.pathname.startsWith('/providers/opencode-go/')) return { 'x-opencode-session': session }
+  return to?.hostname === 'opencode.ai' ? { 'user-agent': 'flisk-code', 'x-opencode-session': session } : {}
 }
 
 export const MAX_TOKENS_CAP = 8192
@@ -65,7 +68,7 @@ const RATE_LIMIT_BACKOFF_MS = 1000
 export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol' | 'upstream'
 
 /** What exactly was wrong, when the status or a known error code says it. */
-export type InferenceReason = 'credit' | 'size' | 'context' | 'model' | 'key' | 'timeout' | 'empty' | 'filtered' | 'plan' | 'plan-off' | 'signin' | 'free' | 'quota' | 'access' | 'account' | 'no-model'
+export type InferenceReason = 'credit' | 'size' | 'context' | 'model' | 'key' | 'timeout' | 'empty' | 'filtered' | 'plan' | 'plan-off' | 'signin' | 'free' | 'quota' | 'access' | 'account' | 'no-model' | 'reconnect'
 
 // Messages never include the key or the response body (a body may echo the key).
 export class InferenceError extends Error {
@@ -90,6 +93,8 @@ const CODES: Record<string, InferenceReason> = {
   organization_spend_limit_exceeded: 'quota', project_spend_limit_exceeded: 'quota', api_key_spend_limit_exceeded: 'quota', organization_usage_limit_exceeded: 'quota',
   model_not_found: 'model', model_not_available: 'model', invalid_model: 'model', model_decommissioned: 'model',
   request_too_large: 'size', payload_too_large: 'size',
+  // Flisk Inference: the AI account is not connected, or the provider ended it (ADR-190).
+  not_connected: 'reconnect',
   invalid_api_key: 'key', api_key_revoked: 'key',
   // OpenCode: its free models, a Go plan's limits (5 hours, week, month), a key without Go, and a model it does not serve (sent as a 401).
   FreeUsageLimitError: 'free', GoUsageLimitError: 'quota', EntitlementError: 'access', ModelError: 'model',
@@ -136,6 +141,7 @@ export function explainInference(e: { kind?: unknown; status?: unknown; reason?:
     case 'quota': return `The usage limit of this plan or key is used up for now${s}. Check your usage at the provider, or pick another model: this task moves to it.`
     case 'access': return `The model provider does not let this key use this model${s}. Check that your plan and region include it and that the key in Settings is right, or pick another model: this task moves to it.`
     case 'account': return `The model provider has paused this account${s}. Check the account and its billing at the provider, or pick another model: this task moves to it.`
+    case 'reconnect': return 'This AI account is not connected any more. Open Settings, Providers, and connect it again, or pick another model: this task moves to it.'
     case 'no-model': return 'No model is chosen for this provider. Pick a model: this task moves to it.'
     case 'plan': return 'Your ChatGPT plan has no usage left for Flisk Code right now. See or change its limit at https://chatgpt.com/settings/usage, or pick another model: this task moves to it.'
     case 'plan-off': return 'OpenAI does not let this ChatGPT account use its plan here: it needs Plus or Pro, and a region and workspace that allow it. Pick another model: this task moves to it.'

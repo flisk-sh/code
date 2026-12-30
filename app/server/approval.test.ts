@@ -500,7 +500,7 @@ describe('terminal origin', () => {
   test('without the flag there is no terminal, and nothing but the server reaches it', async () => {
     const s = start(0, { dataDir: mkdtempSync(join(tmpdir(), 'fc-noterm-')) })
     expect(s.terminal).toBeNull()
-    expect((await fetch(`${s.url}/astryx.html`)).headers.get('content-security-policy')).not.toContain('frame-src')
+    expect((await fetch(`${s.url}/astryx.html`)).headers.get('content-security-policy')).toContain('frame-src https://inference.flisk.si;') // the microphone's frame, and no terminal
     s.server.stop(true)
     s.approval.server.stop(true)
     const users = ['app/server', 'packages/core/src']

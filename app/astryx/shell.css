@@ -187,7 +187,7 @@ body:has(button[aria-label="Expand sidebar"]) nav[aria-label="Side navigation"] 
 .fl-plus-row:disabled { color: var(--color-text-disabled, var(--color-text-secondary)); opacity: 0.55; cursor: default; }
 .fl-plus-btn { width: 28px !important; height: 28px !important; border-radius: 8px !important; }
 
-/* Spec item 8: mic button (disabled until voice input ships) */
+/* Spec item 8: mic button */
 .fl-mic-wrap { display: inline-flex; }
 .fl-mic { width: 32px !important; height: 32px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
 .fl-mic svg { width: 16px; height: 16px; }
@@ -263,10 +263,8 @@ nav[aria-label="Side navigation"] [aria-current], nav[aria-label="Side navigatio
 .fl-details .astryx-item { font-size: 13px !important; }
 nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-text { font-size: 12px !important; }
 
-/* Narrow windows: the composer row has no room for the effort arrows (the effort menu does the same) or the microphone,
-   which is not available yet. Without them Send and the mode stay in view. */
-/* One row at every width: the disabled microphone and the effort arrows (the effort menu and Option+T do the same) are hidden, so the footer fits one line. */
-.fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; }
+/* One row at every width: the effort arrows are hidden (the effort menu and Option+T do the same), so the footer fits one line. */
+.astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; }
 /* The composer footer is one row at every width (Astryx names no class for it or its two halves, hence :has). It is a
    size container, so what gives way depends on the chat column, not on the window: the model name and the worktree
    label shrink first, then Skills and Effort go into the + menu (FOOT_TIGHT in App.tsx), then the mode keeps only its icon.

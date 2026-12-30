@@ -10,7 +10,8 @@
 
 flisk-code runs on your machine and works in the one project folder you start it from.<br/>
 It asks before it writes or runs anything. By default it talks to flisk-inference; OpenCode Go and Nexus (Fireworks) are one key away in the model picker.
-
+<br/>
+Press the microphone to talk instead of typing: a small frame of inference.flisk.si writes the words, on your computer where it can, and nothing is sent until you press Send.
 ```sh
 git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bin/flisk-code.ts
 ```

@@ -11,6 +11,7 @@ import { Token } from '@astryxdesign/core/Token'
 import { TextArea } from '@astryxdesign/core/TextArea'
 import { ComposerQueueButton } from './ComposerQueue'
 import { ChatComposer, ChatSendButton, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
+import { VoiceMic } from './VoiceMic'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -63,7 +64,6 @@ import {
   ChevronDownIcon,
   ClockIcon,
   ChevronUpIcon,
-  MicrophoneIcon,
   PaperClipIcon,
   BoltIcon,
   ArrowPathIcon,
@@ -96,7 +96,6 @@ import {
   PaperClipIcon,
   PlusCircleIcon,
   PlusIcon,
-  MicrophoneIcon,
   BugAntIcon,
   SparklesIcon,
   UserCircleIcon,
@@ -1080,7 +1079,7 @@ function Composer({ agent, babysit, factory, value, textOf, setValue, files, set
           <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} openSignal={openModel} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <LimitRing limits={limits} onSeeAll={onUsage} />
-          <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
+          <VoiceMic value={value} setValue={setValue} />
         </>
       }
       footerActions={

@@ -6,7 +6,7 @@ This page takes you from a clone to a running agent on your machine. Read [known
 
 - **Bun.** The repo does not pin a Bun version. Check yours with `bun --version`. Bun 1.4.4 passes the full suite. Run `bun test` for the current pass count.
 - **Node.js.** Only for `node scripts/check-budget.mjs` and `node scripts/m0-gates.mjs`. The launcher itself runs on Bun.
-- macOS or Linux. The `--open` flag uses `open` on macOS and `xdg-open` on Linux and prints the URL elsewhere.
+- macOS or Linux. The launcher also requests the default Windows browser on Windows and WSL; full Windows support is still a work in progress.
 
 ## 2. Install
 
@@ -38,7 +38,7 @@ cd /path/to/your/project
 bun /path/to/flisk-code/bin/flisk-code.ts          # same as ... start
 ```
 
-The launcher listens on `127.0.0.1` on a free port chosen at launch. Use `--port <0-65535>` to pick a port, and `--no-open` to only print the link. On macOS and Linux the launcher opens the one-time link in your browser by default, which uses the link up, so a second browser needs a restart with `--no-open`. Stop it with Ctrl-C.
+The launcher listens on `127.0.0.1` on a free port chosen at launch. Use `--port <0-65535>` to pick a port, and `--no-open` to only print the link. On macOS, Linux, Windows and WSL the launcher opens the one-time link in your browser by default, which uses the link up, so a second browser needs a restart with `--no-open`. If the opener fails, open the printed link. Stop it with Ctrl-C.
 
 The launcher takes at most one optional project directory (`[dir]`, default: the current directory). A second word is an error (`unexpected argument`, exit 2), and so is a path that is not a folder (`not a project folder`). Either `cd` first or pass the folder.
 

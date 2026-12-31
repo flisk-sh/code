@@ -143,7 +143,7 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   if (!BRANCH.test(branch)) throw new Error('could not make a safe branch name')
   const h = homes(repo, dataDir)
   // A repository can ship .claude/worktrees as a link to anywhere: only a real folder there is used, as `trusted` asks.
-  const parent = resolve(existsSync(h.own) && realpathSync(h.own) === h.own ? h.own : h.data)
+  const parent = realpathOfExisting(existsSync(h.own) && realpathSync(h.own) === h.own ? h.own : h.data)
   // The project folder comes from the command line: what is made stays under it or under the data folder.
   if (![repo, dataDir].some((root) => parent.startsWith(join(realpathOfExisting(root), sep)))) throw new Error('the worktree folder is outside the project and the data folder')
   mkdirSync(parent, { recursive: true, mode: 0o700 })

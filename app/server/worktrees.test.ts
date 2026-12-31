@@ -34,3 +34,10 @@ test('a project opened through a link still gets its worktree', async () => {
   const wt = await createWorktree(join(links, 'project'), dataDir, 'linked')
   expect(wt.path.startsWith(join(repo, '.claude', 'worktrees'))).toBe(true)
 })
+
+test('a data folder whose worktrees link elsewhere gets nothing made there', async () => {
+  const [repo, dataDir, elsewhere] = [temp('wt-repo-'), temp('wt-data-'), temp('wt-else-')]
+  symlinkSync(elsewhere, join(dataDir, 'worktrees'), 'junction')
+  await expect(createWorktree(repo, dataDir, 'linked')).rejects.toThrow('outside the project and the data folder')
+  expect(readdirSync(elsewhere)).toEqual([])
+})

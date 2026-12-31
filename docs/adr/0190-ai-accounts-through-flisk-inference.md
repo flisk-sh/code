@@ -28,7 +28,7 @@ inference.flisk.si/providers/<provider>/v1  <--4. chat, with the Flisk key--  Fl
 5. **OpenRouter** exists only as an account. It starts on `openrouter/free`, and its free models are listed first. **OpenCode Go** also still takes a pasted key, which goes straight to opencode.ai. Connecting replaces that way, and pasting a key brings it back.
 6. A finished sign-in makes that provider the active one. Nothing falls back to another provider. When Inference cannot be reached, the message says that it is Inference that is down.
 
-**Exceptions.** Claude on this computer runs the person's own program, and the ChatGPT plan (ADR-182) is only for apps on the person's computer. Both stay local. Nexus (Fireworks) still uses a pasted key here, and moves to Inference later.
+**Exceptions.** Claude on this computer runs the person's own program, and the ChatGPT plan (ADR-182) is only for apps on the person's computer. Both stay local. Nexus (Fireworks) still uses a pasted key here, and moved to Inference in [ADR-192](0192-nexus-through-flisk-inference.md).
 
 ## Alternatives considered
 

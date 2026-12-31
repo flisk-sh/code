@@ -160,6 +160,7 @@ const notGithub = (host: string) => `Factory works through GitHub pull requests:
 const NOT_LOGGED_IN = 'Factory works through GitHub pull requests, and the GitHub command line (gh) is not logged in. Run gh auth login in a terminal, then send the goal again.'
 const NO_GH = 'Factory works through GitHub pull requests and needs the GitHub command line (gh), which could not be started. Install it from cli.github.com and run gh auth login, then send the goal again.'
 const NO_REPO = 'GitHub says the repository origin points at does not exist, or the account gh is logged in as cannot see it. Check origin and gh auth status, then send the goal again.'
+const DISABLED = "GitHub has disabled access to the repository origin points at, so Factory cannot work there. Your login and address are not the cause. The repository's owner can ask GitHub at https://support.github.com/contact."
 const NOT_GIT = 'Factory works in a git repository and this folder is not one. Open a project that is, then send the goal again.'
 /** A failure that only the network or GitHub's own load explains: waiting and asking again can help. */
 const NETWORK = /error connecting to|internet connection|no such host|dial tcp|could not resolve host|timed out|timeout|etimedout|econn|enotfound|eai_again|network|connection (reset|refused|closed)|unreachable/i
@@ -505,7 +506,13 @@ export function createFactory(deps: FactoryDeps) {
       ;({ rated, issues } = await readyToPlan(r))
     } catch (e) {
       if (stopped(r) || r.state !== 'planning') return
-      const said = explainStart(e)
+      let said = explainStart(e)
+      // gh answers "could not resolve" for a repository GitHub has disabled too; only git names that.
+      if (said === NO_REPO) {
+        const asked = await git(r, deps.projectRoot, ['ls-remote', 'origin', 'HEAD'])
+        if (/access to this repository has been disabled|repository access blocked/i.test(asked.err || asked.out)) said = DISABLED
+        if (stopped(r) || r.state !== 'planning') return
+      }
       // Only the network and GitHub's load mend by themselves: anything else would be retried for nothing.
       if (said === null) throw e
       return halt(r, 'stopped', said)

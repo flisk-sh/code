@@ -6,6 +6,7 @@ import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { homedir } from 'node:os'
+import { bin } from '../packages/core/src/bin'
 import { browserCommand, desktopPlatform } from '../packages/core/src/desktop-open'
 import { USAGE, expandHome, openNotice, parseLaunchArgs } from './args'
 import { EXIT, dispatch, readVersion } from './subcommands'
@@ -22,7 +23,7 @@ function openBrowser(url: string): boolean {
   }
   const failed = () => console.log(`could not open a browser; open ${url} yourself`)
   try {
-    const child = Bun.spawn(cmd, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    const child = Bun.spawn([bin(cmd[0]!), ...cmd.slice(1)], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
     void child.exited.then((code) => { if (code !== 0) failed() }, failed)
     return true
   } catch {

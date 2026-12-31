@@ -284,14 +284,14 @@ export function openFolder(path: string): void {
   const platform = desktopPlatform()
   let wslPath: string | null = null
   if (platform === 'wsl') {
-    const result = spawnSync('wslpath', ['-w', path], { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] })
+    const result = spawnSync(bin('wslpath'), ['-w', path], { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] })
     if (result.status !== 0) return
     // Remove only the output's line ending; spaces may be part of the folder name.
     wslPath = result.stdout.replace(/\r?\n$/, '')
   }
   const cmd = folderCommand(platform, path, wslPath, process.env.SystemRoot)
   if (!cmd) return
-  const child = spawn(cmd[0]!, cmd.slice(1), { stdio: 'ignore', detached: true, windowsHide: true })
+  const child = spawn(bin(cmd[0]!), cmd.slice(1), { stdio: 'ignore', detached: true, windowsHide: true })
   child.on('error', () => {})
   child.unref()
 }

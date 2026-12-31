@@ -142,7 +142,8 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   const branch = `claude/${name}`
   if (!BRANCH.test(branch)) throw new Error('could not make a safe branch name')
   const h = homes(repo, dataDir)
-  const parent = existsSync(h.own) ? h.own : h.data
+  // A repository can ship .claude/worktrees as a link to anywhere: only a real folder there is used, as `trusted` asks.
+  const parent = existsSync(h.own) && realpathSync(h.own) === h.own ? h.own : h.data
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   const [{ base, note }, path] = [await freshBase(repo), join(parent, name)]
   const said = async (why = '') => { const all = [why, await missingParts(path)].filter(Boolean).join('\n'); return all ? { note: all } : {} }

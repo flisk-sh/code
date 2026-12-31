@@ -1,0 +1,23 @@
+import { expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createWorktree, trusted } from './worktrees'
+
+const temp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), name)))
+
+test('a .claude/worktrees that links out of the project gets no worktree', async () => {
+  const [repo, dataDir, elsewhere] = [temp('wt-repo-'), temp('wt-data-'), temp('wt-else-')]
+  const sh = (...a: string[]) => execFileSync('git', a, { cwd: repo, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
+  sh('init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'a.txt'), 'x')
+  sh('add', '.')
+  sh('commit', '-qm', 'one')
+  mkdirSync(join(repo, '.claude'))
+  symlinkSync(elsewhere, join(repo, '.claude', 'worktrees'), 'junction')
+  const wt = await createWorktree(repo, dataDir, 'outside')
+  expect(readdirSync(elsewhere)).toEqual([])
+  expect(wt.path.startsWith(join(dataDir, 'worktrees'))).toBe(true)
+  expect(trusted(repo, dataDir, wt)).toEqual(wt)
+})

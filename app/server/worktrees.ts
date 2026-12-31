@@ -12,6 +12,7 @@ import { GUARD, runGit } from '../../packages/core/src/git'
 import { run } from './pull-requests'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 import { bin } from '../../packages/core/src/bin'
+import { desktopPlatform, folderCommand } from '../../packages/core/src/desktop-open'
 
 export interface Worktree {
   path: string
@@ -280,7 +281,17 @@ export async function removeWorktree(repo: string, dataDir: string, wt: Worktree
 
 /** Opens the folder in the system's file manager. Only ever a path from `trusted`. */
 export function openFolder(path: string): void {
-  const child = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [path], { stdio: 'ignore', detached: true })
+  const platform = desktopPlatform()
+  let wslPath: string | null = null
+  if (platform === 'wsl') {
+    const result = spawnSync(bin('wslpath'), ['-w', path], { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] })
+    if (result.status !== 0) return
+    // Remove only the output's line ending; spaces may be part of the folder name.
+    wslPath = result.stdout.replace(/\r?\n$/, '')
+  }
+  const cmd = folderCommand(platform, path, wslPath, process.env.SystemRoot)
+  if (!cmd) return
+  const child = spawn(bin(cmd[0]!), cmd.slice(1), { stdio: 'ignore', detached: true, windowsHide: true })
   child.on('error', () => {})
   child.unref()
 }

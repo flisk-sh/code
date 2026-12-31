@@ -1,11 +1,13 @@
 // flisk-code launcher: starts the chat server on 127.0.0.1 with a per-launch port.
 // The bearer token from start() is never printed or logged. The one-time launch link is printed to this terminal
-// and opened in the browser unless --no-open is passed (default on macOS and Linux).
+// and opened in the browser unless --no-open is passed (default on macOS, Linux, Windows and WSL).
 // Subcommands: start (the default), doctor, version. See bin/subcommands.ts.
 import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { homedir } from 'node:os'
+import { bin } from '../packages/core/src/bin'
+import { browserCommand, desktopPlatform } from '../packages/core/src/desktop-open'
 import { USAGE, expandHome, openNotice, parseLaunchArgs } from './args'
 import { EXIT, dispatch, readVersion } from './subcommands'
 // Embedded at build time so `version` also works in the compiled Mac app, which has no package.json on disk.
@@ -13,22 +15,26 @@ import pkgText from '../package.json' with { type: 'text' }
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
 
-function openBrowser(url: string): void {
-  const cmd = process.platform === 'darwin' ? ['open', url] : process.platform === 'linux' ? ['xdg-open', url] : null
+function openBrowser(url: string): boolean {
+  const cmd = browserCommand(desktopPlatform(), url, process.env.SystemRoot)
   if (cmd === null) {
     console.log(`open ${url} in a browser`)
-    return
+    return false
   }
+  const failed = () => console.log(`could not open a browser; open ${url} yourself`)
   try {
-    Bun.spawn(cmd, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    const child = Bun.spawn([bin(cmd[0]!), ...cmd.slice(1)], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+    void child.exited.then((code) => { if (code !== 0) failed() }, failed)
+    return true
   } catch {
-    console.log(`could not open a browser; open ${url} yourself`)
+    failed()
+    return false
   }
 }
 
 function launch(argv: string[]): void {
   const parsed = parseLaunchArgs(argv, {
-    defaultOpen: process.platform === 'darwin' || process.platform === 'linux',
+    defaultOpen: desktopPlatform() !== 'unknown',
     env: { FLISK_INFERENCE_URL: process.env.FLISK_INFERENCE_URL, FLISK_KEY_FILE: process.env.FLISK_KEY_FILE },
   })
   if (!parsed.ok) {
@@ -75,8 +81,7 @@ function launch(argv: string[]): void {
   if (s.terminal) console.log(`terminal: ${s.terminal.link}  (open once; anyone with this link can run commands as you)`)
   // Opened first, so the chat tab ends up in front and the Terminal panel is already connected (ADR-127).
   if (opts.open && s.terminal) openBrowser(s.terminal.link)
-  if (opts.open) openBrowser(link)
-  console.log(openNotice(opts.open))
+  console.log(openNotice(opts.open && openBrowser(link)))
   // A claude process runs in its own process group, so it must be stopped here: no signal reaches it on its own.
   let stopping = false
   const stop = () => {

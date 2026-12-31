@@ -108,7 +108,7 @@ flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a 
 
 - **Bun.** To run from a checkout. Contributors should use the Bun version pinned by CI (1.4.5); see the [contributing guide](CONTRIBUTING.md). The macOS app build uses Bun once and the app then needs nothing else.
 - **Node.js.** Only for `node scripts/check-budget.mjs`. The launcher itself runs on Bun.
-- **macOS or Linux.** `--open` uses `open` on macOS and `xdg-open` on Linux, and prints the URL elsewhere. The app build needs macOS with the Xcode command-line tools (`swiftc`).
+- **macOS or Linux.** The launcher also requests the default Windows browser on Windows and WSL, but full Windows support is still a work in progress. The app build needs macOS with the Xcode command-line tools (`swiftc`).
 
 ### Quick start
 
@@ -132,7 +132,7 @@ cd ~/your-project
 bun /path/to/flisk-code/bin/flisk-code.ts
 ```
 
-The launcher prints a one-time link. On macOS and Linux it also opens that link in your default browser, which uses it up; pass `--no-open` to only print it (for a script, a service, an ssh session or another browser). Elsewhere it opens nothing:
+The launcher prints a one-time link. On macOS, Linux, Windows and WSL it also opens that link in your default browser, which uses it up; pass `--no-open` to only print it (for a script, a service, an ssh session or another browser). If the opener fails, use the printed link instead:
 
 ```text
 flisk-code listening on http://127.0.0.1:PORT
@@ -166,7 +166,7 @@ Open the launch link once, then press **Sign in with Flisk** in the app, or past
 - `start` (default), `doctor`, `version`, `help`: subcommands (`flisk-code --help` and `flisk-code help` print the full usage).
 - `[dir]`: optional project folder.
 - `--port <0-65535>`: listen port.
-- `--open` / `--no-open`: open the launch link in a browser, or only print it. The default is to open it on macOS and Linux.
+- `--open` / `--no-open`: open the launch link in a browser, or only print it. The default is to open it on macOS, Linux, Windows and WSL.
 - `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.

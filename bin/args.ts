@@ -4,7 +4,7 @@ import { trimEndChars } from '../packages/core/src/trim'
 export interface LaunchArgs {
   /** 0 asks the OS for a free ephemeral port on every launch. */
   port: number
-  /** Open the browser at the launch URL. On by default on macOS and Linux; --open and --no-open override it. */
+  /** Open the browser at the launch URL. On by default on macOS, Linux, Windows and WSL; --open and --no-open override it. */
   open: boolean
   help: boolean
 }
@@ -25,7 +25,7 @@ Commands:
 Options:
   dir               project folder the agent may read and write (default: current directory)
   --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
-  --open            open the launch link in the default browser (default on macOS and Linux)
+  --open            open the launch link in the default browser (default on macOS, Linux, Windows and WSL)
   --no-open         print the launch link only; do not open a browser
   --base-url <url>  inference endpoint, https (or http on localhost); env FLISK_INFERENCE_URL
   --model <id>      model id to request from the inference endpoint
@@ -134,7 +134,7 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
 /** What the launcher prints about the launch link. The link works once, so opening it in a browser uses it up. */
 export function openNotice(open: boolean): string {
   return open
-    ? 'opened the launch link in your browser; it is now used. To use another browser, stop and restart with --no-open'
+    ? 'asked your browser to open the launch link; it works once. To use another browser, stop and restart with --no-open'
     : 'open the launch link above in your browser to continue'
 }
 

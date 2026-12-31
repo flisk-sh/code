@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import { childEnv } from '../../packages/core/src/env'
 import { GUARD, runGit } from '../../packages/core/src/git'
 import { run } from './pull-requests'
@@ -143,7 +143,9 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
   if (!BRANCH.test(branch)) throw new Error('could not make a safe branch name')
   const h = homes(repo, dataDir)
   // A repository can ship .claude/worktrees as a link to anywhere: only a real folder there is used, as `trusted` asks.
-  const parent = existsSync(h.own) && realpathSync(h.own) === h.own ? h.own : h.data
+  const parent = realpathOfExisting(existsSync(h.own) && realpathSync(h.own) === h.own ? h.own : h.data)
+  // The project folder comes from the command line: what is made stays under it or under the data folder.
+  if (![repo, dataDir].some((root) => parent.startsWith(join(realpathOfExisting(root), sep)))) throw new Error('the worktree folder is outside the project and the data folder')
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   const [{ base, note }, path] = [await freshBase(repo), join(parent, name)]
   const said = async (why = '') => { const all = [why, await missingParts(path)].filter(Boolean).join('\n'); return all ? { note: all } : {} }

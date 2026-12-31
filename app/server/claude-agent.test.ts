@@ -82,7 +82,8 @@ function app(deps: Partial<Deps> = {}) {
   return { s, api, approvals, decide, nextCard, autopilot, task, send, transcript }
 }
 
-const jsonl = (name: string): any[] => (existsSync(join(fakeDir, name)) ? readFileSync(join(fakeDir, name), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+// Only whole lines: the fake program may be in the middle of writing the last one.
+const jsonl = (name: string): any[] => (existsSync(join(fakeDir, name)) ? readFileSync(join(fakeDir, name), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [])
 const configure = (config: object) => writeFileSync(join(fakeDir, 'fake.json'), JSON.stringify(config))
 const read = (name: string) => readFileSync(join(root, name), 'utf8')
 const at = (name: string) => join(root, name)

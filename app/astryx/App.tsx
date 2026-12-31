@@ -1713,7 +1713,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>
-      <Text type="supporting" color="secondary">Another provider, such as OpenAI or Claude: <a href="https://inference.flisk.si/?section=model" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>add it on Flisk Inference</a> and it shows here.</Text>
+      <Text type="supporting" color="secondary">Another provider, such as OpenAI or Claude: <a href="https://inference.flisk.si/model" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>add it on Flisk Inference</a> and it shows here.</Text>
       {confirm.element}
     </VStack>
   )

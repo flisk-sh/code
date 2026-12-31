@@ -22,6 +22,7 @@ function inference(rows: object[]) {
     if (url.origin !== INFERENCE) throw new Error(`no network: ${url.origin}`)
     it.sent.push({ method: init.method ?? 'GET', path: url.pathname, auth: new Headers(init.headers).get('authorization') })
     if (it.status !== 200) return Response.json({}, { status: it.status })
+    if (init.method === 'PUT') { it.rows = [...it.rows.filter((r: any) => r.provider !== 'fireworks'), row('fireworks', 'connected', { sign_in: false })]; return Response.json({ ok: true }) }
     if (init.method === 'DELETE') { it.rows = it.rows.map((r: any) => (url.pathname.endsWith(r.provider) ? row(r.provider, 'none') : r)); return Response.json({ ended: false, manage: 'https://openrouter.ai/settings/keys' }) }
     if (url.pathname === '/v1/ai-accounts') return Response.json({ data: it.rows })
     if (url.pathname.endsWith('/models')) return Response.json({ data: [{ id: 'paid/a' }, { id: 'openrouter/free' }] })
@@ -141,6 +142,24 @@ test('the app: connect, use, a provider that is new on Inference, and disconnect
   expect((await again('/api/key?provider=openrouter', 'DELETE')).body).toMatchObject({ ok: true, manage: 'https://openrouter.ai/settings/keys' })
   expect(existsSync(join(dataDir, 'key'))).toBe(true) // the Flisk key stays
   expect(await provider(again, 'openrouter')).toMatchObject({ hasKey: false })
+})
+
+test('a Nexus key moves to Inference, and leaves this computer only when it was taken (ADR-192)', async () => {
+  const it = inference([row('openrouter', 'none')])
+  const { dataDir, run } = app(it)
+  writeFileSync(join(dataDir, 'nexus-key'), 'fw_person_key_123', { mode: 0o600 })
+  it.status = 500
+  const call = run()
+  await call('/api/ai-accounts')
+  expect(existsSync(join(dataDir, 'nexus-key'))).toBe(true)
+  it.status = 200
+  await call('/api/ai-accounts')
+  expect(existsSync(join(dataDir, 'nexus-key'))).toBe(false)
+  expect(await provider(call, 'nexus')).toMatchObject({ hasKey: true, baseUrl: accountUrl('fireworks') })
+  expect(await provider(call, 'fireworks')).toBeUndefined()
+  expect((await call('/api/key?provider=nexus', 'DELETE')).body.ok).toBe(true)
+  expect(it.sent.some((s) => s.method === 'DELETE' && s.path === '/v1/ai-accounts/fireworks')).toBe(true)
+  expect(await provider(call, 'nexus')).toMatchObject({ hasKey: false, baseUrl: 'https://api.fireworks.ai/inference' })
 })
 
 test('the key of another server never goes to Inference', async () => {

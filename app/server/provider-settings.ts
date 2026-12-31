@@ -33,6 +33,8 @@ export interface ProviderPreset {
 /** Where Flisk Inference sends calls on to one of the person's AI accounts. The Flisk key goes there, and no other key. */
 export const accountUrl = (id: string) => `${FLISK_AI_URL}/providers/${id}/v1`
 export const isAccountUrl = (url: string) => url.startsWith(`${FLISK_AI_URL}/providers/`)
+/** Inference's name for a provider of this app. Nexus is a Fireworks key (ADR-136). */
+export const accountId = (id: string) => (id === 'nexus' ? 'fireworks' : id)
 
 /** The models of "Claude (this computer)", from its connector file. */
 export const CLAUDE_MODELS: readonly string[] = readDefinition(claudeLocal).models
@@ -98,7 +100,7 @@ const MODEL_PATTERN = /^[\w./:@+-]{0,120}$/
 let offered: ProviderPreset[] = []
 /** Takes over the providers of Inference's list that this app does not know by itself. */
 export function offerAccounts(rows: readonly { provider: string; name: string }[]): void {
-  offered = rows.filter((r) => !PRESETS.some((p) => p.id === r.provider)).map((r) => ({ id: r.provider, label: r.name, baseUrl: accountUrl(r.provider), model: '', keyFile: 'key', account: true }))
+  offered = rows.filter((r) => !PRESETS.some((p) => accountId(p.id) === r.provider)).map((r) => ({ id: r.provider, label: r.name, baseUrl: accountUrl(r.provider), model: '', keyFile: 'key', account: true }))
 }
 export const allPresets = (): readonly ProviderPreset[] => [...PRESETS, ...offered]
 
@@ -128,7 +130,7 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
   // A sign-in is only ever sent to the service it came from. An AI account has one address, at Inference.
   const url = checkBaseUrl(presetOf(id)?.plan || presetOf(id)?.account ? presetOf(id)!.baseUrl : baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
-  if (isAccountUrl(url.value) && url.value !== accountUrl(String(id))) return { ok: false, error: 'that address belongs to another provider' }
+  if (isAccountUrl(url.value) && url.value !== accountUrl(accountId(String(id)))) return { ok: false, error: 'that address belongs to another provider' }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   // The Go address that Flisk Code saved up to 0.6.0. OpenCode's docs no longer name it.
   const old = id === 'opencode-go' && /^https:\/\/opencode\.ai\/zen\/go(?:\/v1)?$/.test(url.value)

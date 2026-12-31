@@ -41,7 +41,7 @@ export function createAiAccounts(opts: {
 }) {
   let rows = readAccounts(opts.path)
 
-  const send = (path: string, method = 'GET') => (opts.fetch ?? fetch)(`${FLISK_AI_URL}/v1/ai-accounts${path}`, { method, headers: { authorization: `Bearer ${opts.key()}` }, redirect: 'error', signal: AbortSignal.timeout(20_000) })
+  const send = (path: string, method = 'GET', body?: string) => (opts.fetch ?? fetch)(`${FLISK_AI_URL}/v1/ai-accounts${path}`, { method, body, headers: { authorization: `Bearer ${opts.key()}` }, redirect: 'error', signal: AbortSignal.timeout(20_000) })
 
   /** The list as Inference has it now. A status: it refused. null: it did not answer. */
   async function ask(): Promise<Listed[] | number | null> {
@@ -114,6 +114,13 @@ export function createAiAccounts(opts: {
     cancel,
     state,
     refresh: ask,
+    /** Hands a key that the person pasted to Inference, which keeps it from then on. false: not taken. */
+    async save(id: string, key: string): Promise<boolean> {
+      const res = await send(`/${id}`, 'PUT', JSON.stringify({ key })).catch(() => null)
+      if (!res?.ok) return false
+      await ask()
+      return true
+    },
     rows: () => rows,
     connected: (id: string) => opts.key() !== null && rows.some((r) => r.provider === id && r.connected),
     /** `ended` false: the login may still work at the provider, where only the person can end it. */

@@ -38,7 +38,7 @@ import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
 import { createAppUpdate, createSelfUpdate, shouldUpdate } from './self-update'
 import { createWorktree, isGitRepo, openFolder } from './worktrees'
-import { accountUrl, AGENT_NOTE, allPresets, CLAUDE_MODELS, contextOf, isAccountUrl, offerAccounts, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
+import { accountId, accountUrl, AGENT_NOTE, allPresets, CLAUDE_MODELS, contextOf, isAccountUrl, offerAccounts, defaultSettings, listCatalog, listModels, loadSettings, prePromptOf, presetOf, PRESETS, saveSettings, tokenCeilings, validateSettings, type Settings } from './provider-settings'
 
 type SentTurn = { id?: string; error?: string; code?: string; detail?: { kind?: string; reason?: string }; ended?: 'ok' | 'halted'; /** The step whose approval card expired unanswered. */ asked?: string; cancelled?: boolean; lastStop?: string }
 
@@ -187,7 +187,18 @@ export function start(port = 0, deps: Deps = {}) {
   for (const { provider: id } of accountRows) settings.providers[id] ??= { baseUrl: accountUrl(id), model: '' }
   const viaAccount = (id: string) => isAccountUrl(settings.providers[id]?.baseUrl ?? '')
   /** The saved key of a provider, or the Flisk key when it is a connected AI account. Throws when others can read the file. */
-  const savedKeyOf = (p: { id: string; keyFile: string }) => (viaAccount(p.id) ? (accounts.connected(p.id) ? loadKey(keyPath) : null) : loadKey(keyPathFor(p.keyFile)))
+  const savedKeyOf = (p: { id: string; keyFile: string }) => (viaAccount(p.id) ? (accounts.connected(accountId(p.id)) ? loadKey(keyPath) : null) : loadKey(keyPathFor(p.keyFile)))
+  /** A saved Nexus (Fireworks) key moves to Inference, unless the person pointed Nexus at another address (ADR-192). */
+  async function handOver(): Promise<void> {
+    const nexus = presetOf('nexus')!
+    if (!fliskKey() || settings.providers.nexus.baseUrl !== nexus.baseUrl) return
+    const file = keyPathFor(nexus.keyFile)
+    const key = (() => { try { return loadKey(file) } catch { return null } })()
+    if (!key || !(await accounts.save('fireworks', key))) return
+    setProvider({ providers: { nexus: { baseUrl: accountUrl('fireworks') } } })
+    if (viaAccount('nexus')) rmSync(file, { force: true })
+  }
+  void handOver().catch(() => {})
   // With no key saved, Flisk Inference still answers the first messages (ADR-189).
   const trial = (id: string) => { if (id !== 'flisk' || !onFlisk()) return false; try { return loadKey(keyPathFor(presetOf(id)!.keyFile)) === null } catch { return false } }
   // A provider's key, ready to send, and the usage account it counts for.
@@ -524,6 +535,7 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/api/ai-accounts' && req.method === 'GET') {
           // Settings was opened: what was connected or ended elsewhere shows up here.
           const got = fliskKey() ? await accounts.refresh() : []
+          await handOver()
           return json({ ok: Array.isArray(got) })
         }
         const wanted = /^\/api\/ai-accounts\/([a-z-]{2,31})$/.exec(pathname)?.[1]
@@ -559,6 +571,7 @@ export function start(port = 0, deps: Deps = {}) {
           // A pasted key replaces the one from the sign-in, which nothing uses any more.
           if (preset.id === 'flisk') void fliskLogin.signOut()
           if (viaAccount(preset.id)) setProvider({ providers: { [preset.id]: { baseUrl: preset.baseUrl } } })
+          if (preset.id === 'nexus') await handOver()
           // A rotated key is a new fingerprint, so a new usage account, unless the person says it is the same one.
           const same = body.sameAccount === true && !!old && old !== fresh && usage.alias(keyAccount(fresh, preset.label).id, keyAccount(old, preset.label).id)
           return json({ ok: true, ...(same ? { sameAccount: true } : {}) }) // never echo the key
@@ -569,7 +582,7 @@ export function start(port = 0, deps: Deps = {}) {
           srv.timeout(req, 0) // signing out waits for the other side; Bun would close a quiet request after 10 seconds
           if (preset.plan) return json({ ok: true, ...((await chatgpt.signOut()) ? {} : { stillConnected: true }) })
           if (viaAccount(preset.id)) {
-            const { ended, manage } = await accounts.disconnect(preset.id).catch(() => ({ ended: false, manage: null }))
+            const { ended, manage } = await accounts.disconnect(accountId(preset.id)).catch(() => ({ ended: false, manage: null }))
             if (manage === null) return json({ error: NO_ANSWER }, 502)
             if (!preset.account) setProvider({ providers: { [preset.id]: { baseUrl: preset.baseUrl } } })
             return json({ ok: true, ...(!ended && manage ? { manage } : {}) })

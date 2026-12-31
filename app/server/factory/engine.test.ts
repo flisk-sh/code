@@ -22,7 +22,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
     fetchFail: false, checks: [] as string[][], pictures: [] as string[], mergeable: 'MERGEABLE', head: 'base', ahead: 0, behind: false, changed: ['src/a.ts'], check: 'SUCCESS', main: 'success', itemPasses: true, goalPasses: true, tip: 'tip0', early: false, goalCalls: 0, lock: false, installs: [] as string[][], installOk: true, installed: false,
     guard: '', pr: null as null | { state: string; head: string }, draft: false, ready: [] as string[], issues: [] as object[], log: [] as string[], bodies: [] as string[], edits: [] as string[], prompts: [] as string[], made: [] as string[], cards: [] as any[],
     statuses: [] as { context: string; state: string }[], page2: '', raw: undefined as unknown, running: false, approvals: {} as Record<string, string>, sends: [] as { error?: string; retry?: boolean }[], tokens: 100, dieAfter: '', clock: T0, failCreate: false, idle: false, unlisted: false, cutFull: false, autoStart: false, factoryMode: undefined as 'auto' | 'co' | undefined, parent: 'success' as string, parentRaw: undefined as unknown, grand: undefined as string | undefined, cutOwn: [] as string[], huge: false, minus: '-  const a = 1\n', plus: '', gel: '' as string, started: 0, reruns: [] as string[], stuckCheck: false, pushFail: 0, pushErr: '', blobs: {} as Record<string, string>,
-    reviews: [] as object[], decision: null as string | null, mergeSays: '', cap: 0, threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), ...over,
+    reviews: [] as object[], decision: null as string | null, mergeSays: '', cap: 0, threads: [] as any[], says: null as null | object[], plan: null as null | Record<string, unknown>, answered: true, refuse: '', apart: [] as string[], fetched: '', dirty: '', log1: '', checkName: 'test', mergeErrs: [] as string[], queue: null as null | boolean, rules: '0', template: '', trees: '', refs: '', noPr: 0, denied: '', createSays: '', filed: [] as string[], remote: null as null | Ran, auth: null as null | Ran, repoView: null as null | Ran | (() => Ran), lsRemote: null as null | Ran, ...over,
   }
   const ok = (out = ''): Ran => ({ code: 0, out, err: '' })
   const no = (): Ran => ({ code: 1, out: '', err: '' })
@@ -46,7 +46,7 @@ function world(over: Partial<Record<string, unknown>> = {}) {
       if (a[0] === 'branch') w.log.push(line)
       if (a[0] === 'rev-parse') return ok(a.includes('--git-common-dir') ? '.git' : w.head)
       if (a[0] === 'remote') return w.remote ?? ok('git@github.com:o/r.git')
-      if (a[0] === 'ls-remote') return ok(`${w.tip}\trefs/heads/main`)
+      if (a[0] === 'ls-remote') return w.lsRemote ?? ok(`${w.tip}\trefs/heads/main`)
       if (a[0] === 'rev-list') return ok(String(w.ahead))
       if (a[0] === 'diff' && a.includes('--name-only')) return ok(w.changed.join('\n'))
       if (a[0] === 'diff' && a.includes('--')) {
@@ -1638,6 +1638,19 @@ describe('starting a run says what is wrong before the goal is taken', () => {
     await u.call(`/api/factory/${id}`, { do: 'plan' })
     await u.tick(3)
     expect((await u.get()).state).toBe('planning')
+  })
+
+  test('a repository GitHub has disabled is named as that, not as a wrong login or address', async () => {
+    const gone: Ran = { code: 1, out: '', err: "GraphQL: Could not resolve to a Repository with the name 'o/r'. (repository)" }
+    const why = async (lsRemote: Ran | null) => {
+      const t = world({ repoView: gone, lsRemote })
+      const id = (await t.call('/api/factory', { goal: 'g1' })).body.id
+      await t.call(`/api/factory/${id}`, { do: 'plan' })
+      await t.tick()
+      return (await t.get()).why
+    }
+    expect(await why({ code: 128, out: '', err: 'ERROR: Access to this repository has been disabled by GitHub staff.\nfatal: Could not read from remote repository.' })).toContain('GitHub has disabled access')
+    expect(await why({ code: 128, out: '', err: 'ERROR: Repository not found.' })).toContain('gh auth status')
   })
 
   test('a paused run holds up no other goal, and cannot go on while that one is live', async () => {

@@ -2,7 +2,7 @@
 import { ASK } from '../../packages/core/src/claude-code'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs'
-import { createWorktree, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
+import { createWorktree, gitCause, needsCredentials, removeWorktree, slug, trusted } from './worktrees'
 import { createGoal } from '../../packages/core/src/goal'
 import { loadThreads } from './threads'
 // @ts-ignore plain JavaScript
@@ -1343,6 +1343,12 @@ describe('task worktrees', () => {
     const old = await createWorktree(repo, dataDir, 'offline')
     expect(old.base).toBe('origin/trunk')
     expect(old.note).toMatch(/^Origin could not be reached \(.*as this computer last saw it: its last commit is from .* ago\.$/s)
+  })
+
+  test('the note about an unreachable origin keeps the server\'s own reason', () => {
+    const tail = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.'
+    expect(gitCause(`ERROR: Access to this repository has been disabled by GitHub staff.\n${tail}`)).toBe('Access to this repository has been disabled by GitHub staff.')
+    expect(gitCause('origin did not answer within 10 seconds')).toBe('origin did not answer within 10 seconds')
   })
 
   test('submodules and Git LFS files that a new worktree lacks are named, with the command that brings them (ADR-179)', async () => {

@@ -59,6 +59,14 @@ async function askOrigin(repo: string, until: number, ...argv: string[]) {
   return helpers.length ? attempt(helpers) : r
 }
 
+/** The words of git's failure that name the cause. The server's own ERROR or remote lines come first: git ends every
+ *  refused connection with the same two lines about access rights, which hid a repository GitHub had disabled. */
+export function gitCause(reason: string): string {
+  const lines = reason.split('\n').map((l) => l.trim()).filter(Boolean)
+  const said = lines.filter((l) => /^(ERROR|remote):\s*\S/.test(l))
+  return (said.length ? said.map((l) => l.replace(/^(ERROR|remote):\s*/, '')) : lines.slice(-2)).join(' ').slice(0, 200)
+}
+
 /** The default branch, fetched just now when origin answers in time (ADR-179). `note` says how old it is when it did not. */
 export async function freshBase(repo: string): Promise<{ base: string; note?: string }> {
   const until = Date.now() + ORIGIN_MS
@@ -83,7 +91,7 @@ export async function freshBase(repo: string): Promise<{ base: string; note?: st
     if (!NAME.test(c) || c.startsWith('-') || !(await git(repo, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`)).ok) continue
     if (!failed) return { base: c }
     const age = await git(repo, 'log', '-1', '--format=%cr', '--end-of-options', c)
-    return { base: c, note: `Origin could not be reached (${failed.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree starts from ${c} as this computer last saw it${age.ok && age.stdout.trim() ? `: its last commit is from ${age.stdout.trim()}` : ''}.` }
+    return { base: c, note: `Origin could not be reached (${gitCause(failed)}), so this worktree starts from ${c} as this computer last saw it${age.ok && age.stdout.trim() ? `: its last commit is from ${age.stdout.trim()}` : ''}.` }
   }
   return { base: 'HEAD' }
 }
@@ -150,7 +158,7 @@ export async function createWorktree(repo: string, dataDir: string, title: strin
       // How far the local copy is behind what this machine last saw of origin: local refs only, no fetch.
       const behind = from === 'HEAD' ? '' : await git(repo, 'rev-list', '--count', `${from}..origin/${from}`).then((c) => (c.ok ? c.stdout.trim() : ''))
       const age = behind && behind !== '0' ? `${behind} commit${behind === '1' ? '' : 's'} behind origin/${from}` : 'possibly out of date'
-      return { path: realpathSync(path), branch, base: from, ...(await said(`Worktree: ${base} could not be fetched (${r.reason.split('\n').slice(-2).join(' ').slice(0, 200)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.`)) }
+      return { path: realpathSync(path), branch, base: from, ...(await said(`Worktree: ${base} could not be fetched (${gitCause(r.reason)}), so this worktree is cut from the local copy of ${from} (${age}). Your checkout and its changes are not touched.`)) }
     }
   }
   // git says only "invalid reference: HEAD" (Apple's git 2.39: "not a valid object name: 'HEAD'") for a repository nobody has committed to.

@@ -237,7 +237,7 @@ describe('--mcp', () => {
 
 describe('openNotice', () => {
   test('says the link is used up when the browser was opened, and how to keep it', () => {
-    expect(openNotice(true)).toContain('now used')
+    expect(openNotice(true)).toContain('works once')
     expect(openNotice(true)).toContain('--no-open')
   })
   test('tells the person to open the link when no browser was opened', () => {

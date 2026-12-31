@@ -3070,3 +3070,12 @@ h1.ap-head { font-size: var(--font-size-lg); }
 .embedded .ap-card > * { border: 0; border-radius: 0; }
 .embedded .ap-card + .ap-card { border-top: 1px solid var(--color-border); }
 .ap-late { color: var(--color-text-warning); }
+
+/* On a phone, keep unbroken commands and paths inside the card and leave room between touch targets.
+   The embedded Mac card keeps its compact controls. The whole request still scrolls with the page. */
+@media (max-width: 480px) {
+  html:not(.embedded) .ap-card { min-width: 0; overflow-wrap: anywhere; }
+  html:not(.embedded) .ap-code code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+  html:not(.embedded) .ap-foot > :first-child { gap: 12px; }
+  html:not(.embedded) .ap-foot button { min-height: 44px; min-width: 44px; }
+}

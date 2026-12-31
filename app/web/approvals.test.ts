@@ -145,6 +145,23 @@ describe('approval card', () => {
     expect(out.indexOf('ap-foot')).toBeGreaterThan(out.lastIndexOf('ap-code'))
   })
 
+  test('long phone requests keep their text and separated touch targets', () => {
+    const command = `printf "%s" ${'z'.repeat(500)} مرحبا 🚀`
+    const path = `/project/${'x'.repeat(200)}/file.ts`
+    const a = bash({ command, path })
+    const t = words(a)
+    expect(t).toContain(command)
+    expect(t).toContain(`Path: ${path}`)
+    const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
+    expect(own).toContain('@media (max-width: 480px)')
+    expect(own).toContain('html:not(.embedded) .ap-card { min-width: 0; overflow-wrap: anywhere; }')
+    expect(own).toContain('html:not(.embedded) .ap-code code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }')
+    expect(own).toContain('html:not(.embedded) .ap-foot > :first-child { gap: 12px; }')
+    expect(own).toContain('html:not(.embedded) .ap-foot button { min-height: 44px; min-width: 44px; }')
+    const built = readFileSync(new URL('./approvals.css', import.meta.url), 'utf8')
+    expect(built.endsWith(own)).toBe(true)
+  })
+
   test('no argument box is height-limited, so nothing to approve is cut', () => {
     const own = readFileSync(new URL('../astryx/approvals.css', import.meta.url), 'utf8')
     expect(own).not.toMatch(/max-height|overflow:\s*(auto|hidden|scroll)/)

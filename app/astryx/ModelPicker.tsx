@@ -123,7 +123,7 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
     const r = rows.find((x) => x.id === next)
     if (!r) return
     if (r.off) return turnOn(r)
-    if (r.kind === 'key') { window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
+    if (r.kind === 'key') { window.open('https://inference.flisk.si/model', '_blank', 'noopener'); return }
     if (r.kind === 'settings') { onOpenSettings?.(); return }
     await select(r)
   }

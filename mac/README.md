@@ -17,7 +17,7 @@ version, and the website deploy then puts it into the installer. Nobody presses 
 A change is the next patch, `feat:` the next minor. For another number raise `version` in the root `package.json`. Notes come from
 `docs/releases/<version>.md`, or else from the merged pull requests.
 
-**Or download the latest release yourself**: [Flisk-Code-macOS.zip](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip). Unzip, drag to /Applications, then run `xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"` once to clear the quarantine flag.
+**Or download the latest release yourself**: [Flisk-Code-macOS.dmg](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.dmg). Open it, drag Flisk Code to /Applications, then run `xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"` once to clear the quarantine flag.
 
 **Or build it yourself**:
 

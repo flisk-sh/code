@@ -105,9 +105,22 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 
 | Platform | Download | Notes |
 |---|---|---|
-| macOS | [.dmg](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.dmg) | Open it and drag Flisk Code into Applications. Or, with no warning: `brew tap flisk-sh/code https://github.com/flisk-sh/code && brew trust flisk-sh/code && brew install --cask flisk-code` or `curl -fsSL https://code.flisk.si/site/install.sh \| sh` |
+| macOS | [.dmg](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.dmg) | Drag Flisk Code into Applications, then follow First run on a Mac below. Or, with no warning: `brew tap flisk-sh/code https://github.com/flisk-sh/code && brew trust flisk-sh/code && brew install --cask flisk-code` or `curl -fsSL https://code.flisk.si/site/install.sh \| sh` |
 
-**First run on a Mac:** the app is not signed by Apple, because we pay no fee, so the Mac stops it once. Press **Done**, open System Settings, Privacy & Security, scroll down, press **Open Anyway**. The brew command above skips this.
+**First run on a Mac.** The app is not signed by Apple, because we pay no fee, so the Mac stops it the first time. You do this once:
+
+1. Open the `.dmg` and drag **Flisk Code** into **Applications**.
+2. Open Flisk Code from Applications. The Mac says it could not verify the app. Press **Done**, not Move to Bin.
+3. Open the Apple menu, **System Settings**, **Privacy & Security**, and scroll down. Press **Open Anyway** next to Flisk Code.
+4. When the warning comes back, press **Open Anyway** again, and use your password or Touch ID if asked.
+
+No **Open Anyway** button? Open the app once more, then look again. Or skip all of this with one line in Terminal after step 1:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Flisk Code.app" && open "/Applications/Flisk Code.app"
+```
+
+The Homebrew command in the table shows no warning at all.
 
 Only download Flisk Code from this page or GitHub Releases.
 

@@ -1,6 +1,6 @@
 {
   "name": "flisk-code",
-  "version": "0.8.0",
+  "version": "0.9.7",
   "private": true,
   "license": "MIT",
   "workspaces": ["packages/core", "app"],

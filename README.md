@@ -9,6 +9,8 @@
 [![Mac](https://img.shields.io/badge/Mac-Download-555555?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip)
 [![Linux](https://img.shields.io/badge/Linux-Run_from_source-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/flisk-sh/code#readme)
 
+On a Mac, paste this into Terminal to install with no Apple warning: `curl -fsSL https://code.flisk.si/site/install.sh | sh`
+
 **[See it on code.flisk.si](https://code.flisk.si)**
 
 flisk-code runs on your machine and works in the one project folder you start it from.<br/>

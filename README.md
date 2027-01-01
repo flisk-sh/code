@@ -9,7 +9,7 @@
 [![Mac](https://img.shields.io/badge/Mac-Download-555555?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip)
 [![Linux](https://img.shields.io/badge/Linux-Run_from_source-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/flisk-sh/code#readme)
 
-On a Mac, open the download and drag the app onto Applications. The first time, the Mac says it cannot check the app: press **Done**, open System Settings, Privacy & Security, scroll down and press **Open Anyway**. To skip all of that, paste this into Terminal. It installs the app and opens it: `curl -fsSL https://code.flisk.si/site/install.sh | sh`
+**[⬇ Get the app](#get-the-app)**
 
 **[See it on code.flisk.si](https://code.flisk.si)**
 
@@ -100,6 +100,16 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 </details>
 
 <br/>
+
+## Get the app
+
+| Platform | Download | Notes |
+|---|---|---|
+| macOS | [.dmg](https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.dmg) | Open it and drag Flisk Code into Applications. Or, with no warning: `brew tap flisk-sh/code https://github.com/flisk-sh/code && brew trust flisk-sh/code && brew install --cask flisk-code` or `curl -fsSL https://code.flisk.si/site/install.sh \| sh` |
+
+**First run on a Mac:** the app is not signed by Apple, because we pay no fee, so the Mac stops it once. Press **Done**, open System Settings, Privacy & Security, scroll down, press **Open Anyway**. The brew command above skips this.
+
+Only download Flisk Code from this page or GitHub Releases.
 
 ## 👋🏻 Getting Started & Join Our Community
 

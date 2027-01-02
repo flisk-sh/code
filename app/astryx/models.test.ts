@@ -355,7 +355,7 @@ test('says when the active model cannot take images', () => {
   expect(visionNote('nexus', 'deepseek-v3')).toContain('may not read images')
 })
 
-test('the composer footer is one row, sized by its own container, and its + menu takes what leaves the row', async () => {
+test('the composer footer is one row on desktop, sized by its own container, and its + menu takes what leaves the row', async () => {
   const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
   const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
   expect(css).toMatch(/div:has\(> div > input\[type="file"\]\) \{ container: fl-foot \/ inline-size; flex-wrap: nowrap;/)
@@ -365,6 +365,18 @@ test('the composer footer is one row, sized by its own container, and its + menu
   expect(css).toContain(`@container fl-foot (max-width: ${tight - 1}px)`)
   expect(app).toContain("label: 'Skills'")
   expect(app).toContain('`Effort: ${e.label}`')
+})
+
+test('the phone composer wraps and uses 44px controls with a 16px message input', async () => {
+  const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
+  const start = css.indexOf('/* Phone composer (#724)')
+  expect(start).toBeGreaterThan(-1)
+  const phone = css.slice(start, css.indexOf('/* Mode picker', start))
+  expect(phone).toContain('@media (max-width: 640px)')
+  expect(phone).toMatch(/Message input"\] \{ font-size: 16px;/)
+  expect(phone).toContain('flex-wrap: wrap; row-gap: 4px;')
+  expect(phone).toContain('min-width: 44px !important;')
+  expect(phone).toContain('height: 44px !important;')
 })
 
 test('Settings and model picker share the Flisk provider label and catalog model display names', async () => {

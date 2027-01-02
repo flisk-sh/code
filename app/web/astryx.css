@@ -3916,9 +3916,9 @@ nav[aria-label="Side navigation"] [aria-current], nav[aria-label="Side navigatio
 .fl-details .astryx-item { font-size: 13px !important; }
 nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-text { font-size: 12px !important; }
 
-/* One row at every width: the effort arrows are hidden (the effort menu and Option+T do the same), so the footer fits one line. */
+/* One row on desktop: the effort arrows are hidden (the effort menu and Option+T do the same), so the footer fits one line. */
 .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; }
-/* The composer footer is one row at every width (Astryx names no class for it or its two halves, hence :has). It is a
+/* The composer footer is one row on desktop (Astryx names no class for it or its two halves, hence :has). It is a
    size container, so what gives way depends on the chat column, not on the window: the model name and the worktree
    label shrink first, then Skills and Effort go into the + menu (FOOT_TIGHT in App.tsx), then the mode keeps only its icon.
    Hidden labels stay in each button's aria-label and tooltip. */
@@ -3940,6 +3940,21 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 @container fl-foot (max-width: 359px) {
   .fl-mode-btn > span > span:nth-child(2) { display: none; }
   .fl-mode-btn { width: 28px; padding: 0; justify-content: center; }
+}
+
+/* Phone composer (#724): wrap the control groups instead of squeezing tap targets.
+   Keep the desktop's compact 28px row and typography unchanged. */
+@media (max-width: 640px) {
+  .astryx-chat-composer [aria-label="Message input"] { font-size: 16px; line-height: 1.5; }
+  .astryx-chat-composer div:has(> div > input[type="file"]) { flex-wrap: wrap; row-gap: 4px; }
+  .astryx-chat-composer div:has(> div > input[type="file"]) > div { flex-wrap: wrap; }
+  .astryx-chat-composer div:has(> div > input[type="file"]) button {
+    width: auto !important;
+    min-width: 44px !important;
+    height: 44px !important;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
 }
 
 /* Mode picker (ADR-126). Autopilot is warm wherever it shows, so it is never on unnoticed. */
